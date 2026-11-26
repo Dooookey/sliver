@@ -52,7 +52,9 @@ src/proto/domain_enc.c    文件/进程/网络/权限/服务/注册表 编码器
 src/wire/frame.c          签名帧（74B minisign + u32 len + payload）
 src/wire/yamux.c          多路复用（仅 STREAM）
 include/sliver/channel.h  信道接口（STREAM/POLL、send/recv/poll/close、dial）
-src/transport/channel.c   按 scheme 分派：mtls→channel_mtls，http(s)→channel_http
+src/transport/channel.c   按 scheme 分派：mtls→channel_mtls，http(s)→channel_http，dns/wg→接缝
+src/transport/channel_dns.c  POLL 接缝（未实现，明确报错；计划见 26 文档）
+src/transport/channel_wg.c   STREAM 接缝（同上）
 src/transport/channel_mtls.c  TLS+MUX/1+yamux+frame（原 session.c 的管道）
 src/transport/channel_http.c  POLL 通道（vtable 已指向 http_session）
 src/transport/http_session.c  真实 listener 会话：age 交换+cookie+cipher+encoder+长轮询
@@ -197,9 +199,17 @@ $env:GOPROXY='off'; $env:GOFLAGS='-mod=mod'
 - 注意：上行 check-in 的 field 2 是**结果**，不是任务（与 mtls-testserver 打印
   `BEACON CHECKIN ok: tasks=N` 的口径一致：那个 N 也是上行的结果数）。
 
-### E. 3.6 DNS / WG 通道
-- `channel.h` 已预留 `poll()`；`channel.c` 加分派分支即可，调度器零改动；
-- 前置：`config.json` 补 DNS/WG 字段（`cppbuild/config.go` + cmake 宏 + C 访问器）。
+### E. 部分完成 — 3.6 DNS / WG 通道（接缝就位，wire 待做）
+- **已完成**：`channel.c` 的 `dns://` / `wg://` 分派 + 两个 channel 接缝文件
+  （`src/transport/channel_dns.c`、`channel_wg.c`，**明确报"未实现"而不是伪装成 mtls**）；
+  `channel.h` 的 dial 原型与 scheme 说明；`CMakeLists.txt` 已纳入（记得删构建目录重建）。
+- **已核实的事实与实施顺序**全部写进 **`26-dns-wg-transport-plan.md`**：
+  - DNS：dnspb 消息 + base32 subdomain + 每查询 ~60B 数据面 + TXT/AAAA + resolver 发现；
+    age keyex / CipherContext（含 74B 验签）/ base32 都已现成，缺的只是编解码与分片；
+  - WG：隧道内部就是 `MUX/1 + yamux + 签名帧`（`channel_mtls.c` 已有），
+    缺的是 TCP key-exchange bootstrap + Noise_IK + L3 载体；
+    WG 三个 secret 已在构建期注入。
+- **下次开工从 26 文档 §4 的步骤 1（DNS）开始**，离线桩方案在 §2.5。
 
 ### F. 可选
 - beacon 缓冲式 shell（**必须做背压**：队列满时暂停 reader）；
