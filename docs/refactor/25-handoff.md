@@ -94,6 +94,9 @@ tests\scripts\http-signature-selftest.ps1
 
 # 6) HTTP 批式 flush（shell 突发帧，断言多帧一批 + keep-alive）
 tests\scripts\http-stub-selftest.ps1 -Port 9797 -ShellBurst
+
+# 7) beacon×http（register → check-in → task → result）
+tests\scripts\http-stub-selftest.ps1 -Port 9798 -Beacon
 ```
 > PowerShell 执行策略会拦脚本：用
 > `powershell -NoProfile -ExecutionPolicy Bypass -File <脚本> -Port N`（本机没有 `pwsh`）。
@@ -184,9 +187,15 @@ $env:GOPROXY='off'; $env:GOFLAGS='-mod=mod'
   与植入体日志里的 `flushed N frames`，N>=2）；
 - **不要动** `shell.c`（本次一行没碰）。
 
-### D. 桩补 beacon 模式
-- 目标：桩实现 `BeaconRegister(93)/BeaconTasks(94)`，把 beacon×http 纳入离线回归；
-- 落点：`tests/gzipfix/stub.go`；断言 `STUB BEACON REGISTER ok` / `STUB BEACON CHECKIN ok`。
+### D. ✅ 已完成 — 桩补 beacon 模式
+- 桩实现 `BeaconRegister(93)` / `BeaconTasks(94)`：
+  - register → 记 id，打 `STUB BEACON REGISTER ok: id=... interval=... jitter=...`；
+  - 第一次「0 results」的 check-in → 排一个 `BeaconTasks{ID, Tasks=[Ls(id=7,type=5)], NextCheckin=1}`，
+    打 `STUB BEACON TASK queued`；
+  - 后续带结果的 check-in → 打 `STUB BEACON RESULT ok: results=N`；
+- 门禁：`http-stub-selftest.ps1 -Beacon`（beacon×http 现在有离线回归了）；
+- 注意：上行 check-in 的 field 2 是**结果**，不是任务（与 mtls-testserver 打印
+  `BEACON CHECKIN ok: tasks=N` 的口径一致：那个 N 也是上行的结果数）。
 
 ### E. 3.6 DNS / WG 通道
 - `channel.h` 已预留 `poll()`；`channel.c` 加分派分支即可，调度器零改动；
