@@ -91,6 +91,9 @@ tests\scripts\http-encoder-selftest.ps1
 
 # 5) HTTP 下行验签（未签名体必须被拒 → 签名体必须通）
 tests\scripts\http-signature-selftest.ps1
+
+# 6) HTTP 批式 flush（shell 突发帧，断言多帧一批 + keep-alive）
+tests\scripts\http-stub-selftest.ps1 -Port 9797 -ShellBurst
 ```
 > PowerShell 执行策略会拦脚本：用
 > `powershell -NoProfile -ExecutionPolicy Bypass -File <脚本> -Port N`（本机没有 `pwsh`）。
@@ -160,16 +163,26 @@ $env:GOPROXY='off'; $env:GOFLAGS='-mod=mod'
 - **实际**：服务端不剥（`server/cryptography/cryptography.go:216`），上行带签名 = 服务端解不出 nonce = 404；
   签名只在**下行**，且 implant 必须验。见本节 B（已完成）与 23-protocol §2。
 
-### C. 隧道帧批量 flush（性能）— 未完成
-- 现状：session×http 下每帧隧道数据一次 POST，且每次 POST 都新建 TCP 连接
-  （`http_session_exchange()` 里 `Connection: close`），交互延迟明显；
+### C. ✅ 已完成 — 隧道帧批量 flush（性能）
+- 现状（改前）：session×http 下每帧隧道数据一次 POST，且每次 POST 都新建 TCP 连接
+  （`Connection: close`），交互延迟明显；
 - **约束（实测）**：一个 POST 只能装一个信封（服务端整条明文 `proto.Unmarshal` 成单 Envelope，
   `server/c2/http.go:697-703`），所以"多信封攒一个 POST"不成立；
-- 可行方案：①keep-alive 复用连接（省掉每帧的 TCP/TLS 握手）；
-  ②POST 连接上做请求流水线（一帧一请求，但一次 write 突发 + 一次 drain，把 N 个 RTT 压成 1 个）；
-  ③GET 长轮询必须走**另一条**连接，否则会把流水线堵死；
-- 落点：`http_session.c`（连接池 + 响应帧解析：Content-Length / chunked / 204 无体）
-  + `channel_http.c` 的 send 回调；**不要动** `shell.c`。
+- 实现（`http_session.c` + `http_session.h`）：三件事
+  1. **keep-alive 连接池**：POST 一条、长轮询 GET 另一条（互不阻塞），自带
+     响应解析（Content-Length / chunked / 204 无体 / 读到 EOF 才结束）；
+  2. **微批流水线**：`send()` 把已编码的**完整 HTTP 请求**压进队列，达到 8 帧或攒满
+     5 ms（`HTTP_SESSION_FLUSH_WINDOW_MS`）后**一次性 write 出去**，再顺序 drain 响应
+     ——N 个 RTT 压成 1 个；`recv()` 前先 flush，`close()` 结束前尽力 flush；
+  3. **beacon 不攒批**（`sliver_config_is_beacon()`）：checkin 必须立刻上线，
+     不能等窗口；
+- 返回码语义也理顺了：`recv()` 0=有信封 / 1=空闲或丢弃坏体（链路仍活）/ -1=需重建，
+  `channel_http.c` 映射成调度器的 -1（继续循环）/ 1（重连）；
+- 实测（离线桩，`-ShellBurst`）：shell 一次命令产生 **1102 个 TunnelData 帧**，
+  改前是 1102 次 TCP 连接 + 1102 个 RTT，改后是 **1 条 TCP 连接、每批 8 帧**；
+- 回归网：`http-stub-selftest.ps1 -ShellBurst`（断言 `STUB BURST ok` 的 `peak_per_conn>=2`
+  与植入体日志里的 `flushed N frames`，N>=2）；
+- **不要动** `shell.c`（本次一行没碰）。
 
 ### D. 桩补 beacon 模式
 - 目标：桩实现 `BeaconRegister(93)/BeaconTasks(94)`，把 beacon×http 纳入离线回归；
