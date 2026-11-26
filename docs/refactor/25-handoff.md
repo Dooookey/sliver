@@ -211,10 +211,38 @@ $env:GOPROXY='off'; $env:GOFLAGS='-mod=mod'
     WG 三个 secret 已在构建期注入。
 - **下次开工从 26 文档 §4 的步骤 1（DNS）开始**，离线桩方案在 §2.5。
 
-### F. 可选
-- beacon 缓冲式 shell（**必须做背压**：队列满时暂停 reader）；
-- 按 `SLIVER_IS_BEACON` 裁剪产物（省 5~7KB，但构建配置翻倍）；
-- 心跳间隔可配置。
+### F. 未开始 — 可选（设计已定，按这个做）
+#### F1. beacon 缓冲式 shell（**必须背压**）
+- 现状：`beacon.c` 只注册了 rpc sender，`g_send`（shell sender）为 NULL，所以
+  `sliver_rpc_handle_shell()` 直接返回 "shell is not available in beacon mode"；
+  `sliver_rpc_set_capabilities(0)` 清掉了 `SLIVER_CAP_TUNNEL`（`dispatch.c:337`）。
+- 目标：beacon 下也能开 shell——输出进 pending 队列，随 check-in 批量上交。
+- 做法（本会话已确认过的约束都在这）：
+  1. `beacon.c` 加 `beacon_shell_send(type, data, len)`：把 `TunnelData` 包成 envelope
+     （id=0）后 `pending_push`；**队列满时阻塞**而不是丢弃（丢一帧就永久打乱隧道
+     sequence，见 `shell.c` 的 `sequence/read_sequence` 语义）；
+  2. **platform.h 没有条件变量**（只有 mutex/thread/sleep）。两条路：
+     (a) 加 `sliver_cond_t`（win32 `CONDITION_VARIABLE` + posix `pthread_cond_t`）——干净；
+     (b) 生产者每 20 ms 重查队列 + 检查 stop 标志——零平台改动，但要多写一个停止路径。
+     **建议 (a)**，因为 F1 之后 portfwd 也要同一套背压；
+  3. 能力位拆开：`SLIVER_CAP_TUNNEL`（双工）之外加 `SLIVER_CAP_SHELL_BUFFERED`，
+     `shell.c` 改成 `if (!TUNNEL && !SHELL_BUFFERED) refuse;`——否则 beacon 下
+     portfwd 会跟着被放行，而 portfwd 没有缓冲实现；
+  4. 退出路径：beacon 结束前必须 `sliver_shell_shutdown()`（terminate 子进程 + 唤醒等待者），
+     否则 reader 线程会卡在背压等待里；
+  5. **会破的现有断言**：`inject-config-selftest.ps1 -Beacon` 现在把 shell 任务当作
+     "应被能力位拒绝"（`mtls-testserver` 打印 `shell` 任务 + `BEACON CHECKIN ok: tasks=2`）。
+     改成放行后，shell 结果 + 若干 TunnelData 帧会进后续 check-in，`tasks=` 计数会变，
+     必须同步改断言，并新增一个"背压不丢帧"的用例（子进程狂输出 → 检查 sequence 连续）。
+#### F2. 按 `SLIVER_IS_BEACON` 裁剪产物
+- 值：省 5~7KB（beacon 不需要 shell/portfwd/session 调度）。
+- 代价：构建配置翻倍，且 ctest 与 harness 都要按模式各跑一遍。
+- 落点：CMake 里按 `SLIVER_IS_BEACON` 过滤 `SLIVER_CORE_SOURCES` + `dispatch.c` 的表项。
+#### F3. 心跳间隔可配置
+- **前置**：`server/cppbuild/config.go` 现在**没有**心跳字段（`config.go:18-32` 只有
+  reconnect/beacon interval/jitter/poll_timeout）。没有 Go 侧写入的配置项 = 死配置，
+  所以这一项要先在 cppbuild + `clientpb.ImplantConfig` 里落字段，再动 cmake 宏和 C 访问器。
+- C 侧现状：`session.c` 用编译期 `SLIVER_HEARTBEAT_TICK_MS`。
 
 ---
 
