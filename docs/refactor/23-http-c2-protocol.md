@@ -25,12 +25,23 @@ C 端可强制 **NoEncoder**：只要 `nonce % 65537 == 0`（`EncoderFromNonce` 
 - **发送**（`httpclient.go` 的 `writeEnvelope` 路径）：
   `body = encoder.Encode( SessionCtx.Encrypt( envelope ) )` → `POST`，
   期望 **202 Accepted**（无响应体，需 drain）。
+  **上行不带签名**：implant 侧 `CipherContext.Encrypt` 只加密（`implant/sliver/cryptography/crypto.go:240`），
+  服务端 `CipherContext.Decrypt` 也**不剥**任何前缀（`server/cryptography/cryptography.go:216`
+  直接从第 0 字节取 nonce）。给上传体加 74B 头会让服务端解不出 nonce → 404。
 - **接收 / 轮询**（`ReadEnvelope`，`httpclient.go:436-476`）：
   `GET`（无请求体）→
   - **200**：响应体 `encoder.Decode` → `SessionCtx.Decrypt` → `proto.Unmarshal` 成 Envelope；
   - **204**：无任务（正常空轮询）；
   - **403**：session 失效 → 必须重建会话。
+  **下行带签名**：服务端 `CipherContext.Encrypt` 把 `minisign.SignRawBuf(ciphertext)` 的 74B
+  原始签名拼在密文前面（`server/cryptography/cryptography.go:278`），`pollHandler` 再对
+  **整个 `[74B sig][nonce‖AEAD]`** 做 `encoder.Encode`（`server/c2/http.go:749-756`）。
+  implant 侧 `CipherContext.Decrypt` 强制校验：`len(msg) < 74` 或验签失败一律拒绝
+  （`implant/sliver/cryptography/crypto.go:188-206`）。
 - **关闭**：`CloseSession()`（`httpclient.go:567+`）先撤销在途 poll，再发关闭请求。
+- **一个 POST 只装一个信封**：`sessionHandler` 把整个明文 `proto.Unmarshal` 成单个
+  `Envelope`（`server/c2/http.go:697-703`），所以"多信封攒一个 POST"在协议层不成立；
+  降延迟只能靠 keep-alive / 请求流水线（见 25-handoff §6 C）。
 
 ## 3. 服务端校验顺序（404/403 的来源）
 

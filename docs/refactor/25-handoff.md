@@ -85,7 +85,16 @@ tests\scripts\http-stub-selftest.ps1 -Port 9796       # 期望 "http stub selfte
 # 3) mtls 全量（13 类 RPC + shell 400+ 帧 + 3 轮重连）
 tests\scripts\inject-config-selftest.ps1 -Port 9794
 tests\scripts\inject-config-selftest.ps1 -Port 9794 -Beacon
+
+# 4) HTTP 编码器矩阵（AUTO/nop/base64/hex/base32/gzip，各跑一遍桩）
+tests\scripts\http-encoder-selftest.ps1
+
+# 5) HTTP 下行验签（未签名体必须被拒 → 签名体必须通）
+tests\scripts\http-signature-selftest.ps1
 ```
+> PowerShell 执行策略会拦脚本：用
+> `powershell -NoProfile -ExecutionPolicy Bypass -File <脚本> -Port N`（本机没有 `pwsh`）。
+> 首次跑桩需要 `filippo.io/age` 在模块缓存里，离线（`GOPROXY=off`）失败时先用默认 proxy 构建一次。
 Go 工具离线构建（依赖已在 GOMODCACHE）：
 ```powershell
 $env:GOPROXY='off'; $env:GOFLAGS='-mod=mod'
@@ -103,14 +112,41 @@ $env:GOPROXY='off'; $env:GOFLAGS='-mod=mod'
 | beacon 注册日志假成功 | `beacon: registered` 但没上线 | 已修（检查 send 返回值） |
 | PowerShell `git commit -m "带引号"` | 参数被拆坏 | 用 `-F 消息文件` |
 | HTTP 请求缺 nonce | 服务端 404 | `session_target()` 已自动加，勿删 |
-| poll 响应带 74B 签名头 | 解密失败 | 已兼容两种布局 |
+| poll 响应带 74B 签名头 | 解密失败 | 已改为**强制验签**后解密（见下条） |
+| 以为"上传也要带签名头" | 服务端 404 | **错**：上行必须裸 `nonce‖AEAD`，服务端 `Decrypt` 不剥 74B；签名只在**下行**，见 23-protocol §2 |
+| 忘记剥 74B 再 `encoder.Encode` | 换 base64/hex 后解密失败 | 服务端是"先签名后编码"，故解码后才是 `[74B][cipher]`；桩已按此顺序实现 |
+| PowerShell `$array -notmatch "x"` | 明明有日志却报 MISSING | 数组上是**过滤**语义，先用 `| Out-String` 拼成字符串 |
+| 脚本被 ExecutionPolicy 拦 | `禁止运行脚本` | `powershell -NoProfile -ExecutionPolicy Bypass -File ...` |
 | session over http 静默退出 | 无日志 | 已修（mTLS 前置检查仅对 mtls://） |
 
 ---
 
 ## 6. 剩余工作（按优先级，含落点）
 
-### A. 完成 3.2 编码器实测（最小改动）
+> **进度（2026-11-26）**：A ✅、B ✅（方向已纠正为下行验签）。C/D/E/F 未动。
+
+### A. ✅ 已完成 — 3.2 编码器实测
+- `src/transport/http_session.c`：`SLIVER_HTTP_SESSION_ENCODER` 改为构建期可钉（`-1` = 运行期选），
+  运行期顺序 base64 → hex → base32 → nop（按 `config.encoders` 里实际有的 id）；
+  `cmake/SliverOptions.cmake` 新增 `SLIVER_HTTP_ENCODER=AUTO|NOP|BASE64|HEX|BASE32|GZIP`，
+  CMake 侧翻译成 `SLIVER_HTTP_SESSION_ENCODER=<ordinal>`（ordinal 见 `include/sliver/crypto.h`）。
+- 回归网：`tests/scripts/http-encoder-selftest.ps1` 把 6 种配置各跑一遍桩；
+  `http-stub-selftest.ps1 -Encoder <NAME>` 跑单个。桩会打印 `STUB ENCODER <name>`，
+  harness 断言这个值——否则"静默回落 nop"也会假通过。
+- 实测：AUTO/nop/base64/hex/base32/gzip 六种全绿。
+
+### B. ✅ 已完成 — 3.4 签名头（**方向与原始描述相反**）
+- 原描述"上传侧加 74B 签名头"是错的：服务端 `CipherContext.Decrypt` 不从第 0 字节之外找 nonce，
+  上行带签名会 404（见 23-protocol §2）。
+- 真正缺的是**下行验签**：`sliver_http_session_recv()` 原先"跳过 74B 就当没事"，
+  等于接受任何未签名体。现在按 Go implant 的 `CipherContext.Decrypt` 实现：
+  长度不足 74+12+16 → 拒；`sliver_minisign_raw_verify()` 失败 → 拒；通过才解密。
+- 桩补真实签名：`tests/gzipfix/signer.go` 从 age identity 派生 ed25519（与 mtls-testserver 同法），
+  按服务端顺序输出 `encoder.Encode([74B sig][nonce‖AEAD])`，并写 `stub-signer.pub` 供配置注入。
+  `STUB_SIGN=0` 时发全零头，用于负向回归。
+- 回归网：`tests/scripts/http-signature-selftest.ps1`（未签名必须被拒 → 签名必须通）。
+
+### A0. 原始待办（保留原文，供对照）
 1. `src/transport/http_session.c` 顶部 `#define SLIVER_HTTP_SESSION_ENCODER SLIVER_ENCODER_NOP`
    改为 `SLIVER_ENCODER_BASE64`；
 2. 跑桩：`$env:STUB_ENC_MAP="101:base64"`（id 需与测试配置 `encoders.base64` 一致），
@@ -119,16 +155,21 @@ $env:GOPROXY='off'; $env:GOFLAGS='-mod=mod'
 4. 全绿后把默认值改成运行时选择："优先 base64，缺失则 hex，最后 nop"。
 > **风险**：编码不一致会 404；**收益**：摆脱 NoEncoder 恒等编码。
 
-### B. 3.4 上传侧签名头
-- 现状：请求体是裸 `nonce‖AEAD`，服务端当前接受；
-- 目标：`[74B minisign][nonce‖AEAD]`（服务端 `CipherContext.Decrypt` 会剥 74 字节）；
-- 做法：`frame.c` 暴露"只签名不写长度"的辅助；`http_session.c` send 前调用；
-- 验证：先让桩开启校验（红）→ 改 implant → 绿。
+### B0. 原始待办（已作废，方向错误，勿照做）
+- 原描述：请求体改 `[74B minisign][nonce‖AEAD]`，理由是"服务端 `CipherContext.Decrypt` 会剥 74 字节"。
+- **实际**：服务端不剥（`server/cryptography/cryptography.go:216`），上行带签名 = 服务端解不出 nonce = 404；
+  签名只在**下行**，且 implant 必须验。见本节 B（已完成）与 23-protocol §2。
 
-### C. 隧道帧批量 flush（性能）
-- 现状：session×http 下每帧隧道数据一次 POST，交互延迟明显；
-- 目标：`http_session_send` 支持把多帧攒批（如 50ms 或积满 8 帧）一次提交；
-- 落点：`http_session.c` + `channel_http.c` 的 send 回调；**不要动** `shell.c`。
+### C. 隧道帧批量 flush（性能）— 未完成
+- 现状：session×http 下每帧隧道数据一次 POST，且每次 POST 都新建 TCP 连接
+  （`http_session_exchange()` 里 `Connection: close`），交互延迟明显；
+- **约束（实测）**：一个 POST 只能装一个信封（服务端整条明文 `proto.Unmarshal` 成单 Envelope，
+  `server/c2/http.go:697-703`），所以"多信封攒一个 POST"不成立；
+- 可行方案：①keep-alive 复用连接（省掉每帧的 TCP/TLS 握手）；
+  ②POST 连接上做请求流水线（一帧一请求，但一次 write 突发 + 一次 drain，把 N 个 RTT 压成 1 个）；
+  ③GET 长轮询必须走**另一条**连接，否则会把流水线堵死；
+- 落点：`http_session.c`（连接池 + 响应帧解析：Content-Length / chunked / 204 无体）
+  + `channel_http.c` 的 send 回调；**不要动** `shell.c`。
 
 ### D. 桩补 beacon 模式
 - 目标：桩实现 `BeaconRegister(93)/BeaconTasks(94)`，把 beacon×http 纳入离线回归；
