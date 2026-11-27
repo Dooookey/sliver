@@ -101,6 +101,9 @@ tests\scripts\http-stub-selftest.ps1 -Port 9797 -ShellBurst
 # 7) beacon×http（register → check-in → task → result）
 tests\scripts\http-stub-selftest.ps1 -Port 9798 -Beacon
 
+# 7b) beacon 缓冲式 shell（背压：帧数超队列深度、sequence 无空洞、能收到 TunnelClose）
+tests\scripts\http-stub-selftest.ps1 -Port 9799 -BeaconShell
+
 # 8) **真实 listener**（需要 sliver-server.exe；跑 4 种组合，每种都做 ls/pwd 往返）
 tests\scripts\live-listener-smoke.ps1 -All
 ```
@@ -143,6 +146,15 @@ $env:GOPROXY='off'; $env:GOFLAGS='-mod=mod'
 | 受限 shell 下 MSBuild 写不了 `%TEMP%` | `cmake -S: exit status 1` + `MSB6003 ... Access is denied` | 起服务器前把 `TEMP`/`TMP` 指到工作区目录 |
 | 会话 id 不是 UUID | 解析失败 | 是 8 位 hex（`eb2e3cab`），匹配 `Session <id> <name>` 或表格首列 |
 | 输出回调跨 runspace 写字符串 | 内容凭空丢失（banner 像没打印） | 用 `ConcurrentQueue` + 主线程 drain，别在事件里 `+=` |
+
+**beacon 缓冲式 shell 的坑（F1 已处理）**
+
+| 坑 | 现象 | 处置 |
+|---|---|---|
+| 想给结果队列加背压 | beacon 主循环也 push 结果，一阻塞就把唯一 drain 线程锁死 | 结果 **非阻塞** push、只有 shell reader 走 `pending_push_blocking` |
+| 编码队列时不上锁 | 生产者并发 push 导致编码读到撕裂的条目 | `pending_take()` 在锁内快照 |
+| `cmd.exe /K` 收到 stdin 关闭不退出 | reader 永远等不到 EOF，发不出 `MsgTunnelClose` | 测试里发 `exit\r\n` 让子进程自己退出 |
+| 以为一帧 16KB | 实测子进程管道小读 → 每帧只有 ~113 字节，200KB 输出就是 ~1800 帧 | 算 beacon 需几次 check-in 时按 ~113 字节估；后续可在 reader 侧合并相邻读 |
 
 ---
 
@@ -228,11 +240,34 @@ $env:GOPROXY='off'; $env:GOFLAGS='-mod=mod'
     WG 三个 secret 已在构建期注入。
 - **下次开工从 26 文档 §4 的步骤 1（DNS）开始**，离线桩方案在 §2.5。
 
-### F. 未开始 — 可选（设计已定，按这个做）
-#### F1. beacon 缓冲式 shell（**必须背压**）
-- 现状：`beacon.c` 只注册了 rpc sender，`g_send`（shell sender）为 NULL，所以
-  `sliver_rpc_handle_shell()` 直接返回 "shell is not available in beacon mode"；
-  `sliver_rpc_set_capabilities(0)` 清掉了 `SLIVER_CAP_TUNNEL`（`dispatch.c:337`）。
+### F. 部分完成 — 可选
+#### F1. beacon 缓冲式 shell（背压）✅ 已完成
+- 平台层新增 `sliver_cond_t`（win32 `CONDITION_VARIABLE` / posix `pthread_cond_t`）：
+  `sliver_cond_create/destroy/wait/signal/broadcast`（`platform.h` + 两个 `thread.c`）。
+- `beacon.c` 的结果队列改成双生产者模型：
+  - **check-in 循环**（RPC 结果）用**非阻塞** push —— 它是唯一 drain 的线程，阻塞就是自锁；
+  - **shell reader**（TunnelData 帧）用 `pending_push_blocking()`，队列满时挂起；
+  - `pending_drop()` 之后 `cond_broadcast` 唤醒生产者；`pending_stop()` 释放挂起者。
+- 顺手修掉一个真竞态：`beacon_checkin()` 原来不加锁直接读 `g_pending[]` 去编码，
+  现在 `pending_take()` 在锁内做快照。
+- 能力位拆分：`SLIVER_CAP_TUNNEL`（双工）之外新增 `SLIVER_CAP_SHELL_BUFFERED`，
+  beacon 只给后者，所以 shell 放行、portfwd 仍然拒绝。
+- 回归网：
+  - `ctest` 第 8 项 `beacon_queue`（`implant --beacon-queue-selftest`）：
+    容量上界、阻塞生产者停车、FIFO、stop 释放，全部确定性断言；
+  - `http-stub-selftest.ps1 -BeaconShell`：桩驱动一条 beacon shell，输出 ~25KB →
+    **261 帧（>64 队列深度，背压必然触发）、gaps=0、close_seq=261**，
+    即"帧没丢、reader 跑到 EOF 并发出 TunnelClose"。
+- 连带改动：`inject-config-selftest -Beacon` 原来用 `shell` 任务当"应被拒"的探针，
+  现在 beacon 允许 buffered shell（会真的拉起子进程、把输出塞进后续 check-in），
+  所以 `mtls-testserver` 改成用 `portfwd` 任务当"应被拒"探针（能力位在解码前就拒绝，
+  不产生子进程），断言仍是 `tasks=2`。
+- 已知取舍：子进程管道按小块读（实测 ~113 字节/帧），一帧一次结果投递，
+  beacon 下每 64 帧一次 check-in。**后续优化**：reader 侧合并相邻读（会动 `shell.c`，
+  属于 P1 之后的性能项）。
+#### F1-旧设计方案（保留供对照）
+- 现状（改前）：`beacon.c` 只注册 rpc sender，`g_send`（shell sender）为 NULL，所以
+  `sliver_rpc_handle_shell()` 直接返回 "shell is not available in beacon mode"。
 - 目标：beacon 下也能开 shell——输出进 pending 队列，随 check-in 批量上交。
 - 做法（本会话已确认过的约束都在这）：
   1. `beacon.c` 加 `beacon_shell_send(type, data, len)`：把 `TunnelData` 包成 envelope
