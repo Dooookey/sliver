@@ -53,12 +53,18 @@ tests\scripts\inject-config-selftest.ps1 -Port 9794 -Beacon # mtls beacon
 
 ### P0. 收尾与工程化（0.5~1 天）
 
-| 项 | 落点 | 说明 |
+| 项 | 落点 | 状态 |
 |---|---|---|
-| 记录 session×http 真实 listener 实测 | `25-handoff §8`、`24-audit §3.3` | 把"仍欠复测"改成已闭环，附生成命令与观察点 |
-| 真实 listener 回归脚本化 | `tests/scripts/live-listener-smoke.ps1` | 参数化 `-Server/-Listener/-Session/-Beacon`，只做上门+`ls`+`pwd`，失败即报。让"实测"可重复，不再靠人手点 |
-| 打 tag `v0.15.0` | 两仓库 | implant-cpp `8ca9c93` / sliver 里程碑提交；铁律照旧两仓库各一次 |
-| 修 `24-audit §3.4` 的错误方向 | `24-audit` | 该节"上传加 74B 签名头"已被证伪，加作废标记指到 25-handoff §6 B |
+| 记录 session×http 真实 listener 实测 | `25-handoff §8`、`24-audit §3.3` | ✅ |
+| **真实 listener 回归脚本化** | `implant-cpp/tests/scripts/live-listener-smoke.ps1` | ✅ `-All` 四组合全绿（2026-11-27） |
+| 打 tag `v0.15.0` | 两仓库 | ✅ |
+| 修 `24-audit §3.4` 的错误方向 | `24-audit` | ✅ |
+
+> `live-listener-smoke.ps1` 做的事：起 server console → `mtls/http --lport N` →
+> `generate-cpp [beacon]`（走真实 RPC + cppbuild）→ 跑产物 → `sessions/beacons` →
+> `use <id>` → `cd` + `ls` + `pwd` 往返断言。**它抓到过 4 个只走真实 listener 才会出现的坑**
+> （slivers 目录必须在 root 下 / 残留进程占产物 / 持久化 listener 抢端口 / beacon 间隔下限），
+> 全部记在 `25-handoff §5`。
 
 ### P1. 传输补齐（6~9 天，**主线**）
 

@@ -100,6 +100,9 @@ tests\scripts\http-stub-selftest.ps1 -Port 9797 -ShellBurst
 
 # 7) beacon×http（register → check-in → task → result）
 tests\scripts\http-stub-selftest.ps1 -Port 9798 -Beacon
+
+# 8) **真实 listener**（需要 sliver-server.exe；跑 4 种组合，每种都做 ls/pwd 往返）
+tests\scripts\live-listener-smoke.ps1 -All
 ```
 > PowerShell 执行策略会拦脚本：用
 > `powershell -NoProfile -ExecutionPolicy Bypass -File <脚本> -Port N`（本机没有 `pwsh`）。
@@ -127,6 +130,19 @@ $env:GOPROXY='off'; $env:GOFLAGS='-mod=mod'
 | PowerShell `$array -notmatch "x"` | 明明有日志却报 MISSING | 数组上是**过滤**语义，先用 `| Out-String` 拼成字符串 |
 | 脚本被 ExecutionPolicy 拦 | `禁止运行脚本` | `powershell -NoProfile -ExecutionPolicy Bypass -File ...` |
 | session over http 静默退出 | 无日志 | 已修（mTLS 前置检查仅对 mtls://） |
+
+**真实 listener 路径的坑（live-listener-smoke.ps1 已全部处理，换环境重做时照抄）**
+
+| 坑 | 现象 | 处置 |
+|---|---|---|
+| `SLIVER_SLIVERS_DIR` 不在 `SLIVER_ROOT_DIR` 之内 | 服务器日志 `invalid path ... is not a subdirectory of ...`，构建记录没入库 | 产物目录放 root 下；否则 listener 认不出植入体签名密钥，会话被立刻断开（`unknown implant signature key`，植入体侧只看到 connection closed） |
+| 旧植入体进程没退 | cppbuild `collect artifact: ... being used by another process` | 每次运行用唯一 `--name`（脚本加随机后缀），开跑前清扫 `smoke-*` 进程 |
+| 服务器持久化 listener | 复用 root 时 `mtls --lport N` 报 `port N is in use`（旧 listener 自动重启） | 每次运行删掉 `<root>/sliver.db*`（脚本默认），别整个删 root（要重建 240MB 工具链） |
+| `beacon --seconds` 太小 | `beacon interval must be 5s or greater` | 用 `--seconds 5 --jitter 1` |
+| 控制台输出不主动 flush | 等 banner 等 300s 也没动静 | 发一条 `version` 探活，有回显即就绪 |
+| 受限 shell 下 MSBuild 写不了 `%TEMP%` | `cmake -S: exit status 1` + `MSB6003 ... Access is denied` | 起服务器前把 `TEMP`/`TMP` 指到工作区目录 |
+| 会话 id 不是 UUID | 解析失败 | 是 8 位 hex（`eb2e3cab`），匹配 `Session <id> <name>` 或表格首列 |
+| 输出回调跨 runspace 写字符串 | 内容凭空丢失（banner 像没打印） | 用 `ConcurrentQueue` + 主线程 drain，别在事件里 `+=` |
 
 ---
 
