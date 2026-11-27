@@ -68,9 +68,11 @@ tests\scripts\inject-config-selftest.ps1 -Port 9794 -Beacon # mtls beacon
 
 ### P1. 传输补齐（6~9 天，**主线**）
 
+> **进度（2026-11-28）**：DNS wire ✅、beacon 缓冲式 shell ✅、F2/F3 未动。
+
 | 项 | 落点 | 验收 | 粗估 |
 |---|---|---|---|
-| **DNS wire** | `src/proto/dns_proto.c`(新) + `src/transport/channel_dns.c` + resolver 发现 | 离线 DNS 桩全链（INIT → SESSION → POLL → 结果），加一条负例（不签名拒收）；真 listener DNS 实测 | 3~5d |
+| **DNS wire** | `src/proto/dns_proto.c`(新) + `src/transport/channel_dns.c` + resolver | 离线 DNS 桩全链（INIT → SESSION → POLL → 结果）+ 负例；真 listener `dns --domains` 实测 session 与 beacon | ✅ 已完成（见 25-handoff §6 E，剩系统 resolver 发现） |
 | **beacon 缓冲式 shell** | `beacon.c`(sender+背压) + `rpc.h`(能力位) + `shell.c`(放行) + platform 条件变量 | 背压不丢帧（sequence 连续）+ `-BeaconShell` 端到端 + `beacon_queue` 单测 | ✅ 已完成（见 25-handoff §6 F1） |
 | **产物裁剪** | `CMakeLists.txt` 按 `SLIVER_IS_BEACON` 过滤 + `dispatch.c` 表项裁剪 | 两套构建都过 8 道门；产物 −5~7KB | 0.5d |
 | **心跳间隔可配置** | `cppbuild/config.go` + `clientpb` + cmake 宏 + `session.c` | 先在服务端落字段（现在是死配置风险），再改 C | 0.5d |

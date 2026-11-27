@@ -1,5 +1,9 @@
 # DNS / WireGuard 通道：现状、协议事实与实现计划
 
+> **2026-11-28 更新**：**DNS 已实现并实测通过**（离线桩 + 真 listener × session/beacon）。
+> 本文 §2 的协议事实已全部落地到 `src/transport/channel_dns.c`；§4 的步骤 1 完成，
+> 下一步是「系统 resolver 发现」与「多 resolver 并发」，以及 WG（§3）。
+
 本文替代"翻 Go 源码"，为 25-handoff §6 的 **E（3.6 DNS / WG 通道）** 提供落点。
 当前状态：**接缝已就位、wire 未实现**（见 §1）。所有行号为本仓库实测。
 

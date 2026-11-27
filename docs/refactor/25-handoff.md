@@ -104,8 +104,13 @@ tests\scripts\http-stub-selftest.ps1 -Port 9798 -Beacon
 # 7b) beacon 缓冲式 shell（背压：帧数超队列深度、sequence 无空洞、能收到 TunnelClose）
 tests\scripts\http-stub-selftest.ps1 -Port 9799 -BeaconShell
 
-# 8) **真实 listener**（需要 sliver-server.exe；跑 4 种组合，每种都做 ls/pwd 往返）
+# 7c) DNS 通道离线全链（INIT → 上传 → POLL → 任务结果）
+tests\scripts\dns-stub-selftest.ps1 -Port 15353
+tests\scripts\dns-stub-selftest.ps1 -Port 15354 -UnsignedBody   # 负例：不签名必须被拒
+
+# 8) **真实 listener**（需要 sliver-server.exe；mtls/http/dns × session/beacon）
 tests\scripts\live-listener-smoke.ps1 -All
+tests\scripts\live-listener-smoke.ps1 -Listener dns -Mode session
 ```
 > PowerShell 执行策略会拦脚本：用
 > `powershell -NoProfile -ExecutionPolicy Bypass -File <脚本> -Port N`（本机没有 `pwsh`）。
@@ -228,17 +233,32 @@ $env:GOPROXY='off'; $env:GOFLAGS='-mod=mod'
 - 注意：上行 check-in 的 field 2 是**结果**，不是任务（与 mtls-testserver 打印
   `BEACON CHECKIN ok: tasks=N` 的口径一致：那个 N 也是上行的结果数）。
 
-### E. 部分完成 — 3.6 DNS / WG 通道（接缝就位，wire 待做）
-- **已完成**：`channel.c` 的 `dns://` / `wg://` 分派 + 两个 channel 接缝文件
-  （`src/transport/channel_dns.c`、`channel_wg.c`，**明确报"未实现"而不是伪装成 mtls**）；
-  `channel.h` 的 dial 原型与 scheme 说明；`CMakeLists.txt` 已纳入（记得删构建目录重建）。
-- **已核实的事实与实施顺序**全部写进 **`26-dns-wg-transport-plan.md`**：
-  - DNS：dnspb 消息 + base32 subdomain + 每查询 ~60B 数据面 + TXT/AAAA + resolver 发现；
-    age keyex / CipherContext（含 74B 验签）/ base32 都已现成，缺的只是编解码与分片；
-  - WG：隧道内部就是 `MUX/1 + yamux + 签名帧`（`channel_mtls.c` 已有），
-    缺的是 TCP key-exchange bootstrap + Noise_IK + L3 载体；
-    WG 三个 secret 已在构建期注入。
-- **下次开工从 26 文档 §4 的步骤 1（DNS）开始**，离线桩方案在 §2.5。
+### E. 部分完成 — 3.6 DNS / WG 通道
+#### DNS ✅ 已完成（wire + 离线桩 + 真 listener 实测）
+- 代码：
+  - `include/sliver/dns_proto.h` + `src/proto/dns_proto.c`：dnspb.DNSMessage 编解码；
+  - `src/transport/channel_dns.c`：POLL 通道全实现（UDP、TXT/A 查询、分包、init、
+    poll→manifest→分片下载、74B 验签、CLEAR、URL 解析 `dns://<parent>?resolvers=ip[:port]`）；
+  - `src/modes/implant.c`：scheme 校验放开 `dns://` / `wg://`，DNS 的 host 解析到 `?` 为止；
+  - 平台层：`sliver_udp_open()`（win32/posix）。
+- 协议要点（实测钉死）：
+  - 查询名 = base32(DNSMessage) 分 ≤63 字符标签 + `.parent`（parent 规范成 `.parent.`）；
+  - 子数据空间 = `254 - len(parent) - (1 + (254-len(parent))/64)`；
+  - **TXT 应答体是 Sliver 自定义 base64**（`SLIVER_ENCODER_BASE64`），多条 character-string 拼接后解码；
+  - A 应答只带 CRC32 ack；INIT 的非末尾分片只回空成功（客户端**不得**要求载荷）；
+  - 会话 id = msgID 低 24 位（`msgCount<<24 | sessionID`）；POLL 用裸 sessionID；
+  - 下行密文带 74B minisign 签名（与 HTTP 一致），必须验签再解密。
+- 回归网：
+  - `tests/gzipfix/dns_stub.go`（Go UDP DNS 桩，真 age keyex + CipherContext + 签名 + base32/base64）；
+  - `tests/scripts/dns-stub-selftest.ps1`（正例：INIT→上传→POLL→任务结果；`-UnsignedBody` 负例）；
+  - `live-listener-smoke.ps1 -Listener dns`（真实 server 的 `dns --domains smoke.test` listener，
+    `dns × session` 与 `dns × beacon` 均实测通过）。
+- **仍缺**：系统 resolver 自动发现（当前必须 `?resolvers=`）；多 resolver/worker 并发
+  （现在是单 resolver 同步查询，功能等价但吞吐低）。
+
+#### WG ⏸ 仅接缝
+- `channel_wg.c` 仍明确报未实现；隧道内部可复用 `channel_mtls.c` 的 `MUX/1 + yamux + 签名帧`，
+  缺的是 TCP key-exchange bootstrap + Noise_IK + L3 载体（见 `26-dns-wg-transport-plan.md` §3）。
 
 ### F. 部分完成 — 可选
 #### F1. beacon 缓冲式 shell（背压）✅ 已完成
