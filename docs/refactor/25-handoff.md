@@ -283,12 +283,13 @@ $env:GOPROXY='off'; $env:GOFLAGS='-mod=mod'
 | v0.12.0 | `98ef2db` | `836dda68` | session + beacon（mtls） |
 | v0.13.0 | `5e6283f` | `7beb0d16` | + beacon×http(s)（**session×http 尚未修**） |
 | v0.14.0 | `1c216f3` | `bf33a98b` | 四模式全绿 + 离线 HTTP 回归网 |
-| **v0.15.0**（**未打 tag**） | **`8ca9c93`** | **`b1427821`** | **A+B+C+D 完成（编码器矩阵 / 下行强制验签 / keep-alive 批式 flush / beacon 桩）+ E 接缝 + F 设计** |
+| **v0.15.0** | **`32e9ffa`** | **本条提交（tag 指向它）** | **A+B+C+D 完成 + E 接缝 + F 设计 + 真实 listener 四组合回归脚本化** |
 
-> 完成度（2026-11-26 会话）：A ✅ / B ✅（方向纠正为下行验签）/ C ✅ / D ✅ /
-> E ⚠️ 仅接缝（wire 见 `26-dns-wg-transport-plan.md`）/ F ⏸ 设计定稿未实现。
-> 本轮门禁实测：ctest 7/7、http-stub(AUTO)、-Beacon、-ShellBurst、
-> http-signature（正反向）、http-encoder 矩阵 6/6、inject-config session + beacon。
-> **真实 listener 复测：已闭环（2026-11-27 实测 session×http 通过）**——
-> 待 P0 把它固化成 `live-listener-smoke.ps1`（见 `27-roadmap-v015.md` §2 P0）。
+> 完成度（2026-11-26 ~ 11-27）：
+> A ✅ 编码器矩阵 6/6 / B ✅ 下行强制验签（方向已纠正）/ C ✅ keep-alive + 批式 flush /
+> D ✅ beacon 桩 / E ⚠️ 仅接缝（wire 见 `26-dns-wg-transport-plan.md`）/
+> F ⏸ 设计定稿未实现（`25-handoff §6 F`）。
+> **门禁 9 道全绿**：ctest 7/7、http-stub(AUTO)、-Beacon、-ShellBurst、http-signature、
+> http-encoder 矩阵、inject-config session + beacon、**live-listener-smoke -All（4/4）**。
+> 排期看 `27-roadmap-v015.md`：下一步是 P1（DNS wire 优先、beacon 缓冲式 shell）。
 
