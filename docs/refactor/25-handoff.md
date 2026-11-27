@@ -1,16 +1,17 @@
-# 交接文档（v0.14.0）— 新会话从这里开始
+# 交接文档（v0.15.0）— 新会话从这里开始
 
 本文是给"接替工作"的新会话准备的**唯一入口**。读完本文 + `23-http-c2-protocol.md` 即可动手，
-不需要重新翻 Go 源码。
+不需要重新翻 Go 源码。**排期与差距分析看 `27-roadmap-v015.md`**（本文只讲"是什么/怎么做"，
+27 讲"下一步做什么/为什么这个顺序"）。
 
 ---
 
 ## 1. 仓库与分支
 
-| 角色 | 路径 | 分支 | v0.14.0 指向 |
+| 角色 | 路径 | 分支 | v0.15.0 指向 |
 |---|---|---|---|
-| 服务端（Go，含 generate-cpp） | `D:\GOPATH\src\C2\sliver` | `feat/beacon` | `bf33a98b` |
-| C/C++ 植入体（子模块） | `D:\GOPATH\src\C2\sliver\implant-cpp` | `feat/beacon` | `1c216f3` |
+| 服务端（Go，含 generate-cpp） | `D:\GOPATH\src\C2\sliver` | `feat/beacon` | 见 §8 |
+| C/C++ 植入体（子模块） | `D:\GOPATH\src\C2\sliver\implant-cpp` | `feat/beacon` | `8ca9c93` |
 
 **铁律**：任何 implant-cpp 的提交，都必须在 sliver 里 `git add implant-cpp` 再提交一次（更新子模块指针）。
 历史上两次"改了没生效"都是漏了这一步。
@@ -272,4 +273,6 @@ $env:GOPROXY='off'; $env:GOFLAGS='-mod=mod'
 > E ⚠️ 仅接缝（wire 见 `26-dns-wg-transport-plan.md`）/ F ⏸ 设计定稿未实现。
 > 本轮门禁实测：ctest 7/7、http-stub(AUTO)、-Beacon、-ShellBurst、
 > http-signature（正反向）、http-encoder 矩阵 6/6、inject-config session + beacon。
-> **仍欠**：真实 `sliver-server` listener 的 session×http 复测（transport 重写过）。
+> **真实 listener 复测：已闭环（2026-11-27 实测 session×http 通过）**——
+> 待 P0 把它固化成 `live-listener-smoke.ps1`（见 `27-roadmap-v015.md` §2 P0）。
+

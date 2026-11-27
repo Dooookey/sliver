@@ -82,11 +82,17 @@ platform/  win32/ posix/
 - **改动面**：无（验证为主）；若 shell 需要支持，见 3.5。
 - **验收**：harness 增加 `-Session -Https` 组合；session 能上线、`ls/ps/execute` 正常，`shell` 给出明确不支持提示而非挂起。
 
-### 3.4 上传侧签名头（P2）
+### 3.4 上传侧签名头（P2）— ⛔ **本节方向错误，已作废，勿照做**
 
-- **目标**：请求体变为 `[74B minisign][nonce‖AEAD]`，与服务端 `CipherContext.Decrypt` 对齐。
-- **改动面**：`http_session.c`（send 前用 `sliver_frame_signer_t` 签名；注意 HTTP 不带 u32 长度前缀）、`frame.c` 暴露 `sign_only` 辅助。
-- **验收**：服务端日志无签名告警；把 profile 的校验打开后仍可用。
+> **2026-11-26 复核结论**：服务端 `CipherContext.Decrypt` 从第 0 字节取 nonce，**不剥**
+> 74B 签名（`server/cryptography/cryptography.go:216`）。上行带签名 = 服务端解不出 nonce = **404**。
+> 签名只在**下行**（服务端 `Encrypt` 先签名，`pollHandler` 再编码），且 implant 侧必须验。
+> 实际做法见 `25-handoff §6 B`（已完成）与 `23-http-c2-protocol.md §2`。
+
+- ~~目标：请求体变为 `[74B minisign][nonce‖AEAD]`~~
+- ~~改动面：`frame.c` 暴露 `sign_only` 辅助~~
+- 验收（改后的真实结论）：阳性 = 签名体通过；阴性 = 未签名/验签失败必须丢弃。
+  回归脚本：`tests/scripts/http-signature-selftest.ps1`。
 
 ### 3.5 beacon 的 shell（P2，可选）
 
