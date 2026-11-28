@@ -234,7 +234,7 @@ sliver > memfiles add                                           # 明确报"不�
 | 项 | 现象与做法 |
 |---|---|
 | ~~beacon × https 不通~~ | ✅ 已解决：不是植入体缺陷，是 `inject-config-selftest` 注入占位 age 密钥导致的假故障；该分支已改为直接报错，真覆盖移到 live smoke（`-Listener https`） |
-| 错误信息可读性 | 「age key exchange failed」现在会打印三条 age 材料的长度（`server_pub=10` 一眼看出是占位值）；后续可再区分 connect/TLS/HTTP/解密四段 |
+| ~~错误信息可读性~~ | ✅ 已完成：见 §4.1，tcp/TLS/请求/响应/HTTP/编码器/签名/解密/age 九段各自带标签 |
 
 ### P2 收尾（1~2 天）
 
@@ -261,3 +261,31 @@ sliver > memfiles add                                           # 明确报"不�
 ---
 
 *本文件的矩阵结果由 `tests/scripts/*` 全量跑出，具体日志见各脚本输出。*
+
+### 4.1 传输错误分段（已完成）
+
+`http(s)` 的失败以前只有一句 `http: session establish failed`，无法区分是**没连通、
+TLS 没握上、HTTP 状态码不对、编码器不匹配、还是签名/解密失败**。现在每一段都带标签，
+并顺着调用链冒到最外层：
+
+| 阶段 | 标签 | 触发条件 |
+|---|---|---|
+| 建连 | `tcp: connect to H:P failed` | 端口不通 |
+| TLS | `tls: handshake to H:P failed (…)` | 证书/握手问题 |
+| 请求 | `request: write failed after N/M bytes (tls=0/1)` | 只发出去半截 |
+| 响应 | `response: no reply to POST <path>` / `response: init returned no session cookie` | 对端没回/没 Cookie |
+| HTTP | `http <status> from POST <path> (init rejected)` | 状态码非 200 |
+| 编码器 | `encoder: poll body failed to decode with <kind>` / `encoder: cannot encode the init body` | 编码器不匹配 |
+| 签名 | `signature: poll body signature invalid` / `too short` / `no minisign public key injected` | 下游包未签名/被篡改 |
+| 解密 | `cipher: poll body failed to decrypt (N bytes, signature ok)` | 密钥不对 |
+| age | `age: local wrap failed (server_pub=N B, peer_pub=N B, peer_priv=N B)` | 注入材料是占位值 |
+
+实测（把新产物指向一个已关闭端口）：
+
+```
+[debug] http-c2: session encoder base64
+[warn ] http-c2: tls: handshake to 127.0.0.1:27438 failed (tls: tcp connect failed)
+[error] session: http: session establish failed (tls: handshake to 127.0.0.1:27438 failed ...)
+```
+
+beacon 侧同样受益：`beacon: register failed: <带标签的原因>`。
