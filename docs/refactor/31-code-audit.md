@@ -426,3 +426,44 @@ sliver > generate-cpp --dns "dns://acc.test?resolvers=127.0.0.1:15353" --debug
 
 **验证**：错配场景给出上述提示；`dns-stub-selftest`（父域匹配）通过；
 `live dns × session` PASS；Windows `ctest` 9/9。
+
+### 4.14 现场反馈：DNS 上 `execute` 无输出（291 KB 响应）
+
+**现场日志解读**：植入体侧 `exec: child done status=0 out=291143` 说明**命令跑完了**，
+问题在"结果怎么通过 DNS 送出去"。
+
+**根因**：DNS 每个查询只能带约 150 字节 payload（255 字节域名上限 + 父域 + base32 膨胀），
+291 KB 需要 **约 1900 个查询**；而原实现对**每个分块都等一个 ACK**，
+即 ~1900 次往返，必然超过服务端 RPC 时限 → 控制台报 `DeadlineExceeded`。
+
+**已做的三处修复**
+
+| 位置 | 改动 | 效果 |
+|---|---|---|
+| `channel_dns.c` 发送路径 | 除最后一块外**发完即走**（服务端按 `start/stop/size` 重组，与顺序无关），最后一块才等应答；发送前 drain 掉积压的 ack | 中等响应（实测 30 KB 目录列表）现在能返回 |
+| `channel.h` / `channel_dns.c` | 新增 `max_envelope`：DNS 通道 48 KiB，其余通道 0（无限） | 传输能力显式化 |
+| `dispatch.c`（exec worker）+ `session.c`（统一发送点） | 超预算时回**带 `Response.Err` 的 Execute** 并记录 WARN，统一发送点再兜底拒发 | 操作员看到原因，不再等 60 s 超时 |
+
+植入体侧实测日志：
+
+```
+[debug] exec: child done status=0 out=291118 err=0, sending response
+[warn ] exec: output too large for this transport (291118 bytes, limit 49152);
+        redirect it to a file and download, or filter it on the target
+```
+
+**已验证**：DNS 上小命令（`echo smoke-xyz`）正常回显；30 KB 目录输出正常返回；
+`dns-stub`、`live dns × session`、Windows/POSIX `ctest` 全绿。
+
+**尚未收敛的一处**：本地复现中，这条"超预算"错误响应在植入体侧显示已发出
+（`dns: message type 8 sent in 1 chunk(s)`），但控制台**没有**收到（也没有报超时），
+而同一条异步路径发送小 exec 结果（`smoke-xyz`）是能到的。下一步排查方向：
+1. 该分支与正常分支的唯一差别是"先构造了 1 MB 缓冲再丢弃"，怀疑与 `sliver_buf` 复用时
+   的 `result.message` 生命周期有关（error 分支 `sliver_buf_free(&out_buf)` 后重新 init，
+   但 `msg` 已 encode 一次）——需要在 worker 里加"响应 id/长度"日志确认发出的
+   信封 id 是否等于任务 id；
+2. 或服务端在收到 1 MB 上传中断后立即把该连接/会话队列标记异常，后续 1 chunk 的响应被丢弃。
+
+**给现场的临时规避**：DNS 上不要直接执行大输出命令，改用
+`execute --output ...`（写到目标文件）+ `download`，或在目标侧过滤
+（`dir /b`、`findstr`、`| more`）后再回传。
