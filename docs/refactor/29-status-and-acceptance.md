@@ -372,3 +372,30 @@ PPID VERDICT: PASS: parent == spoofed pid, child alive
 | `live-listener-smoke -Listener dns -Mode session` | PASS |
 | `live-listener-smoke -Listener dns -Mode beacon` | PASS |
 | `ctest` | 8/8 |
+
+### 4.5 dns-stub harness 挂起修复（已完成）
+
+**现象**：`dns-stub-selftest.ps1` 跑完后命令行迟迟不返回（被工具判定为"仍在运行"），
+但 stub 与植入体的日志都显示交换已经完成。
+
+**根因**：两个 harness 里启动植入体时用了 `Start-Process -NoNewWindow`。
+`-NoNewWindow` 让子进程**附着到父进程的控制台**，于是调用方（脚本捕获输出时是一个管道）
+永远等不到 EOF——即使 harness 自己已经跑完并退出。脚本逻辑本身没有问题。
+
+**修复**：去掉 `-NoNewWindow`（两个流都已重定向，本来也不会弹窗），
+`dns-stub-selftest.ps1` 与 `inject-config-selftest.ps1` 各一处。
+
+**验证**（均为 2 分钟内退出，exit=0）：
+
+```
+    multi-resolver ok: the dead first resolver did not stall the exchange
+==> dns stub selftest passed (init + upload + poll + task result)
+
+==> negative case passed: the unsigned init reply was rejected
+
+    P2 SETENV ok / P2 UNSETENV ok / P2 CHOWN ok / P2 PROCDUMP ok
+    kill-session verified: the implant exited on KillSessionReq
+==> injected-config selftest passed (no arguments, config baked in)
+
+ctest: 8/8
+```
