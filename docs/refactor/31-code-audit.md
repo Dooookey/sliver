@@ -290,3 +290,42 @@ POSIX 断言"原样透传"。
 | `http-stub-selftest`（session / beacon / burst / beacon-shell） | 全通过 | — |
 | `inject-config-selftest`（P0×2 + P2×4 + KILL） | 通过 | — |
 | `live http × session` | PASS | — |
+
+### 4.11 P3 体积裁剪（已完成，−93,696 B）
+
+**结果**：`config/dev.json`（仅 mtls）session 产物 **777,728 → 684,032 字节（−93,696，−12%）**；
+beacon 684,544。`size-report.ps1 -MaxBytes 700000` 可以把预算固化进门禁。
+
+**做法（分两批，逐批验证）**
+
+| 批次 | 改动 | 收益 | 验证 |
+|---|---|---|---|
+| A | 关闭 `MBEDTLS_SSL_PROTO_TLS1_2` 及其配套（`ENCRYPT_THEN_MAC`、`EXTENDED_MASTER_SECRET`、`RENEGOTIATION`、`CONTEXT_SERIALIZATION`） | −40,448 B | mtls × session 通过（TLS 1.3 握手 + 客户端证书） |
+| B1 | 关闭未用分组密码与模式（CCM/CAMELLIA/ARIA/BLOWFISH/DES/XTEA/NIST_KW，CBC/CFB/OFB/XTS，四种 padding，HAVEGE，ENTROPY_NV_SEED） | −53,248 B | mtls × session 通过 |
+
+**两个关键发现**
+
+1. **mbedTLS 3.6 的 TLS 1.3 构建在 PSA crypto 之上**：尝试 `#undef MBEDTLS_PSA_CRYPTO_C`
+   会让 `check_config.h` 直接报 `TLS1_3 defined, but not all prerequisites`。PSA 层必须保留，
+   只能关它的存储/ITS 部分（原本就已关）。
+
+2. **关 TLS 1.2 之后 https 通道的 `ssl_setup` 失败**：`tls_client.c` 的 insecure 分支把
+   **min 版本设成 TLS 1.2**，而该版本的实现已被裁掉 → `mbedtls_ssl_setup` 直接失败。
+   已改为 min=max=TLS 1.3（与 mtls 分支一致，注释说明原因）。
+   这是一次"裁剪暴露了代码里的隐含假设"的典型例子 —— 只跑 mtls 不会发现。
+
+3. **曲线裁剪（B2）已试过并回退**：把 ECP 曲线裁到只剩 P-256 + X25519 会让
+   `mbedtls_x509_crt_parse` 返回 `-0x3A00 (PK_NOT_SUPPORTED)`，CA 证书都解析不了。
+   3.6 的 ECP 曲线开关已迁到 `PSA_WANT_ECC_*`，旧的 `MBEDTLS_ECP_DP_*_ENABLED` 不再是
+   唯一开关。该方向还能再省约 44 KB（684,032 → 640,000 实测），但需要按 PSA 宏重做并
+   单独验证，已列为后续项。
+
+**下一次的可选增益（未做）**
+
+| 方向 | 预估 | 代价 |
+|---|---|---|
+| PSA 宏方式裁剪曲线 | ~44 KB | 需按 `PSA_WANT_ECC_*` 重做并全量验证 |
+| https-only 构建去掉 X.509/PK 解析 | ~60-100 KB | 需要在 `tls_client.c` 加 `#if` 分支 + 新的构建开关，且 mtls 构建保持完整 |
+
+**双平台回归（裁剪后）**：Windows `ctest` 9/9、`inject-config-selftest`（P0/P2/KILL）、
+`live mtls × session`、`live https × session` 全通过；POSIX（WSL）构建成功、`ctest` 9/9。
