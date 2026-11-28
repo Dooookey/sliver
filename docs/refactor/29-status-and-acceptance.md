@@ -40,7 +40,7 @@
 |---|---|---|
 | `ps` / `terminate` | 6 / 8 | ps 含 ppid |
 | `execute` | 44 | 异步 worker；`Env`/`EnvInheritance`/`Background`/`PPid` 均可解析 |
-| `execute -o`（`--ppid`） | 70 | **P2**：`ExecuteWindowsReq` → `PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`（见 §4 注） |
+| `execute -o`（`--ppid`） | 70 | **P2**：`ExecuteWindowsReq` → `PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`；已实测父 pid 伪造成功（§4.2） |
 | `procdump` | 24 → 25 | **P2**：`MiniDumpNormal`，内联回传，客户端直接落盘 |
 | `execute-children` | 128 | |
 
@@ -240,7 +240,7 @@ sliver > memfiles add                                           # 明确报"不�
 
 | 项 | 做法 | 验收 |
 |---|---|---|
-| PPID 干净证据 | spawn 时补 `CREATE_BREAKAWAY_FROM_JOB`；std 句柄 NUL 兜底；父进程优先选同 desktop | 子进程父 pid == `--ppid` 且存活 |
+| ~~PPID 干净证据~~ | ✅ 已完成（§4.2）：NUL 标准句柄 + `CREATE_BREAKAWAY_FROM_JOB` 重试 + 父进程打开失败不再静默 | 子进程父 pid == `--ppid` 且存活（实测 PASS） |
 | `memfiles` 决断 | 维持"明确不提供"，或在 Windows 用 delete-on-close 临时文件自定语义（需 operator 拍板） | 控制台报错/成功文案 |
 | 新命令进 harness | `setenv`/`chown`/`procdump` 加进 mtls 脚本断言 | `inject-config-selftest` 覆盖 |
 
@@ -289,3 +289,33 @@ TLS 没握上、HTTP 状态码不对、编码器不匹配、还是签名/解密�
 ```
 
 beacon 侧同样受益：`beacon: register failed: <带标签的原因>`。
+
+### 4.2 `execute --ppid`（PPID 伪造）证据（已完成）
+
+三处修复让这条链路从"属性生效但无证据"变成"可复现的通过"：
+
+1. **父进程打不开时不再静默回退**：`OpenProcess(PROCESS_CREATE_PROCESS)` 失败会打
+   `exec: cannot open parent pid N for spoofing (win32 E), spawning normally`；
+2. **被伪造子进程改用 NUL 标准句柄**：之前它继承植入体的 std 句柄，控制台程序会以
+   `0xC0000142 (STATUS_DLL_INIT_FAILED)` 直接死掉——这正是早前"属性生效但子进程起不来"的原因；
+3. **`CREATE_BREAKAWAY_FROM_JOB` 重试**：Job 内的子进程不 breakaway 会 0xC0000142，
+   首次失败后带 flag 重试一次（job 不允许时回退并记录 Win32 码）。
+
+实测（宿主侧判据，非控制台自述）：
+
+```
+target: pid 19080 parent 16148
+all notepad processes:
+   pid 28964 parent 19080          <- 父进程 == 伪造目标，且存活
+PPID VERDICT: PASS: parent == spoofed pid, child alive
+```
+
+植入体侧对应日志：
+
+```
+[debug] exec: spoofing parent pid 19080 (attribute set)
+```
+
+**已知边界**：被伪造的子进程若是**控制台程序**（如 `PING.EXE`），即使给了 NUL 句柄，
+仍可能因拿不到控制台而 0xC0000142（实测 PING 死、NOTEPAD 活）。需要控制台输出时请用
+`--background` 让植入体先建控制台，或改用 GUI 程序作为子进程。
