@@ -196,3 +196,56 @@ screenshot、spawn-dll、getprivs、mount）与闸门：非 Windows 构建命中
 
 回归（本轮改动后全绿）：ctest 9/9、dns stub（多 resolver + 死端口）、inject session（P0/P2 断言）、
 live https × session。
+
+### 4.9 长函数拆分（第 2、3 个）+ WSL POSIX 验证
+
+**WSL 环境**：Ubuntu 24 / gcc 15.2 / cmake 4.2.3。POSIX 变体**首次真正编译并跑单测**：
+
+```
+posix_build = 成功（bin/implant 1.7 MB）
+ctest: 8/9 通过，唯一失败是 encoders (Not Run) —— 它要 Go 生成的 fixture，
+WSL 里没有 Go（`go version` → no such file），属于环境缺件而非代码问题。
+```
+
+顺带修掉两个只有 POSIX 编译才会暴露的问题（本轮引入的）：`posix/proc.c` 与
+`posix/exec.c` 缺 `sliver/platform.h`（`sliver_process_exit` / `sliver_resolve_exe`
+无原型告警），以及 `proto.c` 里一个残留的 `dns_unused_placeholder` 声明。
+`test_platform` 也改成平台感知：Windows 断言"正斜杠归一化 + 裸名走 PATH"，
+POSIX 断言"原样透传"。
+
+**本轮拆的第二个函数：`sliver_session_run`（166 → 133 行）**
+
+抽出两个 helper：
+- `session_send_result(tx, envelope, result)`：编码 + 发送 + 日志（原来在循环里内联 12 行）；
+- `session_serve_envelope(tx, envelope)`：分发 + 三态处理（no_response / handled / unknown）。
+循环体只剩"收 → 解码 → 交给 helper"。
+
+**本轮拆的第三个函数：`sliver_getprivs`（152 → 64 行）**
+
+抽出四个 helper，同时**消掉了重复**（主路径和回退路径各有一份几乎相同的枚举循环）：
+- `privs_process_name`、`privs_fill_row`（单行：名称/描述/三个属性位）、
+  `privs_write_rows`（两份循环合成一份）、`privs_query`（按 API 报的尺寸分配并读取）、
+  `privs_integrity`（完整性级别 → 名字）。
+
+**尝试后回滚：`main.c` 入口（214 行）**
+
+原计划把 19 个 `--xxx-selftest` 分支换成表驱动。实际做下来发现这些分支被多层
+`#if defined(SLIVER_DEBUG_LOG)` / `#if defined(_WIN32)` / `#if IMPLANT_CRYPTO_ENABLED`
+包裹（还嵌套了两层重复的 `#if defined(_WIN32)`），前向声明放在哪一层都影响
+"declared but not defined" 的判定；改动虽是纯重构，但要额外花一轮把宏层次理清。
+**收益（纯开发入口可读性）不抵风险，已 `git checkout` 回滚**，列入下方待办并注明需要的准备。
+
+**拆分进度：7 个中完成 4 个**
+
+| 函数 | 原行数 | 现况 |
+|---|---|---|
+| `dns_ask` | 184 | ✅ 拆成 3 个 helper（§4.8） |
+| `sliver_session_run` | 166 | ✅ 133 行，2 个 helper（§4.9） |
+| `sliver_getprivs` | 152 | ✅ 64 行，5 个 helper，消除重复（§4.9） |
+| `main.c` 入口 | 214 | ⏸ 尝试后回滚：宏层次需要先整理 |
+| `channel_http.c` | 180 | 待做 |
+| `http_session.c` read_response | 176 | 待做 |
+| `yamux.c` | 163 | 待做 |
+
+**回归**：Windows ctest 9/9；`inject-config-selftest`（P0×2 + P2×4 + KILL）通过；
+植入体自带 `--selftest-all` 与 `--privs-selftest` 均 exit=0；POSIX（WSL）编译通过、8/9。
