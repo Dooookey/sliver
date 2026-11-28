@@ -514,3 +514,32 @@ in 1 chunk(s)`），控制台仍是无限 spinner。剩余差异只有两点，�
 
 **现场规避**：DNS 通道上避免大输出命令，用 `execute --output <file>` + `download`，
 或在目标侧过滤（`dir /b`、`findstr`、`| more`）。
+
+### 4.16 通道代数诊断：排除"跨会话 id 失配"
+
+在发送队列上加了**通道代数**（每次 dial 成功 +1，入队时记录、flush 时比对），
+用于区分"回复发到了错误的会话"与"发送本身就失败"。超预算场景的时间线：
+
+```
+[debug] session: channel generation 1
+[debug] exec: child done status=0 out=291118 err=0, sending response
+[warn ] exec: output too large for this transport (291118 bytes, limit 49152); ...
+[debug] session: queued send ok (152 bytes, generation 1)
+[debug] session: queued send ok (8 bytes, generation 1)
+```
+
+结论：
+- **没有发生 reconnect**（全程 generation 1），"跨会话 id 失配"这条假设**排除**；
+- 152 字节的错误回复确实由主循环线程发出，且通道接受（`queued send ok`）；
+- 因此问题在**服务端**：它收到了这个信封，却没有把它交给挂起的 `execute` RPC。
+
+顺带的永久收益：flush 时若代数不符会**丢弃并告警**（`dropping N byte reply queued on
+generation X (now Y)`），避免把上一个连接的回复错发到新连接上——这类"幽灵回复"以前
+会污染新会话的 id 空间。
+
+**下一步（需要服务端侧证据）**：给 `server/c2/dns.go` 的 DATA_FROM_IMPLANT 分支加一行
+调试日志（解出的信封 id、类型、是否命中挂起 RPC），以及核对 `server/rpc` 里
+`execute` 的 context 超时（默认 60s）与 DNS 轮询周期（默认 5s）的关系。
+仅凭植入体侧日志已无法再细分。
+
+**回归**：Windows `ctest` 9/9、`dns-stub`、`live dns × session`、POSIX 构建 + `ctest` 9/9 全绿。
