@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/bishopfox/sliver/protobuf/clientpb"
 	"github.com/bishopfox/sliver/server/encoders"
@@ -24,6 +25,11 @@ type buildConfig struct {
 	BeaconJitter      int64        `json:"beacon_jitter_ns"`
 	MaxConnectionErrs int          `json:"max_connection_errors"`
 	PollTimeout       int64        `json:"poll_timeout"`
+	// HeartbeatInterval is the session ping cadence (ns). 0 keeps the implant's
+	// built-in default. There is no clientpb.ImplantConfig field for it yet, so the
+	// server-wide SLIVER_CPP_HEARTBEAT duration is the operator knob (see
+	// heartbeatFromEnv).
+	HeartbeatInterval int64        `json:"heartbeat_interval_ns,omitempty"`
 	Features          features     `json:"features"`
 	C2                []c2Entry    `json:"c2"`
 	Limits            limits       `json:"limits"`
@@ -121,6 +127,7 @@ func WriteConfigJSON(path, name string, build *clientpb.ImplantBuild, config *cl
 		BeaconJitter:      config.BeaconJitter,
 		MaxConnectionErrs: int(config.MaxConnectionErrors),
 		PollTimeout:       config.PollTimeout,
+		HeartbeatInterval: heartbeatFromEnv(),
 		Features: features{
 			MTLS:  config.IncludeMTLS,
 			HTTP:  config.IncludeHTTP,
@@ -239,4 +246,25 @@ func buildHTTPProfile(p *clientpb.HTTPC2ImplantConfig) *httpImplant {
 		out.PathSegments = append(out.PathSegments, pathSegment{IsFile: seg.IsFile, Value: seg.Value})
 	}
 	return out
+}
+
+// heartbeatFromEnv lets an operator pin the session ping cadence for every build
+// this server produces:
+//
+//	SLIVER_CPP_HEARTBEAT=60s sliver-server
+//
+// 0 (the default) keeps the implant's built-in 120 s. A per-implant knob would
+// need a clientpb.ImplantConfig field, which is a protobuf change; until then the
+// server-wide variable is the switch. The C side clamps to [5s, 1h].
+func heartbeatFromEnv() int64 {
+	raw := os.Getenv("SLIVER_CPP_HEARTBEAT")
+	if raw == "" {
+		return 0
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		cppLog.Warnf("ignoring SLIVER_CPP_HEARTBEAT=%q (want a Go duration like 60s)", raw)
+		return 0
+	}
+	return d.Nanoseconds()
 }

@@ -68,14 +68,15 @@ tests\scripts\inject-config-selftest.ps1 -Port 9794 -Beacon # mtls beacon
 
 ### P1. 传输补齐（6~9 天，**主线**）
 
-> **进度（2026-11-28）**：DNS wire ✅、beacon 缓冲式 shell ✅、F2/F3 未动。
+> **进度（2026-11-28）**：DNS wire ✅、beacon 缓冲式 shell ✅、**F2 裁剪 ✅（实测省 39KB）**、
+> **F3 心跳可配置 ✅**。P1 全部收口。
 
 | 项 | 落点 | 验收 | 粗估 |
 |---|---|---|---|
 | **DNS wire** | `src/proto/dns_proto.c`(新) + `src/transport/channel_dns.c` + resolver | 离线 DNS 桩全链（INIT → SESSION → POLL → 结果）+ 负例；真 listener `dns --domains` 实测 session 与 beacon | ✅ 已完成（见 25-handoff §6 E，剩系统 resolver 发现） |
 | **beacon 缓冲式 shell** | `beacon.c`(sender+背压) + `rpc.h`(能力位) + `shell.c`(放行) + platform 条件变量 | 背压不丢帧（sequence 连续）+ `-BeaconShell` 端到端 + `beacon_queue` 单测 | ✅ 已完成（见 25-handoff §6 F1） |
-| **产物裁剪** | `CMakeLists.txt` 按 `SLIVER_IS_BEACON` 过滤 + `dispatch.c` 表项裁剪 | 两套构建都过 8 道门；产物 −5~7KB | 0.5d |
-| **心跳间隔可配置** | `cppbuild/config.go` + `clientpb` + cmake 宏 + `session.c` | 先在服务端落字段（现在是死配置风险），再改 C | 0.5d |
+| **产物裁剪** | `CMakeLists.txt` 按 `features` 过滤传输 + `channel.c` 分派裁剪 | 实测 **−39,936 B**（807,424 → 767,488，mtls-only）；`size-report.ps1 -MaxBytes` 当预算门禁 | ✅ 已完成 |
+| **心跳间隔可配置** | `SLIVER_CPP_HEARTBEAT` → `cppbuild` → cmake 宏 → `session.c` | 生效值断言 + 真实 ping ≥2；夹在 [5s,1h] | ✅ 已完成 |
 
 **为什么 DNS 优先**：它是唯一能穿"只放 DNS 出网"环境的通道，也是 Sliver 的差异化能力；
 而且 crypto/编码/验签全部现成（见 `26-dns-wg-transport-plan.md` §2.4），

@@ -108,6 +108,13 @@ tests\scripts\http-stub-selftest.ps1 -Port 9799 -BeaconShell
 tests\scripts\dns-stub-selftest.ps1 -Port 15353
 tests\scripts\dns-stub-selftest.ps1 -Port 15354 -UnsignedBody   # 负例：不签名必须被拒
 
+# 7d) 体积预算 / 裁剪实测（省 ~39KB）
+tests\scripts\size-report.ps1 -MaxBytes 800000
+
+# 7e) 心跳可配置（F3）
+tests\scripts\inject-config-selftest.ps1 -Port 9794 -HeartbeatSeconds 10
+tests\scripts\http-stub-selftest.ps1 -Port 9850 -HeartbeatSeconds 5
+
 # 8) **真实 listener**（需要 sliver-server.exe；mtls/http/dns × session/beacon）
 tests\scripts\live-listener-smoke.ps1 -All
 tests\scripts\live-listener-smoke.ps1 -Listener dns -Mode session
@@ -306,15 +313,33 @@ $env:GOPROXY='off'; $env:GOFLAGS='-mod=mod'
      "应被能力位拒绝"（`mtls-testserver` 打印 `shell` 任务 + `BEACON CHECKIN ok: tasks=2`）。
      改成放行后，shell 结果 + 若干 TunnelData 帧会进后续 check-in，`tasks=` 计数会变，
      必须同步改断言，并新增一个"背压不丢帧"的用例（子进程狂输出 → 检查 sequence 连续）。
-#### F2. 按 `SLIVER_IS_BEACON` 裁剪产物
-- 值：省 5~7KB（beacon 不需要 shell/portfwd/session 调度）。
-- 代价：构建配置翻倍，且 ctest 与 harness 都要按模式各跑一遍。
-- 落点：CMake 里按 `SLIVER_IS_BEACON` 过滤 `SLIVER_CORE_SOURCES` + `dispatch.c` 的表项。
-#### F3. 心跳间隔可配置
-- **前置**：`server/cppbuild/config.go` 现在**没有**心跳字段（`config.go:18-32` 只有
-  reconnect/beacon interval/jitter/poll_timeout）。没有 Go 侧写入的配置项 = 死配置，
-  所以这一项要先在 cppbuild + `clientpb.ImplantConfig` 里落字段，再动 cmake 宏和 C 访问器。
-- C 侧现状：`session.c` 用编译期 `SLIVER_HEARTBEAT_TICK_MS`。
+#### F2. 产物裁剪 ✅ 已完成（按传输裁，不按调度器裁）
+- **实测结论（先测后改）**：只裁调度器**没有收益** —— 静态库 + `/OPT:REF` 本来就会丢掉
+  未引用的对象（beacon 构建反而 +512B，纯噪声）。
+- 真正的大头是**通道**：按注入配置的 `features` 裁掉用不到的传输。
+  - `CMakeLists.txt` 读 JSON 的 `features.{http,dns}`，从 `sliver_core` 源列表里移除
+    `channel_http.c` + `http_session.c` / `dns_proto.c` + `channel_dns.c`；
+  - `channel.c` 用 `SLIVER_FEATURE_HTTP` / `SLIVER_FEATURE_DNS` 包住分派分支；
+  - 顺带把 `main.c` 的 `--mtls` 开发入口用 `!SLIVER_IS_BEACON` 包住（beacon 构建不链 session.c），
+    并给 `implant` 目标补了生成头目录。
+- **实测**（`tests/scripts/size-report.ps1`，`config/dev.json` = 仅 mtls）：
+  `807,424 → 767,488` bytes，**省 39,936 字节（约 39 KB）**；session/beacon 两种模式体积相同。
+- 用法：`tests\scripts\size-report.ps1 -MaxBytes 800000` 可当体积预算门禁用。
+- 注意：`features` 必须和实际 C2 URL 一致，否则植入体会带着一个用不到的 URL 编译却在 dial 时报
+  "unsupported transport"。
+#### F3. 心跳间隔可配置 ✅ 已完成
+- **前置已解决**：`clientpb.ImplantConfig` 没有心跳字段（加字段要重新生成 protobuf），
+  所以把开关放在服务端环境变量：`SLIVER_CPP_HEARTBEAT=60s`（Go duration），
+  `cppbuild.heartbeatFromEnv()` 写进 config.json 的 `heartbeat_interval_ns`。
+- C 侧：`SliverConfigGen` 生成 `SLIVER_HEARTBEAT_INTERVAL_NS` → `sliver_config_heartbeat_interval_ns()`
+  → `session.c::heartbeat_interval_ms()`（0 = 内置 120 s，**夹在 [5 s, 1 h]**）。
+  `session.c` 启动时打 `session: heartbeat every <ms> ms`，便于断言。
+- 回归：
+  - `inject-config-selftest.ps1 -HeartbeatSeconds 10` 断言日志里的生效值（mtls 对端几秒就关，
+    数 ping 不可靠，所以这里验"配置到位"）；
+  - `http-stub-selftest.ps1 -Port N -HeartbeatSeconds 5` 断言**真实 ping ≥ 2 次**
+    （桩保持会话 15 s，5 s 间隔能打出 2~3 个）。
+- 后续（可选）：per-implant 的可视化开关需要给 `clientpb.ImplantConfig` 加字段（protobuf 变更）。
 
 ---
 
