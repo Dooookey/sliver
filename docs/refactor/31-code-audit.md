@@ -249,3 +249,44 @@ POSIX 断言"原样透传"。
 
 **回归**：Windows ctest 9/9；`inject-config-selftest`（P0×2 + P2×4 + KILL）通过；
 植入体自带 `--selftest-all` 与 `--privs-selftest` 均 exit=0；POSIX（WSL）编译通过、8/9。
+
+### 4.10 长函数拆分收尾（channel_http / http_session / yamux）+ POSIX 门禁做满
+
+**先补门禁**：WSL 装好 Go 后，`encoders` 用例仍 Not Run —— 真正原因是 **GNU ld 的
+归档顺序**：`libsliver_crypto.a` 引用了 `sliver_config_encoder_id`（定义在
+`libsliver_core.a`），而链接行是 `core` 在 `crypto` 之前，ld 不会再回头找。
+改成 `target_link_libraries(test_encoders PRIVATE sliver_crypto sliver_core)` 后，
+**POSIX ctest 9/9**（此前 8/9）。这是只有 Linux 才会暴露的问题，Windows 不受顺序影响。
+
+| 函数 | 原行数 | 现在 | 拆法 |
+|---|---|---|---|
+| `http_build_request` | 180 | **11 行** | `http_build_path`（profile 随机段 / URL 路径）、`http_build_query`（概率参数 + nonce）、`http_build_headers`（UA + 非保留头） |
+| `conn_read_response` | 176 | **62 行** | `conn_read_headers`（找 `\r\n\r\n`）、`conn_read_chunked_body`、`conn_read_length_body`、`conn_read_eof_body` |
+| `yamux_pump_locked` | 163 | **47 行** | `yamux_drain_body`、`yamux_handle_data`（窗口/超窗重置）、`yamux_handle_window_update`（SYN/ACK/FIN/RST 语义保留） |
+
+典型重构坑（记在这里，避免下次重犯）：用大括号配平定位函数边界时，`yamux.c` 里
+**先有前向声明** `static int yamux_pump_locked(...);`，脚本先匹配到声明、边界算成 2 行，
+把插入内容塞进了错误位置并留下重复定义。改成匹配"以 `) {` 结尾的定义行"后正常。
+
+**拆分总进度：7 / 7（main.c 除外）**
+
+| 函数 | 原 | 现 | 状态 |
+|---|---|---|---|
+| `dns_ask` | 184 | ~40 | ✅ |
+| `http_build_request` | 180 | 11 | ✅ |
+| `conn_read_response` | 176 | 62 | ✅ |
+| `sliver_session_run` | 166 | 133 | ✅ |
+| `yamux_pump_locked` | 163 | 47 | ✅ |
+| `sliver_getprivs` | 152 | 64 | ✅ |
+| `main.c` 入口 | 214 | — | ⏸ 需先理清宏层次（见 §4.9） |
+
+**双平台回归（本轮每次改动后都跑）**
+
+| 门禁 | Windows | POSIX (WSL) |
+|---|---|---|
+| 构建 | 0 error / 0 warning | 0 error |
+| `ctest` | 9/9 | **9/9** |
+| `--yamux-selftest` | exit 0 | — |
+| `http-stub-selftest`（session / beacon / burst / beacon-shell） | 全通过 | — |
+| `inject-config-selftest`（P0×2 + P2×4 + KILL） | 通过 | — |
+| `live http × session` | PASS | — |
