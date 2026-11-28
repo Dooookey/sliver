@@ -635,3 +635,49 @@ if exec.Response != nil && exec.Response.Err != "" {
 
 **回归**：Windows `ctest` 9/9、`inject-config-selftest`、`dns-stub`、`live dns × session`、
 `live mtls × beacon`、POSIX 构建 + `ctest` 9/9 全绿（植入体与 DNS 修复保持不变）。
+
+### 4.19 现场反馈：session × https 的 shell 卡顿
+
+**现场现象**：`shell` 打开后敲 `whoami`，控制台只回显输入、无输出；植入体日志持续
+
+```
+[debug] http-c2: wrote 186 bytes (tls=1)
+[debug] http-c2: read -> -2 (tls=1)
+[debug] http-c2: poll idle (no response)
+```
+
+一段时间后恢复。
+
+**本地三种时机都复现不了**（`live https × session`，均 PASS）：
+
+| 变体 | 结果 |
+|---|---|
+| 打开 shell 后等 8 s 再输入（原 harness） | `shell echoed back the marker` |
+| **立即输入**（新增 `-ShellNoDelay`） | PASS |
+| 大输出 burst（`http-stub -ShellBurst`） | PASS（tunnel 帧被合批） |
+
+**关键观察**：现场日志里**没有任何 `shell:` / `tunnel: inbound` 行**，而 `http-c2:` 的
+debug 行是有的——说明 debug 级别是开的、但**按键数据从未到达植入体**。也就是说卡点在
+"控制台 → 服务端 → poll 回应"这一段，而不是 shell 进程或输出方向。
+
+**为此加的诊断（INFO 级，无需 --debug）**：
+
+```
+[info ] shell: tunnel <id> opened (path=cmd.exe pid=NNNN)
+[info ] shell: N byte(s) inbound on tunnel <id> (seq N)      # 仅前 3 次
+```
+
+下次现场复现时：
+- 只有 `tunnel opened`、没有 `byte(s) inbound` → 输入方向丢了（客户端/服务端/poll 部署问题）；
+- 有 `byte(s) inbound` 但没有输出 → 卡在被控端 shell 进程（cmd.exe/powershell 未读 stdin）；
+- 两者都没有 → `shell` 命令根本没到植入体。
+
+**回归**：Windows `ctest` 9/9、`inject-config-selftest`（P0/P2/KILL）、
+`http-stub -ShellBurst`、`live https × session -ShellCheck`（含 `-ShellNoDelay`）、
+POSIX 构建 + `ctest` 9/9 全绿。
+
+**试过并回滚的两条修法**（都不成立，记录以避免重复）：
+1. 会话级发送队列 + yamux 有界 accept —— stub 驱动 harness 全部 `session shutdown`；
+2. 在 `http_session` 的 send/recv 外面套大锁 —— 让 `http-stub -ShellBurst` 失败
+   （长轮询持锁会饿死发送）。正确方向应是**细粒度锁**（只保护 encoder/cookie 与
+   coalescing 队列），而不是把整条 IO 串行化。
