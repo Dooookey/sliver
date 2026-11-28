@@ -98,8 +98,11 @@ ctest --test-dir build/msvc-x64 -C Release
 # mtls：13 类 RPC + shell（400+ 帧）+ KillSessionReq（断言 "KILL ok"）
 tests\scripts\inject-config-selftest.ps1 -Port 9794
 tests\scripts\inject-config-selftest.ps1 -Port 9794 -Beacon
-tests\scripts\inject-config-selftest.ps1 -Port 9794 -Https
-tests\scripts\inject-config-selftest.ps1 -Port 9794 -Https -Beacon
+# http(s) 真覆盖：http 桩（真 fixture）+ 真 listener（generate-cpp）
+tests\scripts\live-listener-smoke.ps1 -Listener http  -Mode session
+tests\scripts\live-listener-smoke.ps1 -Listener http  -Mode beacon
+tests\scripts\live-listener-smoke.ps1 -Listener https -Mode session
+tests\scripts\live-listener-smoke.ps1 -Listener https -Mode beacon
 
 # http：会话 / 认证 POST / 编码器 / 大输出 shell / beacon / 背压
 tests\scripts\http-stub-selftest.ps1 -Port 9850
@@ -114,7 +117,7 @@ tests\scripts\dns-stub-selftest.ps1 -Port 15391 -UnsignedBody
 # 体积预算
 tests\scripts\size-report.ps1 -MaxBytes 800000
 
-# 真 listener 全矩阵（mtls/http/dns × session/beacon 共 6 组）
+# 真 listener 全矩阵（mtls/http/https/dns × session/beacon 共 8 组）
 tests\scripts\live-listener-smoke.ps1 -All
 ```
 
@@ -177,25 +180,43 @@ sliver > memfiles add                                           # 明确报"不�
 | beacon × mtls | `inject-config-selftest.ps1 -Beacon` | ✅ PASS |
 | session × http | `live-listener-smoke -All` + `http-stub-selftest` | ✅ PASS |
 | beacon × http | `live-listener-smoke -All` + `http-stub-selftest -Beacon / -BeaconShell` | ✅ PASS（背压：261 帧、gaps=0、close_seq=261） |
-| session × https | `inject-config-selftest.ps1 -Https` | ⚠️ PASS 但**首连一次 age 交换失败**后重试成功（不稳定） |
-| beacon × https | `inject-config-selftest.ps1 -Https -Beacon` | ❌ **FAIL**（见下） |
+| session × https | `live-listener-smoke -Listener https -Mode session` | ✅ PASS（真 listener） |
+| beacon × https | `live-listener-smoke -Listener https -Mode beacon` | ✅ PASS（真 listener） |
 | session × dns | `live-listener-smoke -All` + `dns-stub-selftest` | ✅ PASS（负例：未签名回包被拒） |
 | beacon × dns | `live-listener-smoke -All` | ✅ PASS |
 
-**未通过项：beacon × https**
+**原「beacon × https 不通」的真相（2026-11-28 定位并已解决）**
+
+现象：`inject-config-selftest -Https [-Beacon]` 反复报
+`http-c2: age key exchange failed (are the age secrets injected?)`，对端 stub 收不到请求。
+
+定位过程（加了两条诊断后一次命中）：
 
 ```
-[warn ] http-c2: age key exchange failed (are the age secrets injected?)
-[warn ] beacon: register failed: http: session establish failed
-[warn ] beacon: connect failed: http: session establish failed        （此后每次重试都同样）
+# 在 establish 失败处打印三条 age 材料的长度
+[warn ] http-c2: age key exchange failed (server_pub=10, peer_pub=12, peer_priv=68 bytes)
 ```
 
-对端（stub）侧只有一行 `listening on 127.0.0.1:9794 (HTTPS C2, fixture certificate)`，
-**没有收到任何请求**；而 session × https 同一条链路能通（首次失败后重试成功）。
-结论：问题在植入体侧的 HTTPS 通道/TLS 客户端，不在服务端。三个待查点：
-1. beacon 每个周期新建 TLS 连接（session 复用同一连接），握手后首个请求未真正发出；
-2. `http_session.c` 在 https 下对空响应误判为 age 交换失败（错误信息误导）；
-3. TLS 客户端未处理 `close_notify`/重协商，第二次握手拿到的连接不可用。
+`server_pub=10` 就是 `age1server` 这个**占位字符串**。也就是说：这个 harness 给
+`-Http/-Https` 注入的从来不是真 age 密钥，age 交换必然失败——**植入体没问题，
+是 harness 的假密钥 + 弱断言造成的假故障**。`inject-config-selftest` 的 http(s) 分支
+因此改为直接抛错（不再静默通过），真实 http(s) 覆盖交给：
+
+- `http-stub-selftest.ps1`（真 fixture）
+- `live-listener-smoke.ps1 -Listener http|https`（真 server + generate-cpp）
+
+修复后实测（真 listener、真 age 密钥）：
+
+```
+==> https listener started on port 27015
+==> generate-cpp --http https://127.0.0.1:27015 ...
+==> session is online            ==> live listener smoke passed (https x session)
+
+==> generate-cpp beacon --seconds 5 --jitter 1 --http https://127.0.0.1:27112 ...
+==> beacon is online             ==> live listener smoke passed (https x beacon)
+```
+
+`live-listener-smoke.ps1` 已把 `https` 加进 `-Listener` 与 `-All`（现在 8 组合）。
 
 > **关于 `execute --ppid` 的证据等级**：wire/解码/传参三段已实测
 > （`rpc: type 70 → row 34`、`ppid=18200` 正确解码）。属性生效也有间接证据：
@@ -212,8 +233,8 @@ sliver > memfiles add                                           # 明确报"不�
 
 | 项 | 现象与做法 |
 |---|---|
-| **beacon × https 不通** | 见 §4：对端收不到请求、session 侧首连也失败一次。做法：在 `http_session.c` 打出 TLS 握手结果与首包字节数，对比 session/beacon 两条路径；若确认是「每周期新建连接」，复用 session 的连接对象或显式 `SSL_shutdown` 后再连 |
-| 错误信息误导 | 「age key exchange failed」在「根本没收到响应」时也会打，改成区分 connect/TLS/HTTP/解密四段 |
+| ~~beacon × https 不通~~ | ✅ 已解决：不是植入体缺陷，是 `inject-config-selftest` 注入占位 age 密钥导致的假故障；该分支已改为直接报错，真覆盖移到 live smoke（`-Listener https`） |
+| 错误信息可读性 | 「age key exchange failed」现在会打印三条 age 材料的长度（`server_pub=10` 一眼看出是占位值）；后续可再区分 connect/TLS/HTTP/解密四段 |
 
 ### P2 收尾（1~2 天）
 
