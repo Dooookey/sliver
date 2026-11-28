@@ -384,3 +384,45 @@ dns x session  PASS · dns x beacon   PASS      （每条都出现 "ls returned 
 
 **回归**：Windows `ctest` 9/9、`inject-config-selftest -Beacon`、`http-stub -Beacon`、
 POSIX 构建 + `ctest` 9/9、`live -All` 8/8（含每条的 `ls` 回传）。
+
+### 4.13 现场反馈：`dns://acc.test?resolvers=127.0.0.1:15353` 上线失败（NXDOMAIN）
+
+**现场日志**
+
+```
+[debug] dns: parent .acc.test., 1 resolver(s), first 127.0.0.1:15353
+[warn ] dns: rcode 3 from 127.0.0.1
+[warn ] dns: session init query failed
+[error] session: dns: session establish failed
+```
+
+**`rcode 3` = NXDOMAIN**：DNS 监听器**回答了**，但它的权威区里没有 `acc.test`。
+换句话说植入体、解析器地址、端口都是对的，缺的是监听器的 `--domains`。
+
+**复现**（本机，故意错配）：`dns --domains other.test --lhost 127.0.0.1 --lport 36896` +
+`generate-cpp --dns "dns://acc.test?resolvers=127.0.0.1:36896"` → 完全相同的日志，
+`beacons` 一直是 `No beacons`。
+
+**修复（可诊断性）**：NXDOMAIN 现在打一行可直接照抄的提示，不再只给 rcode 数字：
+
+```
+[warn ] dns: NXDOMAIN (type 16) from 127.0.0.1:36897 for parent acc.test
+        - the listener is not authoritative for it; start it with: dns --domains acc.test
+```
+
+（其它 rcode 仍打 `rcode N for <qname> (type T) from H:P`，便于排错。）
+
+**正确用法**（两者必须匹配）：
+
+```
+sliver > dns --domains acc.test --lhost 127.0.0.1 --lport 15353
+sliver > generate-cpp --dns "dns://acc.test?resolvers=127.0.0.1:15353" --debug
+```
+
+- `--domains` 里写的是**父域**（与 URL 的 `dns://<父域>` 一致），不是子域；
+- 监听器端口与 URL 里的 `resolvers=` 端口必须一致；
+- 生成的植入体与监听器在同一台机器上时用 `127.0.0.1`；跨机器时填监听器可达地址，
+  且父域的 NS 要指向它（生产用委派，测试用 `resolvers=`）。
+
+**验证**：错配场景给出上述提示；`dns-stub-selftest`（父域匹配）通过；
+`live dns × session` PASS；Windows `ctest` 9/9。
