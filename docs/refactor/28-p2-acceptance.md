@@ -221,3 +221,49 @@ sliver > chown D:/GOPATH/src/C2/sliver/build/p2g/chown-target.txt dell Users
   `SeRestorePrivilege`/`SeTakeOwnershipPrivilege`。提权会话（`getsystem`）下应成功。
 - 账号解析失败会回 `errno 1332`（name→SID 无映射），不再笼统报错。
 - 客户端要求**三个参数**：`chown <path> <uid> <gid>`（只给两个会被 cobra 拒绝）。
+
+### 12.1 排查结果（消息 id 定位）
+
+在 `sliver_rpc_dispatch` 的查表处加了 `rpc: type %u -> handler table row %u`，一轮就把问题按住了：
+
+```
+sliver > execute -o 18200 -- PING.EXE -n 40 127.0.0.1        # 错误语法
+[debug] rpc: type 44 -> handler table row 10                 # ExecuteReq（老通道）
+[warn ] exec: start failed (win32 2, ppid 0)                 # 2 = FILE_NOT_FOUND，ppid 被丢
+
+sliver > execute --ppid 18200 -- PING.EXE -n 40 127.0.0.1    # 正确语法
+[debug] rpc: type 70 -> handler table row 34                 # ExecuteWindowsReq（新 handler）
+[debug] execute-windows: PING.EXE (args 3, ppid 18200, capture 0)
+```
+
+**结论一：flag 是 `--ppid`，没有 `-o` 简写**。`-o` 是 `--output`（捕获），所以
+`execute -o 18200 ...` 会把 `18200` 当成**可执行路径**（正是 `win32 2`）。
+`--` 仍需要（否则 `-n 40` 之类会被 cobra 当成本命令的 flag）。
+
+**结论二：`ExecuteWindowsReq` 分支本身是通的** —— 命中 row 34、ppid 正确解码并传入
+`sliver_proc_exec`。
+
+### 12.2 PPID 证据（部分）
+
+| 试验 | 结果 |
+|---|---|
+| `--ppid explorer.exe 的 pid` | 子进程照常起来，但父进程是植入体 → `OpenProcess(PROCESS_CREATE_PROCESS)` 被拒，best-effort 回退（无报错） |
+| `--ppid 宿主启动的 notepad pid` | 同上，仍回退 |
+| `--ppid 植入体自己 `--background` 生的 ping pid` | 属性**确实生效**：子进程立刻 `Exited with status 3221225794`（0xC0000142 STATUS_DLL_INIT_FAILED） |
+
+所以：属性被套用时子进程行为立刻改变（0xC0000142 是伪造父上下文被套用的典型症状），
+但**没有拿到"子进程父 pid == 伪造 pid 且子进程存活"的干净证据**。两个卡点：
+
+1. 非提权会话对多数目标 `OpenProcess(PROCESS_CREATE_PROCESS)` 被拒 → 静默回退；
+2. 能打开目标时子进程 0xC0000142 起不来（父进程的 session/desktop 上下文问题，
+   典型修法是配合 `CREATE_BREAKAWAY_FROM_JOB` 或选同 desktop 的父进程）。
+
+**下一步**（不是玄学，两条都可验证）：提权会话复跑（`getsystem` 后用 winlogon/lsass 作父），
+或在 `spawn` 时补 `CREATE_BREAKAWAY_FROM_JOB` 并把 stdout/stderr 用 NUL 兜底。
+
+### 12.3 顺带修的两处
+
+- `resolve_exe` 现在会把正斜杠归一化成反斜杠：`C:/Windows/System32/x.exe` 不再
+  `ERROR_FILE_NOT_FOUND`；控制台吃掉反斜杠时也能用 `/` 兜底。
+- 异步 execute 启动失败会打印 Win32 码（`exec: start failed (win32 N, ppid M)`），
+  否则只有一句 `status=1`。
