@@ -248,8 +248,8 @@ sliver > memfiles add                                           # 明确报"不�
 
 | 项 | 做法 |
 |---|---|
-| DNS 系统 resolver 发现 | 读 `GetAdaptersAddresses` / `/etc/resolv.conf`，替换 `dns://` URL 里的 parent |
-| 多 resolver 并发 | 同一 payload 并行查询，取首个响应，其余超时丢弃 |
+| ~~DNS 系统 resolver 发现~~ | ✅ 已完成（§4.4） |
+| ~~多 resolver 并发~~ | ✅ 已完成（§4.4）：URL 逗号列表，同一查询并发发送取首个应答 |
 | WG 通道 | 完成 `channel_wg.c`（握手 + 会话复用），或明确从路线图移除 |
 
 ### 质量与运维（持续）
@@ -340,3 +340,35 @@ PPID VERDICT: PASS: parent == spoofed pid, child alive
 
 > 注：`env`（14）的列表输出在本 harness 里始终为空，所以 setenv/unsetenv 改用
 > **子进程继承**作为判据——这本来也是这两个命令的语义。
+
+### 4.4 DNS：系统 resolver 发现 + 多 resolver 并发（已完成）
+
+**系统发现**（C2 URL 里没有 `?resolvers=` 时自动生效）：
+
+| 平台 | 实现 | 文件 |
+|---|---|---|
+| Windows | `GetAdaptersAddresses(AF_INET)` → 每个 Up 适配器的 `FirstDnsServerAddress`（IPv4） | `src/platform/win32/dns.c` |
+| POSIX | 解析 `/etc/resolv.conf` 的 `nameserver`（跳过 IPv6 条目） | `src/platform/posix/dns.c` |
+
+启动日志：`dns: using N system resolver(s), first <ip>:53`；一个都没有时报
+`dns: no resolver configured (add ?resolvers=<ip>[:port]); system resolver list is empty`。
+
+**多 resolver 并发**：URL 支持逗号列表 `dns://parent?resolvers=a:53,b:5353`（最多 4 个）。
+每个 resolver 一个已连接 UDP socket，同一查询**同时发给全部**，然后按轮询顺序取第一个
+可用应答（rcode 错误的分支会被跳过，留给别的 resolver）：
+
+```
+[debug] dns: answered by resolver 127.0.0.1:15398
+```
+
+某个 resolver 打不开时只跳过它（`dns: cannot open a UDP socket to H:P`），全部打不开才失败。
+每个 socket 的 recv 超时取 `timeout/3`（≥200ms），所以总预算仍由 `timeout=` 控制。
+
+**验证**：
+
+| 用例 | 结果 |
+|---|---|
+| `dns-stub-selftest`（URL 里第一个 resolver 故意用死端口 9） | stub 侧 `STUB DNS INIT ok: session=2073469`，植入体侧逐条 `answered by resolver <stub>`，即死的一路没有拖住交换 |
+| `live-listener-smoke -Listener dns -Mode session` | PASS |
+| `live-listener-smoke -Listener dns -Mode beacon` | PASS |
+| `ctest` | 8/8 |
