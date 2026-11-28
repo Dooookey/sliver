@@ -48,12 +48,12 @@ CHMOD、CHOWN、GETSYSTEM、KILL_SESSION、MEMFILES×3（其中 memfiles 是**�
 
 | # | 风险 | 证据 | 影响 |
 |---|---|---|---|
-| 1 | **handler 失败对 peer 表现为 `UnknownMessageType`** | `dispatch.c`：`hrc != 0` 时 `handled=0; resp_type=0` | 操作员看到"消息类型未知"而不是真实原因，排查全靠植入体日志 |
-| 2 | `Ping` 未实现 | §2 | 控制台 `ping` 直接失败；server 无法低成本探活 |
+| 1 | ~~handler 失败对 peer 表现为 `UnknownMessageType`~~ | ✅ 已修（§4.6） | 现在回带 `Response.Err` |
+| 2 | ~~`Ping` 未实现~~ | ✅ 已修（§4.6）：`session.c` 的特判吞掉了回包 | 控制台 `ping` 可用 |
 | 3 | posix 侧大量 `return -1`（83 处） | registry/services/token/screenshot/dllload 全是桩 | Linux 上这些命令回的是**空错误**，没有 "unsupported on this platform" 文案 |
 | 4 | 7 个函数 >150 行 | §1 | 主要是解析/循环函数，改动风险集中在这些地方 |
 | 5 | platform 层零单元测试 | tests/unit 只覆盖 crypto/wire/proto/core | 平台代码（fs 路径、环境块、resolver 解析）只能靠集成测 |
-| 6 | `portfwd` 两处忽略发送结果 | `portfwd.c:352/411` | 语义是"尽力刷新"，但没有注释说明，容易被误读为缺陷 |
+| 6 | ~~`portfwd` 两处忽略发送结果~~ | ✅ 已修（§4.6） | 失败会记录并释放 forward |
 | 7 | 产物 800 KB+ | `size-report`：807,424 → 767,488（裁传输后） | mbedTLS 全量编译，未裁剪曲线/协议 |
 
 ---
@@ -107,3 +107,15 @@ cmake --build build/msvc-x64 --config Release --clean-first    # 0 warnings
 Select-String -Path (Get-ChildItem -Recurse -Include *.c,*.h -Path src,include).FullName -Pattern "TODO|FIXME|HACK|XXX"
 # 参考消息表差异：handlers_windows.go + handlers.go 的 sliverpb.Msg* 与 dispatch.c 的 SLIVER_MSG_* 对比
 ```
+
+### 4.6 P0 三项（已完成）
+
+| 项 | 做法 | 验证 |
+|---|---|---|
+| **handler 失败可读** | `dispatch` 在 handler 返回 -1 且 `resp_type != 0` 时，按该类型回 `Response.Err`（内容优先取 `sliver_rpc_set_error()` 记录的原因，否则 `rpc: message type N failed`），只有无响应类型的异步消息才退回 UnknownMessageType；入口清空上一轮错误 | harness 发一条**截断的长度字段** LsReq，期望 `Ls{Response.Err="ls: malformed request"}` → `P0 RPCERR ok` |
+| **Ping** | 参考实现里 Ping 是"请求即响应"：回声 `Nonce`。原先编解码器已存在，但 `session.c` 对它做了特判（只打日志、**不回包**），所以 server 探活必然超时；现在删掉特判，走 dispatch 的 `{PING, PING}` 表项 | `P0 PING ok: nonce 1002 echoed` |
+| **portfwd 写失败** | 两处忽略写结果改为：flush 失败打 DEBUG（尽力语义），tunnel→socket 写失败则**释放该 forward** 并返回，避免留着死 socket | 全量回归不变 |
+
+顺带修掉两个连带问题：
+- `session.c` 的 ping 特判（见上）是 `Ping` 之前"不可用"的真因；
+- `dispatch` 的 `hrc != 0` 分支以前会清空消息体并报 unknown type，现在保留类型。
