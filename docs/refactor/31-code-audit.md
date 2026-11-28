@@ -50,8 +50,8 @@ CHMOD、CHOWN、GETSYSTEM、KILL_SESSION、MEMFILES×3（其中 memfiles 是**�
 |---|---|---|---|
 | 1 | ~~handler 失败对 peer 表现为 `UnknownMessageType`~~ | ✅ 已修（§4.6） | 现在回带 `Response.Err` |
 | 2 | ~~`Ping` 未实现~~ | ✅ 已修（§4.6）：`session.c` 的特判吞掉了回包 | 控制台 `ping` 可用 |
-| 3 | posix 侧大量 `return -1`（83 处） | registry/services/token/screenshot/dllload 全是桩 | Linux 上这些命令回的是**空错误**，没有 "unsupported on this platform" 文案 |
-| 4 | 7 个函数 >150 行 | §1 | 主要是解析/循环函数，改动风险集中在这些地方 |
+| 3 | ~~posix 桩回空错误~~ | ✅ 已修（§4.8）：dispatch 加平台闸门回 "unsupported on this platform"；POSIX 变体本机无法编译验证 | 文案明确 |
+| 4 | 7 个函数 >150 行 | 已拆 `dns_ask`（§4.8），剩 6 个已列拆分方案 | 见 §4.8 表格 |
 | 5 | ~~platform 层零单元测试~~ | ✅ 已修（§4.7）：新增 `platform_units`，覆盖路径归一化/环境块/resolver 解析 | ctest 从 8 个用例增加到 9 个 |
 | 6 | ~~`portfwd` 两处忽略发送结果~~ | ✅ 已修（§4.6） | 失败会记录并释放 forward |
 | 7 | 产物 800 KB+ | `size-report`：807,424 → 767,488（裁传输后） | mbedTLS 全量编译，未裁剪曲线/协议 |
@@ -149,3 +149,50 @@ all platform unit checks passed
 > 过程踩坑：往 `channel.h` 插入声明时把注释尾 `*/` 漏掉，导致整个头文件被注释吞掉、
 > 报出一串莫名错误；另外 `sliver_build_env_block` 放到 `platform.h` 会因
 > `sliver_exec_env_t` 未声明而失败，最终挪到 `proc.h`。
+
+### 4.8 长函数拆分与 posix 桩文案（部分完成）
+
+**已完成：`dns_ask`（channel_dns.c，184 行 → 约 40 行）**
+
+拆成三个职责单一的 helper：
+
+| helper | 职责 |
+|---|---|
+| `dns_send_all` | 把同一查询发给所有 resolver，返回成功发出的数量 |
+| `dns_wait_answer` | 轮询各 socket，按 txid 匹配、跳过 rcode 错误，返回应答的 resolver 下标 |
+| `dns_decode_payload` | TXT（base64）与 A（仅校验和）两种应答的解码 |
+
+`dns_ask` 只剩"建查询 → 发送 → 等待 → 解码"四步主流程。
+
+**已完成：posix 桩文案**
+
+`dispatch.c` 增加一张 `g_windows_only[]` 表（registry 7 条、services 5 条、token/whoami 4 条、
+screenshot、spawn-dll、getprivs、mount）与闸门：非 Windows 构建命中这些消息时，
+按**期望的响应类型**回 `"<cmd>: unsupported on this platform"`，而不是让平台桩返回裸 -1。
+
+```c
+#if !defined(_WIN32) || defined(SLIVER_TEST_POSIX_GATE)
+      {
+        const char *only = windows_only_name(req->type);
+        if (only != NULL) { ... sliver_empty_response_encode(&result->message, only_msg); return; }
+      }
+#endif
+```
+
+> **验证边界（如实说明）**：本机没有 gcc/clang，POSIX 变体无法编译或运行；
+> 该块在 Windows 构建里被预处理掉，所以只能靠代码审阅 + Windows 编译保证不回归。
+> 要真验证需要一台 Linux 主机（或 MSYS2 工具链）。
+
+**未拆的 6 个长函数**（下一步安排，按风险从低到高）：
+
+| 函数 | 行数 | 建议拆法 |
+|---|---|---|
+| `main.c` 入口（214） | 214 | 按 `--mtls` / 默认配置两条路径各提一个函数（开发入口，只影响调试） |
+| `channel_http.c`（180） | 180 | request/profile 组装与响应解析分离 |
+| `http_session.c` read_response（176） | 176 | 头部解析 / chunked 与 Content-Length 分离 |
+| `session.c` `sliver_session_run`（166） | 166 | 把 `for(;;)` 服务循环提成 `session_serve(tx, ...)` |
+| `yamux.c`（163） | 163 | 帧头解析与窗口更新分离 |
+| `privs.c`（152） | 152 | 权限枚举与完整性级别查询分离 |
+
+回归（本轮改动后全绿）：ctest 9/9、dns stub（多 resolver + 死端口）、inject session（P0/P2 断言）、
+live https × session。
