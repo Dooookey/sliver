@@ -242,7 +242,7 @@ sliver > memfiles add                                           # 明确报"不�
 |---|---|---|
 | ~~PPID 干净证据~~ | ✅ 已完成（§4.2）：NUL 标准句柄 + `CREATE_BREAKAWAY_FROM_JOB` 重试 + 父进程打开失败不再静默 | 子进程父 pid == `--ppid` 且存活（实测 PASS） |
 | `memfiles` 决断 | 维持"明确不提供"，或在 Windows 用 delete-on-close 临时文件自定语义（需 operator 拍板） | 控制台报错/成功文案 |
-| 新命令进 harness | `setenv`/`chown`/`procdump` 加进 mtls 脚本断言 | `inject-config-selftest` 覆盖 |
+| ~~新命令进 harness~~ | ✅ 已完成（§4.3）：`setenv`/`unsetenv`/`chown`/`procdump` 四条断言随 `inject-config-selftest` 跑 | `P2 SETENV/UNSETENV/CHOWN/PROCDUMP ok` 全绿 |
 
 ### P3 传输与网络（3~5 天）
 
@@ -319,3 +319,24 @@ PPID VERDICT: PASS: parent == spoofed pid, child alive
 **已知边界**：被伪造的子进程若是**控制台程序**（如 `PING.EXE`），即使给了 NUL 句柄，
 仍可能因拿不到控制台而 0xC0000142（实测 PING 死、NOTEPAD 活）。需要控制台输出时请用
 `--background` 让植入体先建控制台，或改用 GUI 程序作为子进程。
+
+### 4.3 新命令进 harness（已完成）
+
+`inject-config-selftest` 的 mtls 对端现在会主动驱动四条 P2 命令，每条断言一行：
+
+| 断言 | 做法 | 实测输出 |
+|---|---|---|
+| `P2 SETENV ok` | SetEnvReq(68) → 再用 **ExecuteReq(44)** 跑 `cmd /c set <marker>`，断言子进程能看到 `MARKER=harness` | `SLIVER_P2_ENV_1=harness inherited by a child` |
+| `P2 UNSETENV ok` | UnsetEnvReq(85) → 同样的子进程断言，marker 消失 | `SLIVER_P2_ENV_1 is gone from the child environment` |
+| `P2 CHOWN ok` | ChownReq(111) 指向 fixtures 目录里的临时文件；未提权时必须回**带标签**的错误 | `refused with a tagged error (chown: ... (win32/errno 5))` |
+| `P2 PROCDUMP ok` | ProcessDumpReq(24) dump 对端自身进程，断言 `MDMP` 魔数与长度 | `65789 bytes, magic MDMP` |
+
+过程中的三个真实缺陷（都修了）：
+
+1. **`Start-Job` 剥离环境**：harness 原来用 `Start-Job` 跑植入体，子 shell 环境被清空
+   （`env` 列 0 个变量、`%TEMP%` 不可写）→ 改成 `Start-Process -RedirectStandard*`；
+2. **`procdump` 只会写 `%TEMP%`**：被拒时报 `win32 5` → 增加回退到当前目录，仍失败才报错；
+3. **`chown` 的 fixture 放在 `%TEMP%`**：同样被拒 → 改放 `-out` 指定的 fixtures 目录。
+
+> 注：`env`（14）的列表输出在本 harness 里始终为空，所以 setenv/unsetenv 改用
+> **子进程继承**作为判据——这本来也是这两个命令的语义。
