@@ -329,3 +329,58 @@ beacon 684,544。`size-report.ps1 -MaxBytes 700000` 可以把预算固化进门�
 
 **双平台回归（裁剪后）**：Windows `ctest` 9/9、`inject-config-selftest`（P0/P2/KILL）、
 `live mtls × session`、`live https × session` 全通过；POSIX（WSL）构建成功、`ctest` 9/9。
+
+### 4.12 现场反馈的两个问题：beacon 任务不执行 / DNS 无法上线
+
+**问题一：beacon × mtls 能上线但任务不执行**
+
+复现：真实 server + mtls + `generate-cpp beacon --seconds 5` + `use <id>` + `ls C:/` →
+控制台只显示 `[*] Tasked beacon (14fdd81c)`，**没有结果**；植入体日志停在
+`beacon: check-in sent (0 results)` 后再无下文，server 侧也只有一次
+`requested pending task(s) / Sending 0 task(s)`。
+
+根因：beacon 的"取任务"重试循环对**所有**通道都做 `SLIVER_BEACON_POLL_ATTEMPTS`（4 次）
+`ch->recv`。STREAM 通道（mtls/wg）的 `recv` 走 yamux `accept`，**没有超时**：
+第一次 recv 取走 server 的唯一一条应答后，第二次 recv 永久阻塞 —— beacon 再也到不了
+休眠与下一次 check-in，之后 server 暂存的任务永远不会被取走（表现为"在线但任务不执行"）。
+
+修复：只有 POLL 通道（http/dns，应答可能尚未就绪）才重试；STREAM 通道只 recv 一次
+（server 对"无结果"的 check-in 必回一条）。
+
+```c
+int attempts = ch->kind == SLIVER_CHANNEL_POLL ? SLIVER_BEACON_POLL_ATTEMPTS : 1;
+```
+
+说明：这个阻塞是**条件性**的（取决于对端是否在应答后关闭会话）——所以之前的 harness
+偶尔能通过；改成按通道类型取次数后不再依赖这种运气。
+
+**验证**（真实 server，8 组合矩阵，每条 beacon 都断言真实任务回传）：
+
+```
+mtls x session PASS · http x session PASS · https x session PASS
+mtls x beacon  PASS · http x beacon  PASS · https x beacon  PASS
+dns x session  PASS · dns x beacon   PASS      （每条都出现 "ls returned smoke-marker.txt"）
+```
+
+**问题二：DNS 版本无法上线**
+
+复现与定位：用真实生成的配置把 URL 里的 `?resolvers=` 去掉后重新构建并运行，日志是：
+
+```
+[debug] dns: system resolver 103.47.49.49 (adapter WLAN)
+[debug] dns: system resolver 114.114.114.114 (adapter WLAN)
+[warn ] dns: no ?resolvers= in the C2 URL, falling back to 2 system resolver(s) (first 103.47.49.49:53);
+        the parent domain must be authoritative there
+```
+
+即：`dns://<domain>` 不带 `?resolvers=` 时，植入体会用**本机系统 DNS**去解析父域，
+而系统 DNS 不是你的监听器，于是永远上不了线。这与 Go 参考实现一致（DNS C2 需要把域名
+的 NS 指到监听器），但以前没有任何提示，`dns_parse_url` 静默换用系统 resolver。
+
+修复/改进：该回退现在打 **WARN** 并列出实际使用的 resolver，把"静默失败"变成"一眼可见"。
+正确的用法是二者之一：
+- URL 显式带解析器：`generate-cpp --dns "dns://<domain>?resolvers=<ip>:<port>"`（矩阵里用的形式）；
+- 或把该域名的 NS 真正委派到监听器（生产环境的做法）。
+
+**回归**：Windows `ctest` 9/9、`inject-config-selftest -Beacon`、`http-stub -Beacon`、
+POSIX 构建 + `ctest` 9/9、`live -All` 8/8（含每条的 `ls` 回传）。
