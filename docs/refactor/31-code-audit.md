@@ -52,7 +52,7 @@ CHMOD、CHOWN、GETSYSTEM、KILL_SESSION、MEMFILES×3（其中 memfiles 是**�
 | 2 | ~~`Ping` 未实现~~ | ✅ 已修（§4.6）：`session.c` 的特判吞掉了回包 | 控制台 `ping` 可用 |
 | 3 | posix 侧大量 `return -1`（83 处） | registry/services/token/screenshot/dllload 全是桩 | Linux 上这些命令回的是**空错误**，没有 "unsupported on this platform" 文案 |
 | 4 | 7 个函数 >150 行 | §1 | 主要是解析/循环函数，改动风险集中在这些地方 |
-| 5 | platform 层零单元测试 | tests/unit 只覆盖 crypto/wire/proto/core | 平台代码（fs 路径、环境块、resolver 解析）只能靠集成测 |
+| 5 | ~~platform 层零单元测试~~ | ✅ 已修（§4.7）：新增 `platform_units`，覆盖路径归一化/环境块/resolver 解析 | ctest 从 8 个用例增加到 9 个 |
 | 6 | ~~`portfwd` 两处忽略发送结果~~ | ✅ 已修（§4.6） | 失败会记录并释放 forward |
 | 7 | 产物 800 KB+ | `size-report`：807,424 → 767,488（裁传输后） | mbedTLS 全量编译，未裁剪曲线/协议 |
 
@@ -119,3 +119,33 @@ Select-String -Path (Get-ChildItem -Recurse -Include *.c,*.h -Path src,include).
 顺带修掉两个连带问题：
 - `session.c` 的 ping 特判（见上）是 `Ping` 之前"不可用"的真因；
 - `dispatch` 的 `hrc != 0` 分支以前会清空消息体并报 unknown type，现在保留类型。
+
+### 4.7 platform 层单元测试（已完成）
+
+平台层此前**零单元测试**。为了让纯函数可测，先做了三处导出/抽取，再补一个 ctest：
+
+| 被测函数 | 处理 | 覆盖 |
+|---|---|---|
+| `sliver_resolve_exe` | 原 `static`（win32/exec.c）改为导出，声明进 `platform.h`；POSIX 侧补等价实现 | 正斜杠归一化、反斜杠保持、裸名走 PATH、NULL |
+| `sliver_build_env_block` | 原 `static` 改为导出，声明进 `proc.h`（`sliver_exec_env_t` 在那里） | 0 覆盖返回 NULL（继承）、两条覆盖都出现且是 `K=V\0` 序列 |
+| `sliver_dns_parse_resolvers` | 从 `channel_dns.c` 抽到新文件 `src/transport/dns_resolvers.c`，声明进 `channel.h`；通道改为调用它 | 单条/带端口/逗号列表/超过上限截断/IPv6 括号/空条目拒绝/空串 |
+
+新 ctest `platform_units`（`tests/unit/test_platform.c`），实测输出：
+
+```
+ok   resolve forward slashes = 'C:\Windows\System32\PING.EXE'
+ok   resolve bare name = 'C:\WINDOWS\SYSTEM32\cmd.exe'
+ok   env block: 0 overrides -> NULL (inherit)
+ok   env block: A present = 1
+ok   resolvers list = 2
+ok   resolvers capped at max = 4
+ok   resolvers ipv6 host = '2001:db8::1'
+ok   resolvers empty entry rejected = -1
+all platform unit checks passed
+```
+
+全量 `ctest` 现在是 **9 个用例**（新增 `platform_units`）。
+
+> 过程踩坑：往 `channel.h` 插入声明时把注释尾 `*/` 漏掉，导致整个头文件被注释吞掉、
+> 报出一串莫名错误；另外 `sliver_build_env_block` 放到 `platform.h` 会因
+> `sliver_exec_env_t` 未声明而失败，最终挪到 `proc.h`。
