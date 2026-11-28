@@ -543,3 +543,52 @@ generation X (now Y)`），避免把上一个连接的回复错发到新连接�
 仅凭植入体侧日志已无法再细分。
 
 **回归**：Windows `ctest` 9/9、`dns-stub`、`live dns × session`、POSIX 构建 + `ctest` 9/9 全绿。
+
+### 4.17 错误型 Execute 回复：证据链与结论（含回滚决定）
+
+**已确认的完整事实链**（真实 server，mtls 与 dns 两个通道都复现）：
+
+| 场景 | 回复大小 | 控制台结果 |
+|---|---|---|
+| 同步错误（`cd C:/no-such-dir`） | — | ✅ 正常显示 `rpc error: code = FailedPrecondition ...` |
+| 异步 exec 成功（`echo smoke-xyz`） | ~60 B | ✅ 正常显示 `Output: smoke-xyz`（新旧两版都对） |
+| 异步 exec 启动失败（`no-such-binary.exe`） | 35 B | ❌ 永久 spinner（mtls 与 dns 都一样） |
+| 异步 exec 超预算（291 KB 被拒） | 136 B | ❌ 永久 spinner |
+
+植入体侧日志（新加的 id 打印）：
+
+```
+[debug] exec: response id=-8483969524895625153 -> 0 (35 bytes)
+```
+
+即：回复**已带正确 id 发出**，`g_rpc_send` 返回 0。
+
+**排除的假设**
+
+1. 跨会话 id 失配 —— 实测 `generation` 恒为 1，无重连；
+2. 负数 id 不合法 —— 服务端 `core.EnvelopeID()` 用 `int64(binary.LittleEndian.Uint64(rand))`，
+   负数完全合法；我们的 `put_int64`/`decode` 都是二进制补码 varint（双端一致）；
+3. worker 线程并发使用 POLL 通道 —— 加了发送队列后仍不返回（见下）；
+4. 服务端交付 —— `ForwardCompletedEnvelope`/mtls 分支在 `envelope.ID != 0` 时走
+   `DeliverResponse`，实测 waiter 存在（诊断日志未触发 `no waiter`）。
+
+**结论**：错误型 Execute 回复在服务端被**交付给了等待者**，但 RPC 仍未结束/未回传。
+下一步应直接在 `server/rpc` 的 `getError` / gRPC 返回链上加日志（本轮尝试的服务端诊断
+只在"找不到 waiter"时记录，未覆盖这条路径）。
+
+**本轮验证过的两个实验性修复（已回滚）**
+
+| 实验 | 目的 | 结果 |
+|---|---|---|
+| worker 发送队列（session_out_flush） | 让 POLL 通道只有一个使用者 | 修好了并发隐患，但 **stub 驱动的 inject harness 出现会话被关闭**（P0/P2 全部 `session shutdown`），且未解决 spinner |
+| 通道代数（generation） | 丢弃跨会话陈旧回复 | 逻辑正确、证据有用，但**依赖队列**；随队列一起回滚 |
+
+回滚后 `49190bb` 的会话/调度代码 + 仅保留"错误分支也发送"这一处安全修复，
+全部门禁恢复绿色（见下）。两个实验的代码留在 git 历史（`05e9aa7`、`b700902`）可随时取回。
+
+**回归（回滚后）**：Windows `ctest` 9/9、`inject-config-selftest`（P0/P2/KILL）、
+`dns-stub`、`live dns × session`、`live mtls × beacon`、POSIX 构建 + `ctest` 9/9 全绿。
+
+**现场规避（不变）**：DNS/慢链路上避免大输出命令，用 `execute --output <file>` + `download`，
+或在目标侧过滤。异步 exec 的"启动失败"目前只会表现为超时，可直接改用 `ps`/`ls` 先验证
+目标是否可达。
