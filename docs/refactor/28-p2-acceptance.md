@@ -180,3 +180,44 @@ KILL ok: the implant exited after KillSessionReq     <- 对端
 Windows 侧参考实现**没有注册任何 memfiles handler**；在 Windows 上自创语义会让
 operator 的后续用法（从 memfile 执行等）失去意义。回包路径与 `services stop`
 完全一致（`sliver_empty_response_encode`），后者已在 §3 实测。
+
+## 12. `execute -o`（PPID 伪造，ExecuteWindowsReq 70）
+
+实现：`handle_execute_windows` 解析 `{Path=1, Args=2, Output=3, PPid=10}` → 走
+`sliver_proc_exec(..., ppid, ...)`；PPID 由 `PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`
+落到子进程（该原语此前已用于异步 execute，本轮只是接线）。
+
+控制台序列（控制台语法要点，实测踩到两条）：
+
+```
+sliver > execute -o 10892 -- C:\Windows\System32\PING.EXE -n 40 127.0.0.1
+[*] Execute: 10892 [C:\Windows\System32\PING.EXE -n 40 127.0.0.1]
+```
+
+- **必须加 `--`**：否则 `-NoProfile`/`-Id` 这类参数会被 cobra 当成 `-o/--ppid` 的值
+  （实测报 `invalid argument "rofile" for "-P, --ppid"`）。
+- **exe 路径用反斜杠**：`C:/Windows/System32/PING.EXE` 会让 CreateProcess 失败
+  （chown 允许正斜杠，exec 不允许）。
+- 宿主侧判据：`Get-CimInstance Win32_Process -Filter "Name='PING.EXE'"` 看 `ParentProcessId`
+  是否等于 `-o` 填的 pid。
+
+⚠️ **未取得正向证据**：本轮三次实测中，植入体侧只出现 `exec: child done status=1`
+（旧异步 execute 通道的日志），没有出现新 handler 的 `execute-windows:` 日志 ——
+说明该客户端版本对 `-o` 走的仍是 `ExecuteReq`(44) 的异步通道而非
+`ExecuteWindowsReq`(70)。下一步排查点：在 dispatch 里记录命中的消息 id。
+
+## 13. `chown`（ChownReq 111 → Chown 112）
+
+实现：Windows 用 `LookupAccountNameA` 把 `uid`/`gid` 解析成 SID，
+再 `SetNamedSecurityInfoA(OWNER|GROUP_SECURITY_INFORMATION)`；POSIX 侧用
+`getpwnam`/`getgrnam`（数字 id 直接透传）。`Recursive` 暂不支持（显式回错误）。
+
+```
+sliver > chown D:/GOPATH/src/C2/sliver/build/p2g/chown-target.txt dell Users
+[!] rpc error: code = FailedPrecondition desc = chown: cannot change the owner/group (win32/errno 5)
+```
+
+- `errno 5` = **拒绝访问**，符合预期：非提权会话改文件属主/属组需要
+  `SeRestorePrivilege`/`SeTakeOwnershipPrivilege`。提权会话（`getsystem`）下应成功。
+- 账号解析失败会回 `errno 1332`（name→SID 无映射），不再笼统报错。
+- 客户端要求**三个参数**：`chown <path> <uid> <gid>`（只给两个会被 cobra 拒绝）。
