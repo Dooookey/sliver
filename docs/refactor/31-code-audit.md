@@ -467,3 +467,50 @@ sliver > generate-cpp --dns "dns://acc.test?resolvers=127.0.0.1:15353" --debug
 **给现场的临时规避**：DNS 上不要直接执行大输出命令，改用
 `execute --output ...`（写到目标文件）+ `download`，或在目标侧过滤
 （`dir /b`、`findstr`、`| more`）后再回传。
+
+### 4.15 超预算错误响应的第二层根因：worker 线程直接使用 POLL 通道
+
+**上一节遗留问题的进展**
+
+用临时日志确认了发送确实发生：
+
+```
+[warn ] exec: output too large for this transport (291118 bytes, limit 49152); ...
+[debug] exec: response send -> 0 (136 bytes)
+```
+
+同时发现两个**线程安全缺陷**（都是"发送成功但对方收不到"的来源）：
+
+1. `rpc_send_adapter` / `shell_send_adapter`（异步 exec worker、shell 读取线程）**直接**
+   调用 `send_envelope` → 直通通道；
+2. `heartbeat_thread` 同样直接调用 `send_envelope`。
+
+而 POLL 通道（DNS/HTTP）的发送会改 `d->msg_count`、复用同一批 socket 并等待应答，
+**并非线程安全**：与主循环的 poll 并发时会覆盖消息序号，服务端按序号匹配失败后
+静默丢弃——正是"植入体日志显示 send -> 0，控制台却什么都没有"的机制。
+
+**修复**：新增会话级发送队列
+
+```c
+#define SESSION_OUT_QUEUE 32
+static sliver_buf_t g_out_queue[SESSION_OUT_QUEUE];   /* 受 mutex 保护 */
+static int session_out_enqueue(sliver_buf_t *env);    /* worker 线程调用 */
+static void session_out_flush(session_tx_t *tx);      /* 只由会话循环调用 */
+```
+
+- 两个 adapter 与心跳都改为入队；
+- 会话循环每轮开头 `session_out_flush(&tx)`，通道**只由这一个线程**使用；
+- 队列满时 WARN 并丢弃（不阻塞 worker）。
+
+**仍未收敛**：即便错误响应已经在主循环线程发出（`send -> 0`、`dns: message type 8 sent
+in 1 chunk(s)`），控制台仍是无限 spinner。剩余差异只有两点，下一步可直接验证：
+1. 该会话在返回前是否经历了 **reconnect**（默认 60s 重连间隔，日志显示过大响应处理期间
+   有 `dns: message type 8 sent in 2 chunk(s)` 与 1 chunk 两次发送）——若换了通道，
+   worker 排队的信封会带着旧 id 在新会话上发出，服务端按 id 找不到挂起 RPC；
+2. 或服务端 RPC 已到期（默认 60s）并把挂起项移除，控制台侧却因 spinner 未超时而无提示。
+
+**验证**：Windows `ctest` 9/9、`dns-stub`、`live dns × session`、POSIX 构建 + `ctest` 9/9
+全绿；小 exec（`echo`）与 30 KB 输出在 DNS 上仍正常返回。
+
+**现场规避**：DNS 通道上避免大输出命令，用 `execute --output <file>` + `download`，
+或在目标侧过滤（`dir /b`、`findstr`、`| more`）。
