@@ -1,0 +1,109 @@
+# 代码质量与完成度审计（2026-11-28）
+
+对 `implant-cpp` 做一次全量扫描：静态指标、与参考实现的差距、质量风险、下一步规划。
+所有数字都是本轮实测（命令见各节），不是估算。
+
+---
+
+## 1. 量化概览
+
+| 指标 | 数值 | 备注 |
+|---|---|---|
+| 源码规模 | **19,372 行** / 79 个 `.c/.h` | `src` + `include` |
+| 模块行数 | crypto 1,913 · platform 4,362 · transport 3,832 · proto 2,128 · modes 1,878 · rpc 1,407 · entry 1,052 · wire 872 · core 516 | |
+| 平台 | win32 / posix 各 12 个模块（新增 `dns.c`） | |
+| 编译告警 | **0**（`--clean-first` 全量重建，MSVC 默认等级） | |
+| TODO / FIXME / HACK / XXX | **0** | |
+| 危险 C 函数 | `strcpy`/`strcat`/`sprintf`/`gets`/`alloc`/`scanf` 全为 **0** | 统一走 `snprintf` + 有界缓冲 |
+| 忽略的 socket 写结果 | **2** 处（`portfwd.c:352/411`，都是"尽力刷新"语义，缺注释） | |
+| 最长函数 | `main.c` 214 行、`channel_dns.c` 184、`channel_http.c` 180、`http_session.c` 176、`session.c` 166、`yamux.c` 163、`privs.c` 152 | 超过 150 行的共 7 个 |
+| 单元测试 | 8 个 ctest（config/crypto/wire/gzip/cipher/age/encoders/beacon_queue） | |
+| 集成 harness | 8 个 PS 脚本（mtls、http×4、dns×2、live 矩阵、size report） | |
+
+---
+
+## 2. 功能完成度（对照参考植入体的 Windows 消息表）
+
+参考实现 `implant/sliver/handlers/handlers_windows.go` + `handlers.go` 共注册 **65** 条消息；
+我们的 dispatch 表 **88** 条（含请求/响应成对条目与异步类型）。
+
+**未覆盖的 22 条参考消息**：
+
+| 分组 | 消息 | 影响 |
+|---|---|---|
+| 活跃性 | **Ping**(3) | 控制台 `ping` 对本植入体不可用（会收到 unknown type） |
+| 扩展框架 | Register/List/Call/DeregisterExtensionReq、Wasm 同名 4 条 | 不支持 .NET/Wasm 扩展（与 C 实现定位一致） |
+| 令牌/身份 | ImpersonateReq、RunAsReq、InvokeMigrateReq | 不能降权/换用户跑进程、不能迁移进程 |
+| .NET 执行 | InvokeExecuteAssemblyReq、InvokeInProcExecuteAssemblyReq、SideloadReq | 不支持 execute-assembly / sideload |
+| 横向 | SSHCommandReq | 不支持 SSH 横向 |
+| 服务/任务 | StartServiceReq、TaskReq | 服务创建不可用（start-by-name 可用）；beacon 任务走隐式队列 |
+| WireGuard | WGList/Start/Stop × Forwarders/Socks 共 6 条 | WG 通道仍是占位 |
+
+**我们已有但不在 Windows 参考表里的**：TUNNEL_DATA/CLOSE、SHELL(+RESIZE)、PORTFWD、
+CHMOD、CHOWN、GETSYSTEM、KILL_SESSION、MEMFILES×3（其中 memfiles 是**明确拒绝**）。
+
+---
+
+## 3. 质量风险清单（按影响排序）
+
+| # | 风险 | 证据 | 影响 |
+|---|---|---|---|
+| 1 | **handler 失败对 peer 表现为 `UnknownMessageType`** | `dispatch.c`：`hrc != 0` 时 `handled=0; resp_type=0` | 操作员看到"消息类型未知"而不是真实原因，排查全靠植入体日志 |
+| 2 | `Ping` 未实现 | §2 | 控制台 `ping` 直接失败；server 无法低成本探活 |
+| 3 | posix 侧大量 `return -1`（83 处） | registry/services/token/screenshot/dllload 全是桩 | Linux 上这些命令回的是**空错误**，没有 "unsupported on this platform" 文案 |
+| 4 | 7 个函数 >150 行 | §1 | 主要是解析/循环函数，改动风险集中在这些地方 |
+| 5 | platform 层零单元测试 | tests/unit 只覆盖 crypto/wire/proto/core | 平台代码（fs 路径、环境块、resolver 解析）只能靠集成测 |
+| 6 | `portfwd` 两处忽略发送结果 | `portfwd.c:352/411` | 语义是"尽力刷新"，但没有注释说明，容易被误读为缺陷 |
+| 7 | 产物 800 KB+ | `size-report`：807,424 → 767,488（裁传输后） | mbedTLS 全量编译，未裁剪曲线/协议 |
+
+---
+
+## 4. 下一步规划
+
+### P0 · 质量缺陷（0.5 天）
+
+| 项 | 做法 | 验收 |
+|---|---|---|
+| handler 失败要可读 | `dispatch` 失败时按 `resp_type` 回一条 `Response.Err`（内容取该模块的最后错误，如 http 的分段错误），仅对"无响应类型"的异步消息退回 unknown | 控制台执行一条必失败的命令（如 `chown` 非法账号）看到具体错误文案 |
+| `Ping` 实现 | `Ping{Nonce=1}` → 原样回 `Ping{Nonce}`（4 行 + 表项） | 控制台 `ping` 返回 RTT；mtls harness 加一条断言 |
+| `portfwd` 忽略写结果 | 加注释说明"尽力刷新"；失败时关闭该 forward | 代码审查通过，`portfwd` 回归不变 |
+
+### P1 · 功能补齐（2–3 天，按性价比）
+
+| 项 | 说明 | 验收 |
+|---|---|---|
+| WG 6 条消息 | 若继续做 WG 通道，先落这 6 条（列表/启动/停止 × portfwd/socks）；不做则在 `26-dns-wg-transport-plan.md` 明确移出 | 控制台 `wg` 子命令可用或文档明确不支持 |
+| `TaskReq` | beacon 显式任务队列驱动（当前靠 check-in 隐式带结果） | beacon harness 加一条 |
+| `StartServiceReq` | 服务创建（需要写 SCM + 落盘 exe） | 控制台 `services start` 全参数可用 |
+| 令牌/身份 4 条 | `Impersonate`/`RunAs`/`Migrate` 需要特权与进程操作，风险高，建议单独立项 | 各自独立验收 |
+| .NET 执行 3 条 | execute-assembly / sideload 需要 CLR 宿主或 PE 加载器，工作量最大，暂缓并写入路线图 | — |
+
+### P2 · 工程质量（1 天）
+
+- 拆分 7 个长函数（优先 `main.c` 的 214 行入口与 `channel_dns/​http` 的解析循环）；
+- 给 platform 层补 3 个 ctest：路径归一化（`resolve_exe`）、环境块构造、resolver 解析；
+- posix 桩统一回 `"<cmd>: unsupported on this platform"`，避免空错误。
+
+### P3 · 体积与性能（1 天）
+
+- mbedTLS 裁剪：只保留 TLS1.3 + X25519 + CHACHA20-POLY1305/AES-GCM，
+  关掉不需要的曲线/协议/调试，目标 **−150~250 KB**；
+- 用 `size-report.ps1 -MaxBytes` 把预算固化进门禁。
+
+### 建议执行顺序
+
+`P0（3 项，半天）` → `P2 的 platform 单测`（半天，先保住平台层）→ `P1 的 WG 或 TaskReq`（按你的产品取向定）→ `P3 体积`。
+
+---
+
+## 5. 附：本轮扫描用到的命令
+
+```powershell
+# 规模与告警
+(Get-ChildItem -Recurse -Include *.c,*.h -Path src,include | Get-Content | Measure-Object -Line).Lines
+cmake --build build/msvc-x64 --config Release --clean-first    # 0 warnings
+
+# 危险函数 / TODO
+Select-String -Path (Get-ChildItem -Recurse -Include *.c,*.h -Path src,include).FullName -Pattern "TODO|FIXME|HACK|XXX"
+# 参考消息表差异：handlers_windows.go + handlers.go 的 sliverpb.Msg* 与 dispatch.c 的 SLIVER_MSG_* 对比
+```
