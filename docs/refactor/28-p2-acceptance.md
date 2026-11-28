@@ -87,7 +87,7 @@ sliver > services stop wuauserv
 | `chown` | Go 参考实现只在 unix 侧注册；Windows 无该 handler |
 | `kill-session` | 需要干净的 teardown（子进程/隧道/线程），与 beacon 侧一起设计 |
 | `reconfigure` | 需要运行期可变配置结构（beacon interval / C2 列表） |
-| `memfiles add/list/rm` | 依赖服务端 memfile 存储语义与偏移写入 |
+| `memfiles add/list/rm` | **Windows 参考实现没有该 handler**：Go 植入体用 `memfd_create`（Linux）实现，`list` 列的是 `/proc/<pid>/fd`；Windows 上客户端命令存在但无参考语义，实现等于自创 |
 | `execute -o`（PPID） | 走 ExecuteWindowsReq 独立消息，需 PPID 伪造链路 |
 
 ## 6. 回归
@@ -95,3 +95,58 @@ sliver > services stop wuauserv
 - `ctest`：8/8
 - `inject-config-selftest`（mtls 13 类 RPC + shell）：通过
 - `http-stub-selftest`：通过
+
+## 7. `reconfig`（ReconfigureReq 83，**仅 beacon**）
+
+```
+sliver > beacons
+ ID          Name        Transport   Remote Address   Hostname          ...
+ 7a42262c    p2c-110102  mtls        127.0.0.1:xxxxx  DESKTOP-V3AV2PG  ...
+
+sliver > use 7a42262c
+[*] Active beacon p2c-110102 (7a42262c-...)
+
+sliver > reconfig --beacon-interval 10s --beacon-jitter 2s
+[*] Tasked beacon p2c-110102 (7a42262c)
+```
+
+植入体日志（`imp.err`）：
+
+```
+[info ] runtime: beacon interval -> 10000000000 ns
+[info ] runtime: beacon jitter -> 2000000000 ns
+```
+
+- 生效范围：`reconnect_interval` / `beacon_interval` / `beacon_jitter` / `c2-uri`；
+  `0` / 空串表示"这一项不动"。
+- 夹紧：reconnect ≥ 1s，beacon ≥ 5s（服务端生成时的下限一致），jitter ≥ 0。
+- `reconfig` 客户端只对 beacon 开放（对 session 会直接拒绝：`Command reconfig is only available for: beacon`）。
+
+## 8. `procdump`（ProcessDumpReq 24 → ProcessDump 25，含 dump 下载链路）
+
+```
+sliver > procdump -p 14916 -s D:/GOPATH/src/C2/sliver/build/p2b/implant.mdmp
+[*] Process dump stored in: D:/GOPATH/src/C2/sliver/build/p2b/implant.mdmp
+```
+
+落盘校验：
+
+```
+dump exists: True
+dump bytes: 45889
+magic: MDMP
+```
+
+- 用 `MiniDumpNormal | MiniDumpWithHandleData | MiniDumpWithThreadInfo`。
+  **不要**用 `MiniDumpWithFullMemory`：浏览器类进程一次 35 MB+，超过单帧 8 MiB 上限，
+  会把会话撑死（本轮实测过一次：`Lost session ... implant connection closed`）。
+- dump 走 RPC 内联回传（`ProcessDump{Data=1}`），客户端直接写盘 —— 这就是下载链路。
+- `-s` 只接受**正斜杠**路径；反斜杠会被控制台吃掉（实测 `D:GOPATHsrcC2...`）。
+
+## 9. `kill`（KillSessionReq 4）
+
+- 实现：`handle_kill_session` 起一个 1 s 后 `ExitProcess(0)` 的线程，**不回包**
+  （与 Go 参考实现一致：server 端 `Kill` RPC 立刻返回 `commonpb.Empty`）。
+- ⚠️ **未能在管道式验收里确认**：`kill` 走 `forms.Confirm` 的 TUI 确认框，
+  非交互 stdin 答不了（`y` 不会被当成确认）。要验证需要在真实终端里手工按一次回车，
+  或给 mtls harness 加一条 KillSessionReq 断言。
