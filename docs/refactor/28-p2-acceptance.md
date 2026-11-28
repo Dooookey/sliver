@@ -150,3 +150,33 @@ magic: MDMP
 - ⚠️ **未能在管道式验收里确认**：`kill` 走 `forms.Confirm` 的 TUI 确认框，
   非交互 stdin 答不了（`y` 不会被当成确认）。要验证需要在真实终端里手工按一次回车，
   或给 mtls harness 加一条 KillSessionReq 断言。
+
+## 10. `kill` — harness 收口（离线断言）
+
+控制台的 `kill` 有 TUI 确认框，管道式验收答不了，所以把断言放进 mtls harness：
+`tests/mtls-testserver` 在**第 2 条连接**的脚本末尾发 `KillSessionReq`，然后等
+yamux `CloseChan()`（植入体退出 → 连接断）。只从第 2 轮开始，保证第一轮的
+13 类 RPC + 400+ 帧 shell 已经跑完。
+
+```
+[info ] kill-session: exiting                       <- 植入体
+KILL ok: the implant exited after KillSessionReq     <- 对端
+==> injected-config selftest passed (no arguments, config baked in)
+```
+
+`inject-config-selftest.ps1`（非 beacon）现在断言 `KILL ok`，缺失即失败。
+
+## 11. `memfiles` — 明确不提供（不再静默）
+
+已注册三条表项，统一回一个带错误的 `Response`：
+
+| 请求 | id | 回包类型 | 控制台表现 |
+|---|---|---|---|
+| MemfilesListReq | 115 | Ls (6) | `memfiles are not supported on this build (...)` |
+| MemfilesAddReq | 116 | MemfilesAdd (117) | 同上 |
+| MemfilesRmReq | 118 | MemfilesRm (119) | 同上 |
+
+理由：参考实现的 memfiles 建立在 Linux `memfd_create` + `/proc/<pid>/fd` 上，
+Windows 侧参考实现**没有注册任何 memfiles handler**；在 Windows 上自创语义会让
+operator 的后续用法（从 memfile 执行等）失去意义。回包路径与 `services stop`
+完全一致（`sliver_empty_response_encode`），后者已在 §3 实测。
