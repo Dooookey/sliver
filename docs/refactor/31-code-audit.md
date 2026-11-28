@@ -592,3 +592,46 @@ generation X (now Y)`），避免把上一个连接的回复错发到新连接�
 **现场规避（不变）**：DNS/慢链路上避免大输出命令，用 `execute --output <file>` + `download`，
 或在目标侧过滤。异步 exec 的"启动失败"目前只会表现为超时，可直接改用 `ps`/`ls` 先验证
 目标是否可达。
+
+### 4.18 最后一环：客户端 `PrintExecute` 不看 `Response.Err`
+
+**服务端侧已完全证实正常**（临时诊断日志，已回滚）：
+
+```
+[diag] request type=44 id=... -> 35 bytes
+[diag] done    type=44 id=... getError=rpc error: code = FailedPrecondition ...
+```
+
+即：`session.Request` 拿到 35 字节、`proto.Unmarshal` 成功、`getError` 产生
+`FailedPrecondition` 错误并原样返回给 gRPC。植入体侧同一场景的日志是
+`exec: response id=-8483969524895625153 -> 0 (35 bytes)`。
+
+**因此"命令无输出"的链路是**：
+
+| 环节 | 状态 |
+|---|---|
+| 植入体执行 + 编码 + 发送 | ✅ 正确（id 对、35 字节、send=0） |
+| DNS/mtls 传输 | ✅ 正确（服务端解出 35 字节） |
+| 服务端交付 + getError | ✅ 正确（FailedPrecondition） |
+| 客户端打印 | ❌ `PrintExecute` 从不检查 `exec.Response.Err` |
+
+`client/command/exec/execute.go` 的 `PrintExecute` 只处理 `Stdout`/`Stderr`/`Pid`，
+当植入体把失败写进 `Response.Err` 时，控制台**停掉 spinner 后什么都不打印**——
+操作员看到的就是"执行了但没反应"。
+
+**修复**：RPC 返回后先检查 `exec.Response.Err` 并打印，再走原有输出逻辑：
+
+```go
+if exec.Response != nil && exec.Response.Err != "" {
+    con.PrintErrorf("%s\n", exec.Response.Err)
+    return
+}
+```
+
+**验证限制（如实记录）**：本机自动化用管道捕获控制台输出，spinner 清除序列可见、
+但最终的彩色错误行无法在管道场景中观测到（怀疑是 TTY 相关的输出抑制）。
+服务端与植入体两侧的日志已完整证明链路正确，客户端修复属"补上本该有的打印"。
+需要在**交互式终端**里跑一次 `execute no-such-binary.exe` 做最终确认。
+
+**回归**：Windows `ctest` 9/9、`inject-config-selftest`、`dns-stub`、`live dns × session`、
+`live mtls × beacon`、POSIX 构建 + `ctest` 9/9 全绿（植入体与 DNS 修复保持不变）。

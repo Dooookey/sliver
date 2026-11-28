@@ -120,6 +120,13 @@ func ExecuteCmd(cmd *cobra.Command, con *console.SliverClient, args []string) {
 		con.PrintErrorf("%s", err)
 		return
 	}
+	// The implant reports a failure to start (or a reply the transport refused) in
+	// Response.Err. PrintExecute never looked at it, so `execute` showed a cleared
+	// spinner and no text at all - indistinguishable from a hang.
+	if exec.Response != nil && exec.Response.Err != "" {
+		con.PrintErrorf("%s\n", exec.Response.Err)
+		return
+	}
 
 	if exec.Response != nil && exec.Response.Async {
 		con.AddBeaconCallback(exec.Response.TaskID, func(task *clientpb.BeaconTask) {
