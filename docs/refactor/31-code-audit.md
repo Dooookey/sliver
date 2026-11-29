@@ -803,3 +803,62 @@ POSIX 构建 + `ctest` 9/9 全绿。
 
 **下一步（1.3）**：channel 引用计数，消除 teardown 与 detached worker 的 UAF；
 时间片 accept 待 harness 的 KILL 路径调整后再接入（记为 1.2b）。
+
+### 4.23 非 UTF-8 错误文本会让**整个回复**被服务端拒绝（中文 Windows 必踩）
+
+**现象**：`cp` 一个不存在的/无权限的文件，控制台回
+`rpc error: code = Internal desc = string field contains invalid UTF-8`，
+既看不到真实原因，也不知道是不是命令本身错了。
+
+**根因**：`sliver_fs_error_message` 用 `FormatMessageA` 取系统错误描述。
+在中文 Windows 上返回的是 **GBK/ANSI** 字节，而 protobuf 的 `string` 字段要求 UTF-8。
+服务端 `proto.Unmarshal` 因此**整条回复失败**，RPC 返回 `Internal: invalid UTF-8`——
+真实原因（"拒绝访问。"）被彻底吞掉。
+
+这解释了此前若干"莫名其妙的 rpc error"：只要错误文本走的是平台层的本地化字符串，
+在非英文系统上回复就必然不可解析。
+
+**修复**（`src/platform/win32/fs.c`）
+
+```c
+FormatMessageW(...) → WideCharToMultiByte(CP_UTF8, ...) → buf
+```
+
+取宽字符版本再转 UTF-8；转换失败回退到 `error <code>` 的 ASCII 形式。
+
+**验证**
+
+```
+sliver > cp C:/Windows/win.ini C:/Windows/Temp/x.ini
+[!] rpc error: code = FailedPrecondition desc = cp C:/Windows/win.ini -> C:/Windows/Temp/x.ini: 拒绝访问。
+```
+
+真实原因、中文、UTF-8，服务端解析正常。
+
+### 4.24 异步文件操作的失败回复（file_worker）
+
+`cp/mv/chmod/chtimes` 走 worker 线程，原来只在 `rc == 0` 时回复：
+解码失败、路径非法、`fs_copy` 失败都**不回包**，操作员只能等 RPC 超时。
+
+现在失败分支用**该消息自己的编码器**回 `Response.Err`
+（裸 `Response` 对 `Cp` 不是合法形状，服务端会以 invalid UTF-8 拒绝——见 4.23）：
+
+```
+rpc: file job 1 failed - error reply sent
+```
+
+### 4.25 v0.16 · 1.3 通道引用计数：尝试后回滚
+
+两次尝试（header 加 `refs/closing/ref_lock` + `channel.c` 实现 + 三处 dial 初始化 +
+`send_envelope` acquire）都导致**会话完全建立不起来**（植入体打印
+`starting from injected config` 后再无 `handshake ok`，harness 全部 MISSING）。
+回滚后立即恢复绿。
+
+结论：`sliver_channel_free` 是**全通道共用的单一定义**（在 `channel_mtls.c` 里，
+靠 `free(c->state)` 类型无关地工作），把引用计数塞进这个共用路径会与三个 dial 的
+失败清理纠缠。正确做法需要：
+1. 把 `sliver_channel_free` 移到 `channel.c` 并让**每个 dial 自己初始化引用**（已完成一半）；
+2. 先用单测覆盖 dial 失败路径（`*out` 半成品 + free），再打开 acquire/release；
+3. 或者只对 STREAM 通道做引用计数（把计数放进 `mtls_channel_t`，避开共用符号）。
+
+已回到 `0694e96` 的绿基线，本项记为 **1.3b（需要单测先行）**。
