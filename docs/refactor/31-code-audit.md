@@ -769,3 +769,37 @@ POSIX 构建 + `ctest` 9/9 全绿。
 
 **回归**：Windows `ctest` 9/9、POSIX 构建 + `ctest` 9/9、ASan/UBSan 9/9、
 `http-stub -ShellBurst`、`dns-stub`、http/https soak 全绿。
+
+### 4.22 v0.16 · 1.2 yamux 写预算与半开链路检测
+
+**问题（评审 #3.2）**
+
+1. `io_write_full` 对 `-2` 重试 **5000 次 × sleep(1)**，而单次 `-2` 可能已经等满 socket 发送超时 →
+   对端不读时写锁被占用数十分钟，`pump/accept/open/close` 与心跳全部排在其后 → 会话假死；
+2. 半开链路（NAT 静默丢包）无人检出：读循环停在阻塞 accept 里，只有写最终失败才会醒，
+   而写失败只打一行日志，没人拆会话。
+
+**改造**
+
+| 位置 | 变化 |
+|---|---|
+| `io_write_full` | 改为**时间预算**（`SLIVER_YAMUX_WRITE_TIMEOUT_MS` = 10 s）+ 1→8 ms 退避；进入前检查 `failed/go_away` |
+| `send_frame` | 写失败即 `y->failed = 1`（半帧上线无法重同步，必须重建会话）并 LOG_ERROR |
+| `heartbeat_thread`（session.c） | 心跳发送失败 → 标记 `stop/closed` 并 **关闭通道**，让阻塞的 accept 立即返回 |
+| `sliver_yamux_accept_timeout`（新增 API） | 200 ms 时间片的三态 accept：`0` 收到 / `1` 暂无 / `-1` 已死；本轮未接入主循环（见下） |
+
+**关于时间片 accept**：实测接入后 `inject-config-selftest` 的 KILL 判定失败（退出路径与
+时间片交互），且它并非本次"卡顿"的必需条件，故本轮**不接入**，仅保留 API。
+半开检测改由心跳失败驱动——更小侵入且可验证。
+
+**验收**
+
+| 项 | 结果 |
+|---|---|
+| `inject-config-selftest`（P0/P2/KILL） | 通过 |
+| mtls soak（14 轮命令） | **14/14，0 断连，0 yamux 错误** |
+| Windows `ctest` / POSIX `ctest` / ASan·UBSan | 9/9 · 9/9 · 9/9 |
+| `http-stub -ShellBurst` / `dns-stub` | 通过 |
+
+**下一步（1.3）**：channel 引用计数，消除 teardown 与 detached worker 的 UAF；
+时间片 accept 待 harness 的 KILL 路径调整后再接入（记为 1.2b）。
