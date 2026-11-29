@@ -681,3 +681,57 @@ POSIX 构建 + `ctest` 9/9 全绿。
 2. 在 `http_session` 的 send/recv 外面套大锁 —— 让 `http-stub -ShellBurst` 失败
    （长轮询持锁会饿死发送）。正确方向应是**细粒度锁**（只保护 encoder/cookie 与
    coalescing 队列），而不是把整条 IO 串行化。
+
+### 4.20 session × http(s) 长稳修复（现场日志驱动）
+
+**现场日志的两个决定性异常**
+
+```
+[debug] http-c2: flushed 3 frames (896 bytes)
+[debug] http-c2: wrote 896 bytes (tls=1)
+[debug] http-c2: flushed 0 frames (0 bytes)      ← 队列被另一个线程提前清空
+[debug] shell: send_tunnel_data seq=3 ...
+[info ] session: connection closed
+```
+
+1. `flushed 0 frames` 只可能在「另一个线程已经把 `pending` 清空」时出现 ——
+   **会话循环与 shell 读取线程同时 flush 同一个合并队列**；
+2. `read -> -2`（POST 响应超时）让 `session_flush` 返回 -1 → `recv` 返回 -1 →
+   通道返回「链路已死」→ **整个会话被拆掉重连**，而 Go implant 只是丢掉这一批。
+
+**修复**
+
+| 位置 | 改动 |
+|---|---|
+| `http_session.h` | 新增 `flush_lock`（会话级互斥） |
+| `session_flush` → `session_flush_locked` + 加锁 wrapper | 两个线程的 flush 串行化 |
+| `sliver_http_session_send` 的入队段 | 同一把锁保护 `pending`，与 flush 的 `pending_clear` 不交叉 |
+| `session_flush_locked` 返回值 | `1` = 瞬时失败（丢这一批，**保留会话**）；`-1` = 致命 |
+| `sliver_http_session_recv` 顶部 | 只有 `frc < 0` 才拆会话 |
+| `sliver_http_session_close` | 销毁 `flush_lock`（每次重连 `memset` 会漏一个 mutex 句柄） |
+
+**长稳验证（新建 `build/probe-soak.ps1`：周期性执行命令 + 断言会话 id 不变）**
+
+| 通道 | 结果 |
+|---|---|
+| https | **14/14 次命令成功，0 次断连**（会话 id 全程不变） |
+| http | **14/14，0 次断连** |
+| mtls | **12/12，0 次断连** |
+| dns | **8/8，0 次断连** |
+
+探针判定标准：每轮 `ls C:/Windows` 必须出现目录项；每轮 `sessions` 的 id 必须与首轮一致
+（重连会生成新 id）；最后统计植入体日志中的 `connection closed` / `reconnect in`，必须为 0。
+
+**审计结论（长稳相关项）**
+
+| 项 | 结论 |
+|---|---|
+| HTTP 连接释放 | `close` 释放 post/poll 两条连接、free pending ✓ |
+| `flush_lock` 生命周期 | 已修（重连不再漏句柄） |
+| shell 隧道表 | 上限 8，子进程退出时 `memset` 回收槽位 ✓ |
+| 心跳线程 | 会话结束置 `stop` 并 `join` ✓ |
+| 合并队列上限 | `HTTP_SESSION_MAX_PENDING` 封顶，满则丢帧并 WARN ✓ |
+| 重连退避 | 仍为固定 60 s（配置项），未改 |
+
+**回归**：Windows `ctest` 9/9、`inject-config-selftest`（P0/P2/KILL）、
+`http-stub -ShellBurst`、`dns-stub`、四通道长稳、POSIX 构建 + `ctest` 9/9 全绿。
