@@ -1442,3 +1442,38 @@ CMake Error at cmake/SliverOptions.cmake:40 (message):
 | `check-all.ps1 -WithSoak` | **PASSED（exit 0）** |
 
 发行说明见 `docs/refactor/37-release-0.17.0.md`；两仓打 `v0.17.0`。
+
+### 4.44 v0.18 W1 · A1（内存假传输夹具）
+
+`src/wire/yamux.c` 738 行、零单测——所有流量都走 TLS，没有可驱动的入口。A1 给它一套
+内存假传输：`tests/unit/fake_transport.{h,c}` 实现 yamux 期望的
+`read/write(ctx,…)` 回调，测试扮演对端，直接推入/取出原始帧。
+
+夹具能力（都有断言覆盖）：
+
+| 能力 | 用途 |
+|---|---|
+| 空管道返回 **-2**（不是 EOF） | 复现 TLS 超时的"暂时无数据"语义，这是 `io_fill_header` 保留半帧的前提 |
+| `peer_closed` 后返回 0 | 干净 EOF |
+| `max_write_chunk` | 部分写（真实 socket 行为） |
+| `write_fail_after` | 注入写失败 |
+| `peer_push_frame` / `peer_take_frame` | 按 yamux 12 字节头（version/type/flags/id/length，大端）收发包 |
+
+新增 ctest `yamux_units`（14 项断言，全绿），覆盖：
+
+- **出站半程**：`open` → SYN（WINDOW_UPDATE + SYN，id=1）；`write` → DATA（载荷一致）；
+  `close_write` → FIN；第二个流 id 步进为 3；
+- **空闲语义**：`pump` 在空管道上返回 1（"nothing yet"）且不置 `failed`；
+- **go-away**：`pump` 消费后 `go_away` 标志置位；
+- **夹具语义**：-2/EOF、部分写、注入写失败。
+
+**一个真实发现（留给 A2）**：把 ACK + DATA + FIN 推进去后调用 `sliver_yamux_read`，
+调用**阻塞**而不是返回载荷（用独立探针复现：45 字节已入管道，读取端卡住）。
+因此本测试**故意不覆盖入站半程**，并把结论写进文件头：
+
+> 在弄清楚之前（ACK 格式？`local_ids` 查找？流状态机？），**A3 不得改动本地 id 判定**——
+> 否则无法区分"改进"与"回归"。
+
+这正是计划里 A2"先固化当前行为"的意义：先把现状钉住，再动实现。
+
+**回归**：Windows/POSIX `ctest` **14/14**（新增 `yamux_units`）；其余门禁未动。
