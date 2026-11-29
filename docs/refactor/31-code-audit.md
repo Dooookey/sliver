@@ -995,3 +995,38 @@ rpc: file job 1 failed - error reply sent
 
 结论：需要给 stub 一个"按 envelope id/type 分派响应"的会话级读循环（或给该用例开独立
 session），属脚手架改造，已列为下一步；本轮已把试验代码全部撤回，保持 harness 绿。
+
+### 4.31 ExecuteWindows 并发断言（stub 侧改造完成）
+
+**上一轮为什么卡住**：stub 的 `rpcCallRaw` 用 `sess.AcceptStream()` 取回复，两个**并发**调用
+会各自 accept，拿到对方的回复流并 Close → yamux 复位（`wsarecv: 连接被对方强制关闭`）。
+另有一处我自己写出的 bug：`body = appendUvarint(appendUvarint(nil, 3<<3), 1)`
+用 `nil` 重建切片，path/args 全丢（植入体只收到 2 字节）。
+
+**本轮做法**：不引入会话级分派器，而是让断言只依赖**延迟**这一信号——
+
+1. 手工开一条流，写入 `ExecuteWindowsReq`（`cmd.exe /c ping -n 8 127.0.0.1`，`Output=true`），
+   **不读**它的回复；
+2. 500 ms 后正常发 `Ping`，测量延迟；
+3. 断言 `ping < 2 s`。若 handler 仍在读循环上内联执行，ping 只会在子进程结束后
+   才被应答（约 8 s）。
+
+回复流不读也不会干扰后续检查：`rpcCallRaw` 的 accept 循环会跳过非匹配类型。
+
+**有效性验证（关键）**：临时把 worker 改成同步调用，断言立刻失败
+
+```
+P2 EXECW FAIL: ping took 6.5748437s while execute-windows was running
+```
+
+恢复异步后：
+
+```
+P2 EXECW ok: ping answered in 14ms while a ~8s execute-windows was running
+P2 EXECW ok: ping answered in 12ms while a ~8s execute-windows was running
+```
+
+即 §4.28 的异步化现在有了**自动回归保护**：谁把它改回同步，harness 立刻红。
+
+**回归**：Windows `ctest` 11/11、POSIX `ctest` 11/11、ASan 11/11；
+`inject-config-selftest`（含新断言与 KILL）、`http-stub -ShellBurst`、`dns-stub` 全绿。
