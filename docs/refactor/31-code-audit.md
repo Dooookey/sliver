@@ -1182,3 +1182,39 @@ TEMPORAL harness exit=1
 **产物体积**：session 688,128 B / beacon 690,688 B（TLS 1.3-only）。
 
 **标签**：`sliver` 与 `implant-cpp` 两个仓库同时打 `v0.16.0`。
+
+### 4.37 v0.17 W1 · A1（命令行长参数显式失败）+ A4（缓冲区语义）
+
+**A1：Windows 命令行截断**
+
+`append_quoted` 忽略 `snprintf` 返回值，两处调用点（`sliver_proc_exec` 与
+`sliver_child_spawn`）只有一个 `offset < sizeof(cmdline)` 的循环护栏：
+超长 argv 会让 `offset` 冲出数组、循环提前结束，**参数被静默丢弃**，
+操作员看到"执行成功"而实际跑的是另一条命令。
+
+改造：
+- `append_quoted` 改为返回 `int`，用 `snprintf` 的返回值判断截断；
+- 新增可单测的 `sliver_build_cmdline()`（`include/sliver/proc.h` 导出），
+  两处调用点统一走它；失败时**各自按自己持有的句柄清理**并返回 -1（不再执行截断后的命令）。
+
+单测（`test_platform.c` Windows 段）：
+
+```
+ok   cmdline path only = 0
+ok   cmdline path only text = 'C:\Windows\notepad.exe'
+ok   cmdline with args = 0
+ok   cmdline quotes the arg with a space = 'cmd.exe -c "echo hi"'
+ok   cmdline too long = -1
+ok   cmdline NULL path = -1
+```
+
+**A4：缓冲区语义**
+
+| 位置 | 改动 |
+|---|---|
+| `sliver_buf_put_bytes` | 入口拒绝 `data == NULL && len != 0`（否则 `memcpy(NULL)` 崩溃） |
+| `sliver_buf_free` | 复位 `failed`——失败的缓冲区此前"永久中毒"，free + 复用后所有写入仍返回 -1 |
+
+**回归**：Windows/POSIX `ctest` 11/11、ASan 11/11；
+`inject-config-selftest`（P2 EXECW/PROCDUMP/KILL）、`http-stub -ShellBurst`、`dns-stub` 全绿
+（确认命令构造改动不影响 `execute` 全路径）。
