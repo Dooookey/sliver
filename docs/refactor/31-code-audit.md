@@ -1248,3 +1248,32 @@ envelope 畸形数据；同时保留"合法输入仍能解析"的正向断言。
 
 **回归**：Windows/POSIX `ctest` **12/12**、ASan 12/12；`inject-config-selftest`、
 `http-stub -ShellBurst`、`dns-stub` 全绿；soak（新判据）https 8/8、mtls 8/8、dns 4/4，均 0 断连。
+
+### 4.39 v0.17 W2 · A5（HTTP 响应解析硬化）+ A6（static 缓冲约束）
+
+**A5：三处解析硬化（`http_session.c`）**
+
+| 问题 | 修复 |
+|---|---|
+| chunked 的 `len + chunk` 可回绕：`chunk = 0xFFFFFFFFFFFFF000` 时跳过 realloc（cap 仍为 0），随后 `memcpy(buf+len)` 写 NULL | 每块前加法式校验 `chunk > MAX_RESPONSE || len > MAX_RESPONSE - chunk`；翻倍循环加 `SIZE_MAX/2` 保护 |
+| 状态行只检查长度与 `"HTTP/1."` 前缀，`HTTP/1.1 abc` 会解析出垃圾状态码并静默丢弃整个响应 | 校验第 8 位是空格、9..11 位是数字，否则返回 -1 |
+| `Set-Cookie` 用 `strstr` 在 **1 KiB 副本**上找，且**大小写敏感**：晚于 1 KiB 或大小写不同的 cookie 会被漏掉 → 后续 403 | 新增 `find_header_ci()`（长度受限、大小写不敏感），直接在真实头块上定位；值提取以 CRLF 为边界；调用点去掉 1 KiB 副本 |
+
+**A6：static 缓冲的线程约束**
+
+`handle_services` 的 `svcs[256]` 与 `handle_grep_v2` 的 `hits[64]` 是函数内 `static`：读循环串行时安全，
+一旦某天改成异步就会互相覆盖。两处补上明确注释（"read-loop only，改异步前必须搬到调用方存储"）。
+
+**验证**
+
+| 项 | 结果 |
+|---|---|
+| `http-stub -ShellBurst`（cookie + 批量路径） | 通过 |
+| `live https × session`（真实 Go 服务端的 cookie 轮换） | `ls returned smoke-marker.txt` |
+| Windows / POSIX `ctest` | 12/12 · 12/12 |
+| ASan + UBSan | 12/12 |
+| `inject-config-selftest` / `dns-stub` | 通过 |
+| soak（新判据）http/https/mtls/dns | 各 6/6，0 断连 |
+
+**未做**：HTTP 畸形响应（坏 chunk 长度、坏状态行、超长头）的**自动化用例**仍缺——需要给 http stub
+加一个"故意回畸形响应"的模式；已记为 W2 末尾的补强项。
