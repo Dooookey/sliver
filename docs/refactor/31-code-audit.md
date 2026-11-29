@@ -1351,3 +1351,47 @@ soak mtls/https/dns 各 5/5，0 断连。
 **B5 顺延（W4b）**：yamux 本地 id 判定改单调 + `failed/go_away` 原子化。计划要求**先写单测**
 （迟到 SYN、2000 次单向 RPC 后流表不增长），这部分需要一个内存假传输的 yamux 夹具，工作量独立，
 不塞进本轮以免半成品落地。
+
+### 4.42 v0.17 W5 · C1–C5（平台层与可移植性）
+
+**C1：Windows 句柄/内存**
+
+`sliver_proc_exec` 里 `PROC_THREAD_ATTRIBUTE_LIST` 由 `HeapAlloc` 申请，但**成功路径**只做了
+`DeleteProcThreadAttributeList`（只释放 OS 侧簿记），块本身泄漏——每次 `execute --ppid` 漏一份。
+两条路径（成功 / CreateProcess 失败）现在都补 `HeapFree` 并置 `attr = NULL`。
+
+**C2：Windows 竞态与范围**
+
+| 问题 | 修复 |
+|---|---|
+| `sliver_fs_chown` 里 `static unsigned char group_sid[256]` | 改**局部**：并发 chown 会互相覆盖 SID，把文件设成别人的组 |
+| `sliver_fs_settimes` 的 `(atime + 偏移) * 1000 万` 有符号溢出（UB，写入随机日期） | 先做范围校验（1601-01-01 … 9999-12-31），越界记 WARN 并返回 -1 |
+
+**C3：POSIX 侦察正确性**
+
+- `/proc/net/tcp6` 之前用 `v6 = 0` 解析、且只打印前两个 32 位字：IPv6 地址全是错的。现在
+  真值传递 v6 并按 8 组 16 位渲染；
+- `sliver_fs_abspath` 的绝对路径分支不再静默截断，`snprintf` 超长直接返回 -1。
+
+**C4：平台守卫与构建参数**
+
+- `src/platform/{win32,posix}/*.c` 全部 24 个源文件顶部加 `#error` 守卫：
+  两套源码同时进构建会**立刻报错**并指明文件名，而不是最后链接出一堆重复符号；
+- `SLIVER_PLATFORM_DIR` 变成 **CACHE STRING**，带取值校验与"目录必须存在"检查：
+
+```
+$ cmake ... -DSLIVER_PLATFORM_DIR=win33
+CMake Error at cmake/SliverOptions.cmake:40 (message):
+  SLIVER_PLATFORM_DIR='win33' is not a platform implementation (expected 'win32' or 'posix')
+```
+
+**C5：测试门调整**
+
+`test_wire` 与 `test_platform` 移出 `if(IMPLANT_CRYPTO)`：它们不依赖 crypto，
+关掉 crypto 的构建也应继续跑这两套。
+
+**核对后未改动**：`privs_fill_row` 的 `DWORD len = sizeof(name)` 是**入参容量**，调用后代码
+用 `sizeof(name)` 重新 `snprintf`，不存在"申请长度与传入长度不一致"的实际问题（评审条目误报）。
+`screenshot.c` 的 COM 初始化登记仍列为 W5b 余项。
+
+**回归**：Windows/POSIX/ASan `ctest` **13/13**；三个 harness 全绿；soak https/mtls 各 5/5，0 断连。
