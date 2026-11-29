@@ -1061,3 +1061,36 @@ P2 EXECW ok: ping answered in 12ms while a ~8s execute-windows was running
 
 **未做（记为 2.x 剩余）**：beacon 的 `next_checkin` 仍只在启动时计算一次（服务端
 `Reconfigure` 后不会更新）；RPC 结果与 shell 输出仍共用同一队列（配额未分池）。
+
+### 4.33 shell 乱序帧缓存（2.x 最后一块静默故障）
+
+**评审发现**：`shell.c` 的入站隧道帧，凡 `sequence > read_sequence` 一律丢弃并发一次 resend 请求。
+只要对端没能一次补上（beacon 队列丢帧、HTTP/DNS 一次交换失败），缺口就永远补不上——
+之后每一帧都"是缺口"被丢，隧道**永久静默**，操作员看到的是"shell 突然不响应、也没有报错"。
+
+**改造**
+
+| 位置 | 变化 |
+|---|---|
+| `shell_tunnel_t` | 新增有界乱序窗口：`pending_in[64]`（每帧 ≤ 8 KiB）+ `pending_in_count` + `last_resend_ms` |
+| 入站处理 | 顺序帧立即执行并**排空**缓存；超前帧入缓存（窗口满或帧过大则请求重发）；重复帧忽略 |
+| 重发节流 | 缓存非空时最多每 1 s 请求一次 resend（原来的实现每帧都请求） |
+| 生命周期 | 读取线程退出与 `tunnel_release` 都释放缓存，避免泄漏 |
+
+**验收（新增到 stub）**：同一隧道上依次发送 seq **1 → 3 → 2**（0 已被前面的 `dir` 用例消费），
+断言输出顺序为 `order-first` → `order-second` → `order-third`：
+
+```
+P2 SHELL order ok: out-of-order frames (1,3,2) delivered in order
+```
+
+**有效性验证（关键）**：临时让缓存拒绝入队（等价于旧行为）后断言立即失败
+
+```
+P2 SHELL order FAIL: first=5 second=74 third=-1 out="...echo order-first..."
+```
+
+即"丢一帧就永久静默"的回归现在会被 harness 抓住。
+
+**回归**：Windows `ctest` 11/11、POSIX `ctest` 11/11、ASan 11/11；
+`inject-config-selftest`（SHELL order + EXECW + KILL）、`http-stub -ShellBurst`、`dns-stub` 全绿。
