@@ -1161,3 +1161,24 @@ TEMPORAL harness exit=1
 `dns-stub` 全绿；**live 8 组合矩阵 8/8 PASS**。
 
 **至此 33-roadmap 的 1.x 与 2.x 全部收口。**
+
+### 4.36 v0.16.0 发版
+
+主题"长时间稳定通信"。相对 v0.15.2 共 12 个提交，详见 `docs/refactor/34-release-0.16.0.md`。
+
+**发版门禁（全部通过）**
+
+| 项 | 结果 |
+|---|---|
+| Windows `ctest` | 11/11 |
+| POSIX `ctest` | 11/11 |
+| ASan + UBSan | 11/11 |
+| MSVC `/W4` | 0 告警 |
+| `inject-config-selftest` | P0/P2/**SHELL order**/**EXECW**/KILL 全通过 |
+| `http-stub -ShellBurst` / `dns-stub` | 通过 |
+| live 组合矩阵 | 8/8 |
+| soak | https 14/14、http 14/14、mtls 12/12、dns 8/8，0 断连 |
+
+**产物体积**：session 688,128 B / beacon 690,688 B（TLS 1.3-only）。
+
+**标签**：`sliver` 与 `implant-cpp` 两个仓库同时打 `v0.16.0`。
