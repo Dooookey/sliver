@@ -1318,3 +1318,36 @@ envelope 畸形数据；同时保留"合法输入仍能解析"的正向断言。
 **回归**：Windows `ctest` **13/13**、POSIX **13/13**、ASan **13/13**；
 `inject-config-selftest`、`http-stub -ShellBurst`、`dns-stub` 全绿；
 soak mtls/https/dns 各 5/5，0 断连。
+
+### 4.41 v0.17 W4 · B4（yamux 流表回收）+ B6（close 短 deadline）+ B7（DNS 拉块预算）
+
+**B4：一封包一流，读完立即回收**
+
+`mtls_recv` 读完一帧后只做 `close_write`，流槽要等**对端 FIN** 才释放。长跑里 1024 项的表会被填满，
+`alloc_stream` 的 fallback 于是开始回收"还有未读数据"的槽——这正是难复现的错帧来源。
+现在读完立即 `sliver_yamux_forget`（失败路径也回收）。
+
+验证：`inject-config-selftest` 的 400+ 帧 shell 与并发 EXECW 全通过；三通道 soak 0 断连。
+
+**B6：teardown 不再被 flush 拖住**
+
+`sliver_http_session_close` 的 best-effort flush 会用**正常超时**（每响应 15 s，最多 8 个）排空，
+重连路径上一次 teardown 可能卡几分钟。现在把现有连接的 `timeout_ms` 压到 1 s，
+失败就丢这批——反正重连本来也会丢。
+
+**B7：DNS 下游载荷总预算**
+
+块是"一次查询一块"串行拉的，4 MiB 载荷需要约 2.3 万次往返，会把会话钉住。
+现在整条载荷 **30 s 总预算**，超时记 WARN 并**丢这一帧**（返回 idle，会话继续存活）。
+
+**踩到的坑（值得记录）**：第一次插入预算块时大括号插错位置，`blob`/`got` 掉出作用域。
+`build/msvc-x64`（BUILD_TESTING=ON）当时**没有编译 `channel_dns.c`**，所以本地 ctest 全绿——
+是 `dns-stub-selftest`（独立配置 `build/dns-implant`）把它抓出来的。教训：改动 transport 后必须
+同时跑 stub harness，因为主构建与被测配置的源文件集合可能不同。
+
+**回归**：Windows/POSIX/ASan `ctest` **13/13**；`http-stub -ShellBurst`、`dns-stub`
+（init + upload + poll + task result）、`inject-config-selftest` 全绿；soak https/mtls/dns 各 5/5，0 断连。
+
+**B5 顺延（W4b）**：yamux 本地 id 判定改单调 + `failed/go_away` 原子化。计划要求**先写单测**
+（迟到 SYN、2000 次单向 RPC 后流表不增长），这部分需要一个内存假传输的 yamux 夹具，工作量独立，
+不塞进本轮以免半成品落地。
