@@ -1218,3 +1218,33 @@ ok   cmdline NULL path = -1
 **回归**：Windows/POSIX `ctest` 11/11、ASan 11/11；
 `inject-config-selftest`（P2 EXECW/PROCDUMP/KILL）、`http-stub -ShellBurst`、`dns-stub` 全绿
 （确认命令构造改动不影响 `execute` 全路径）。
+
+### 4.38 v0.17 W1 · A2（fire-and-forget 行的失败语义）+ A3（proto 输入硬化）
+
+**A2：`resp_type == 0` 的行失败时不再谎报 UnknownMessageType**
+
+这类行（tunnel data/close、shell-resize、kill-session）本来就没有回复类型。失败时旧逻辑
+走 `handled = 0`，session 层于是回 `UnknownMessageType`——等于告诉服务端"这个植入体不认识
+这条消息"，把真实失败藏了起来。现在置 `no_response = 1` + `LOG_ERROR`，session 保持静默。
+
+`test_rpc_table` 增加白名单断言：**凡 `resp_type == 0` 的行必须属于已知 fire-and-forget 集合**
+（TUNNEL_DATA / TUNNEL_CLOSE / SHELL_RESIZE / KILL_SESSION），新增行若忘了给回复类型会立刻报错。
+
+**A3：protobuf 输入硬化**
+
+| 改动 | 原因 |
+|---|---|
+| `sliver_reader_varint` 上限 10 字节，第 10 字节只允许低 1 位 | 旧实现 `shift < 64` 会静默回绕，超范围值变成别的数 |
+| `sliver_reader_next` 拒绝 field 0 与 `> 2^29-1` 的字段号 | 旧的 `uint32_t` 截断会让 `2^32+1` **别名**成 field 1（解析器差异，可用于绕过） |
+| `sliver_reader_next` 拒绝 wire 3/4（group）与 6/7（非法） | 我们从不发送，接受它们只会扩大攻击面 |
+
+新增 `tests/unit/test_proto_reject.c`（ctest `proto_reject`，13 条断言）：field 0、超范围字段号、
+wire 3/4/6/7、截断 varint、11 字节 varint、越界 varint、长度超过剩余、字符串超过缓冲、
+envelope 畸形数据；同时保留"合法输入仍能解析"的正向断言。
+
+**顺带修正测试工具**：`probe-soak.ps1` 的判据从"目录里出现 System32"改成**唯一标记文件**
+（`cd` 到 markers 目录后 `ls`）。旧判据在小目录/不同机器上会产生**假失败**——本轮就是先被它
+误导，回退全部 W1 改动后仍"失败"，才定位到是判据问题而非产品回归。
+
+**回归**：Windows/POSIX `ctest` **12/12**、ASan 12/12；`inject-config-selftest`、
+`http-stub -ShellBurst`、`dns-stub` 全绿；soak（新判据）https 8/8、mtls 8/8、dns 4/4，均 0 断连。
