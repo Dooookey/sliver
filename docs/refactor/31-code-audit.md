@@ -929,3 +929,34 @@ rpc: file job 1 failed - error reply sent
 | http soak / https soak | 10/10 · 10/10，0 断连 |
 | dns soak | 8/8，0 断连，0 次重发 |
 | live 8 组合矩阵 | **8/8 PASS** |
+
+### 4.28 `execute --ppid`（ExecuteWindows, msg 70）异步化
+
+**问题（评审 2.x）**：`handle_execute_windows` 直接在**读循环**上调用 `sliver_proc_exec`，
+`capture=1` 时子进程跑多久，`recv` 就停多久——期间所有并发 RPC 排队，操作员看到
+"implant timeout"。与 44 号 `execute` 的异步 worker 行为不一致。
+
+**改造**
+
+| 位置 | 变化 |
+|---|---|
+| `handle_execute_windows` | 拆为 `execute_windows_worker`（worker 线程）+ `handle_execute_windows_async_entry`（拷贝请求、起线程、返回 -2） |
+| 处理器表 | 该行指向新的 async entry |
+| 参数缓冲 | 原来 handler 里的 `static char args[32][512]` 是**并发共享**的隐患，改为 worker 内的栈缓冲 |
+| 回复预算 | 与 44 号 execute 对齐：`out+err` 超过 `sliver_rpc_reply_limit()` 时回明确错误而不是超时 |
+
+**验证**
+
+- 控制台探针：`execute --ppid <pid> --output -- cmd.exe /c ping -n 12 127.0.0.1`
+  → 植入体日志出现 `rpc: type 70 -> handler table row 35`、
+  `execute-windows: cmd.exe (args 5, ppid N, capture 1)`、
+  `execute-windows: response -> 0 (494 bytes)`（改造前该 handler 内联执行，
+  期间日志不会出现其他 RPC）。
+
+**未完成的验收（如实记录）**：本想给 stub 加"N 秒长命令执行期间 ping 必须快速返回"的
+自动断言，但 stub 手工构造的 `ExecuteWindowsReq` 到达植入体时只剩 **2 字节**
+（`execw: worker len=2`，仅剩最后那个字段），stub 侧待查；为避免把错误断言写进 harness，
+本轮已撤回该检查。下一步先修 stub 的载荷构造，再把断言加回去。
+
+**回归**：Windows `ctest` 10/10、POSIX `ctest` 10/10、ASan 10/10、
+`inject-config-selftest`、`http-stub -ShellBurst`、`dns-stub` 全绿。
