@@ -1094,3 +1094,40 @@ P2 SHELL order FAIL: first=5 second=74 third=-1 out="...echo order-first..."
 
 **回归**：Windows `ctest` 11/11、POSIX `ctest` 11/11、ASan 11/11；
 `inject-config-selftest`（SHELL order + EXECW + KILL）、`http-stub -ShellBurst`、`dns-stub` 全绿。
+
+### 4.34 清理剩余三项（2.x）
+
+**① beacon `next_checkin` 每轮重算**
+
+原来只在启动时算一次，服务端 `Reconfigure` 改间隔后上报值不再更新（UI 的 Next Check-In
+与真实节奏漂移）。现在：
+
+- 新增 `beacon_next_checkin_now()`：从 `sliver_runtime_beacon_interval_ns()` +
+  `jitter_ns` 现算；
+- 每轮进入 `beacon_checkin` 时取值；服务端在 `BeaconTasks.NextCheckin` 里回传的**非零值
+  优先一轮**（否则清零、下一轮重新按运行时设置算）。
+
+**② RPC 结果与 shell 输出共用队列 → 保底配额**
+
+队列满时，RPC/任务结果此前被静默丢弃；现在会**淘汰最老的一条 shell 输出帧**（记 WARN
+含字节数）来给结果腾位，shell 洪泛不再能饿死命令结果。新增 `g_pending_kind[]`
+（1 = RPC/任务，0 = shell），push/take/drop/淘汰四处同步维护。
+
+**③ 回复预算：覆盖 stderr + `ls` 条数反推**
+
+- 44 号 `execute` 的预算判定从"仅 stdout"改为 `out + err`，命中时同时清空 stderr
+  并回明确错误（此前 stderr 单独超限会绕过检查、到发送时才失败）；
+- `ls` 的条目上限按预算反推：`entries = reply_limit / (sizeof(entry) + 384)`，
+  48 KiB 预算下不再先分配 2.4 MB 再被拒发。
+
+**回归**
+
+| 项 | 结果 |
+|---|---|
+| Windows `ctest` / POSIX `ctest` / ASan·UBSan | **11/11 · 11/11 · 11/11** |
+| `inject-config-selftest`（SHELL order / EXECW / KILL） | 通过 |
+| `http-stub -ShellBurst` / `dns-stub` | 通过 |
+| mtls soak / https soak | 10/10 · 10/10，0 断连 |
+
+**剩余（1 项）**：stub 的会话级响应分派（让 harness 支持真正并发的多请求），
+做完即可补更多"并发 + 丢包"组合的回归。
