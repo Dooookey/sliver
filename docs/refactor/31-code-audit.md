@@ -1277,3 +1277,44 @@ envelope 畸形数据；同时保留"合法输入仍能解析"的正向断言。
 
 **未做**：HTTP 畸形响应（坏 chunk 长度、坏状态行、超长头）的**自动化用例**仍缺——需要给 http stub
 加一个"故意回畸形响应"的模式；已记为 W2 末尾的补强项。
+
+### 4.40 v0.17 W3 · B1（重连退避）+ B2/B3（POSIX 收尸、超时、fd）
+
+**B1：重连指数退避 + 成功后清零**
+
+旧循环固定 60 s、`attempts` 只增不减：一次长跑里重连 1000 次（哪怕每次都是健康会话）
+就会 `return 1` **自行退出**。现在：
+
+- 新增纯函数 `sliver_runtime_reconnect_delay_ms(base, consecutive)`：
+  首次失败用 base，其后每次翻倍，上限 16× base 且不超过 15 分钟；
+- 会话**健康结束（rc == 0）或运行 ≥ 60 s** 即视为成功，把连续失败计数清零；
+- 只有"连续短命失败"才计入 `max_errors`；
+- 日志改为 `consecutive failures N/M`，误判时可读。
+
+单测 `tests/unit/test_reconnect.c`（ctest `reconnect_backoff`，9 条断言）覆盖 0/1/2/3/4/5/50 次
+失败、15 分钟天花板、base=0 的回退。
+
+**B2：POSIX 收尸与超时**
+
+| 位置 | 改动 |
+|---|---|
+| 捕获循环 | 加 60 s 总超时，超时 `SIGKILL` + WARN（原来 `sleep 100000` 这类命令会永久钉住 worker 线程） |
+| `waitpid` | 改为 WNOHANG 轮询 + 5 s 上限（不再无限阻塞） |
+| `sliver_child_terminate` | kill 后立即 `waitpid` 收尸，并把 `pid` 置 -1 |
+| `sliver_child_free` | 兜底 `waitpid(WNOHANG)` |
+
+**B3：POSIX fd 泄漏**
+
+`pipe(out)` 成功而 `pipe(err)` 失败、以及 `fork` 失败时，原来直接 `return -1`，
+已打开的 2–4 个描述符全部泄漏。现在逐级关闭。
+
+**新增单测**：`test_platform.c` 的 `child spawn/free keeps the fd count`
+（`/proc/self/fd` 计数，100 次 spawn+terminate+free 前后必须相等）。
+
+**顺带修的构建问题**：`tests/CMakeLists.txt` 统一设置各测试目标的 `RUNTIME_OUTPUT_DIRECTORY`。
+单配置 POSIX 构建在未指定 `CMAKE_BUILD_TYPE` 时 `$<CONFIG>` 会解析成 `Development`，
+新测试被装进 `bin/Development`，ctest 报 `Not Run`。另修 `posix/exec.c` 缺 `sliver/log.h`。
+
+**回归**：Windows `ctest` **13/13**、POSIX **13/13**、ASan **13/13**；
+`inject-config-selftest`、`http-stub -ShellBurst`、`dns-stub` 全绿；
+soak mtls/https/dns 各 5/5，0 断连。
