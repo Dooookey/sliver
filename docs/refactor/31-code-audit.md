@@ -1395,3 +1395,50 @@ CMake Error at cmake/SliverOptions.cmake:40 (message):
 `screenshot.c` 的 COM 初始化登记仍列为 W5b 余项。
 
 **回归**：Windows/POSIX/ASan `ctest` **13/13**；三个 harness 全绿；soak https/mtls 各 5/5，0 断连。
+
+### 4.43 v0.17 W6 · 工程化收口 + 发版 v0.17.0
+
+**D1：`tests/scripts/soak.ps1`**
+
+`-Listener <x>` / `-All` / `-Minutes N`，判据改为**唯一标记文件**（`cd` 到 markers 目录后 `ls`）。
+旧判据"输出里出现 System32"在不同机器上会假失败——本轮曾被它误导，回退全部 W1 改动后仍"失败"。
+
+脚本自身也踩了两个坑，都写进了注释：
+
+1. `Register-ObjectEvent -Action` 在独立作用域运行，必须用 `-MessageData` 传队列，否则读到空队列、
+   每行日志被静默丢弃；
+2. `if (-not (Run-Soak ...))` 会把函数的**输出流**当成条件值吞掉——整脚本"执行了但什么都没打印且退出 0"。
+   现在进度走 `Write-Host`、结果走 `$script:runOk`。
+
+**负向验证**：把断言改成不可能匹配的字符串 → `iter 1/1 : NO OUTPUT`、`fail=1`、退出码 **1**。
+
+**D2：`tests/scripts/check-all.ps1`**
+
+一条命令跑 ctest + 三个 harness + 体积门禁（`-MaxBytes` 默认 700000），`-WithSoak` 追加四通道 soak。
+任一步失败整体非零。发版门禁 = `check-all.ps1 -WithSoak`。
+
+**D3：死代码**
+
+删除未使用的 `handle_grep`（表里只用 `handle_grep_v2`）与 `rpc.h` 中不存在的
+`sliver_rpc_handle_execute` 声明。`channel_http.c` 经核对**仍是活代码**
+（`channel.c:36` 在用 `sliver_channel_http_dial`），未删；评审里"旧 roundtrip 死代码"这一条
+实际指的是文件内部的旧辅助函数，留待 W6b。
+
+**D4：`docs/refactor/36-add-handler.md`**
+
+新增 handler 的 9 步清单（消息号 → 编解码 → 处理函数 → 处理表 → 平台差异 → 能力位 →
+单测 → harness → 文档门禁），并附 4 条真实反例（只打印不断言、fire-and-forget 回错类型、
+异步后用 static 缓冲、只跑 ctest 不跑 harness）。
+
+**D5：发版 v0.17.0**
+
+| 项 | 结果 |
+|---|---|
+| Windows / POSIX / ASan+UBSan `ctest` | 13/13 · 13/13 · 13/13 |
+| MSVC `/W4` | 0 告警 |
+| `inject` / `http-stub` / `dns-stub` | 通过 |
+| 体积 | session 693,760 B / beacon 695,808 B（≤700,000） |
+| 四通道 soak | http/https/mtls/dns 各 5/5，0 断连 |
+| `check-all.ps1 -WithSoak` | **PASSED（exit 0）** |
+
+发行说明见 `docs/refactor/37-release-0.17.0.md`；两仓打 `v0.17.0`。
