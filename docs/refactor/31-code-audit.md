@@ -1030,3 +1030,34 @@ P2 EXECW ok: ping answered in 12ms while a ~8s execute-windows was running
 
 **回归**：Windows `ctest` 11/11、POSIX `ctest` 11/11、ASan 11/11；
 `inject-config-selftest`（含新断言与 KILL）、`http-stub -ShellBurst`、`dns-stub` 全绿。
+
+### 4.32 beacon 结果队列：配额、淘汰与超限帧
+
+**评审发现（2.x）**
+
+1. `beacon.c:253`：结果队列满时 RPC 结果被**静默丢弃**（shell 走阻塞 push，RPC 走非阻塞 push）；
+2. `beacon.c:297`：发送失败/超限的帧**永不淘汰**——一条超大结果（DNS 下的 `download`）
+   就能把队头钉死到进程结束，表现为"beacon 在线但永远没有结果"；
+3. `beacon_checkin` 直接 `ch->send`，**绕过** `max_envelope` 预算检查；
+4. `pending_stop()` 只在 selftest 里调用，运行路径不释放被背压挂起的生产者。
+
+**改造**
+
+| 位置 | 变化 |
+|---|---|
+| 队列 | 新增每槽 `g_pending_attempts[]`，push/take/drop 三处同步维护 |
+| `pending_note_failure(n)` | 发送失败时给队头 n 帧记一次尝试；累计达 `SLIVER_BEACON_MAX_ATTEMPTS`（3）即**淘汰并 LOG_ERROR** |
+| `pending_shrink_frame()` | 帧超过 `ch->max_envelope` 时，用**同 id/type 的小 `Response.Err` 帧**替换（原始帧仍归队列所有，drop 时释放） |
+| `beacon_checkin` 发送批 | 编码前先做超限替换；成功后 `pending_drop`，失败则 `pending_note_failure` 并记 WARN（含剩余队列长度与淘汰数） |
+| `sliver_beacon_run` 两个退出点 | 调用 `pending_stop()` 释放被挂起的生产者 |
+
+**验证**
+
+- `beacon_queue` 自测新增第 5 组用例：同一帧连续 3 次失败尝试后**必须被淘汰**，
+  前两次必须保留（`exit=0` 通过）；
+- 三平台 ctest **11/11**（Windows / POSIX / ASan）；
+- `inject-config-selftest`（含 EXECW 并发断言与 KILL）、`http-stub -ShellBurst`、`dns-stub` 全绿；
+- dns soak 8/8、0 断连、0 次淘汰（正常路径零额外开销）。
+
+**未做（记为 2.x 剩余）**：beacon 的 `next_checkin` 仍只在启动时计算一次（服务端
+`Reconfigure` 后不会更新）；RPC 结果与 shell 输出仍共用同一队列（配额未分池）。
