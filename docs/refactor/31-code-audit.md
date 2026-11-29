@@ -862,3 +862,40 @@ rpc: file job 1 failed - error reply sent
 3. 或者只对 STREAM 通道做引用计数（把计数放进 `mtls_channel_t`，避开共用符号）。
 
 已回到 `0694e96` 的绿基线，本项记为 **1.3b（需要单测先行）**。
+
+### 4.26 v0.16 · 1.3b 通道引用计数（单测先行 + 只在 STREAM 通道）
+
+**上一轮的失败教训**：把计数塞进全通道共用的 `sliver_channel_free`（靠 `free(c->state)`
+类型无关工作）会与三个 dial 的失败清理纠缠，会话直接起不来。本轮改为：
+
+1. **先写可单测的原语**（不碰网络）：
+   - `include/sliver/refcount.h` + `src/transport/refcount.c`：
+     `init / acquire / release / mark_closing / value / dispose`；
+   - `tests/unit/test_refcount.c`（ctest `refcount_units`）覆盖四条语义：
+     创建者持 1 个引用；closing 后 `acquire` 失败；**release 只报告一次"最后一个"**
+     （正是这条抓出了我第一版实现的重复销毁缺陷）；4 线程 × 2000 次并发增减后计数回到 1。
+2. **只在 STREAM（mtls）通道内部使用**：
+   - `sliver_channel_t` 增加**可选** `void *refcount`（POLL 通道为 NULL，走原路径）；
+   - `mtls_channel_t` 内嵌 `sliver_refcount_t`，dial 成功后 init 并挂到 `c->refcount`；
+   - `mtls_send` 拆成 wrapper + `mtls_send_inner`：进入取引用、退出释放；
+   - `sliver_channel_free` 对带 `refcount` 的通道：**标记 closing → 等待在途发送结束
+     （上限 12 s，低于 yamux 写预算）→ 再 close/free**，超时打 WARN 并继续。
+
+**为什么用"等待"而不是"最后一个释放者负责销毁"**：销毁点保持在创建者一处，
+避免"谁 free"的歧义——上一轮正是这里出的问题。发送方在 closing 后直接丢帧返回 -1。
+
+**验收**
+
+| 项 | 结果 |
+|---|---|
+| `refcount_units`（Windows / POSIX / ASan） | 通过（含并发用例，ASan 无泄漏） |
+| Windows `ctest` / POSIX `ctest` | **10/10** · **10/10** |
+| ASan + UBSan | **10/10** |
+| `inject-config-selftest`（P0/P2/KILL，teardown 路径） | 通过 |
+| `http-stub -ShellBurst` / `dns-stub` | 通过 |
+| mtls soak | **12/12，0 断连，0 次"仍在途"告警** |
+| https soak | **10/10，0 断连** |
+| live 8 组合矩阵 | **8/8 PASS** |
+
+**遗留**：DNS/HTTP（POLL）通道尚未计数——它们的 `send` 也在 worker 线程里调用，
+同样的 UAF 窗口存在；下一步按同一原语接入（`c->refcount` 已经预留）。
