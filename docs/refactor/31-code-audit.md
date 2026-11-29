@@ -899,3 +899,33 @@ rpc: file job 1 failed - error reply sent
 
 **遗留**：DNS/HTTP（POLL）通道尚未计数——它们的 `send` 也在 worker 线程里调用，
 同样的 UAF 窗口存在；下一步按同一原语接入（`c->refcount` 已经预留）。
+
+### 4.27 POLL 通道接入引用计数 + DNS 可靠性（1.4）
+
+**POLL 通道接入（§4.26 的遗留）**
+
+`http_channel_t` / `dns_chan_t` 内嵌 `sliver_refcount_t`，dial 成功后挂到 `c->refcount`；
+两个 send 回调拆成 wrapper + `*_send_inner`：进入取引用、退出释放。
+`sliver_channel_free` 的等待/销毁逻辑是通用的，因此 HTTP/DNS 自动获得
+"teardown 等待在途发送"的保护，连同 mtls 一起覆盖了全部三种通道。
+
+**DNS 可靠性（1.4 第一部分）**
+
+| 问题（评审 #3.4） | 处理 |
+|---|---|
+| `txid`/`msg_count`/`socks[]` 无锁，worker 的 send 与 loop 的 recv 互相吞答 | `dns_chan_t` 增加 `io_lock`，send/recv 全程串行（recv 用 wrapper 包住整段 poll） |
+| 分块 fire-and-forget，丢一个分片整条 envelope 静默丢失 | 失败时**整条消息重发一次**（服务端按 start/stop/size 重组，重复块只是覆盖） |
+
+未做：块级 ack/窗口重传（需要改服务端语义，留待与 1.4b 一起评估）、
+按 182 字节串行拉块的**总预算**（大下载仍可能长时间占用 DNS 会话）。
+
+**验收**
+
+| 项 | 结果 |
+|---|---|
+| Windows `ctest` / POSIX `ctest` / ASan·UBSan | 10/10 · 10/10 · 10/10 |
+| `inject-config-selftest`（P0/P2/KILL） | 通过 |
+| `http-stub -ShellBurst` / `dns-stub` | 通过 |
+| http soak / https soak | 10/10 · 10/10，0 断连 |
+| dns soak | 8/8，0 断连，0 次重发 |
+| live 8 组合矩阵 | **8/8 PASS** |
