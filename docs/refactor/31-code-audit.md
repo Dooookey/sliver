@@ -960,3 +960,38 @@ rpc: file job 1 failed - error reply sent
 
 **回归**：Windows `ctest` 10/10、POSIX `ctest` 10/10、ASan 10/10、
 `inject-config-selftest`、`http-stub -ShellBurst`、`dns-stub` 全绿。
+
+### 4.29 `test_rpc_table`：处理器表不变量（防回归）
+
+处理器表是手工维护的，失效方式都很安静：重复的 `req_type` 会遮蔽后者；漏一行只在运行时
+表现成 `UnknownMessageType`；把行放进 `#if defined(_WIN32)` 会让整个平台失聪
+（POSIX 丢 PING 就是这么发生的）。
+
+新增 `tests/unit/test_rpc_table.c`（ctest `rpc_table`）+ 两个只读访问器
+（`sliver_rpc_table_count` / `sliver_rpc_table_info`，不导出函数指针）。断言：
+
+| 断言 | 目的 |
+|---|---|
+| 11 个**必存在**的平台无关行（PING、LS、PWD、EXECUTE、SHELL、TUNNEL_DATA、CP、MV、KILL_SESSION、SET_ENV、UNSET_ENV） | 漏一行就报错 |
+| `req_type` 全表唯一、非 0、`fn` 非空 | 防遮蔽与空行 |
+| 响应类型对照（LS→LS、PWD→PWD、EXECUTE→EXECUTE、SHELL→SHELL、CP→CP） | 防"回错类型导致服务端 unmarshal 失败" |
+| fire-and-forget 行（TUNNEL_DATA、KILL_SESSION）的 `resp_type == 0` | 防空回复被再发一次 |
+
+**有效性验证**：临时删掉 PING 行后测试立即报
+`FAIL row present and handled: PING`、`0% tests passed`，恢复后 11/11 通过——
+说明它确实能抓住当初那个 POSIX 事故。
+
+**回归**：Windows `ctest` **11/11**、POSIX `ctest` **11/11**、ASan 11/11；
+`inject-config-selftest`、`http-stub -ShellBurst`、`dns-stub` 全绿。
+
+### 4.30 ExecuteWindows 并发断言：暂缓（stub 侧限制）
+
+本轮两次尝试给 stub 加"N 秒长命令期间 ping 必须快速返回"的断言：
+1. 首次是我自己的 bug——`body = appendUvarint(appendUvarint(nil, 3<<3), 1)` 用 `nil`
+   重建了切片，path/args 全丢（植入体收到 2 字节，报 `execute: missing path`）；已修。
+2. 修好后并发 `Ping` 触发 `wsarecv: 连接被对方强制关闭`：stub 的 `rpcCallRaw` 在
+   `sess.AcceptStream()` 上**互抢响应流**（两个并发调用各自 accept，会拿到对方的回复
+   并 Close），导致 yamux 复位。
+
+结论：需要给 stub 一个"按 envelope id/type 分派响应"的会话级读循环（或给该用例开独立
+session），属脚手架改造，已列为下一步；本轮已把试验代码全部撤回，保持 harness 绿。
