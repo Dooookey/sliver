@@ -735,3 +735,37 @@ POSIX 构建 + `ctest` 9/9 全绿。
 
 **回归**：Windows `ctest` 9/9、`inject-config-selftest`（P0/P2/KILL）、
 `http-stub -ShellBurst`、`dns-stub`、四通道长稳、POSIX 构建 + `ctest` 9/9 全绿。
+
+### 4.21 v0.16 · 1.1 HTTPS/HTTP 超时模型（deadline 化）
+
+**问题（评审 #3.1）**：TLS 读为了允许写线程插入，把 socket 接收超时设成 **100 ms** 并返回 `-2`；
+而 `conn_fill/conn_read_exact/conn_read_headers` 把所有 `n <= 0` 当失败 → `conn_read_response`
+返回错误 → `sliver_http_session_recv` **释放 poll 连接**。结果：
+`poll_timeout_ns`（默认 5 s）完全无效，每个轮询窗口都在重连 + 重新 TLS 握手。
+
+**改造**
+
+| 位置 | 变化 |
+|---|---|
+| `session_conn_t` | 新增 `deadline_ms` 与每连接 `timeout_ms`（`s->timeout_ms` 会被 post/poll 互相覆盖） |
+| 新增 `conn_deadline_set/conn_deadline_expired` | 连接级截止时间 |
+| `conn_write_all` | `-2` 视为"可重试"，重试到截止时间（原来直接判失败、整批请求丢弃） |
+| `conn_fill` | 返回三态：`0` 成功、`-2` 暂时无数据、`-1` EOF/硬错误 |
+| `conn_read_exact` / `conn_read_line` / `conn_read_headers` | `-2` 循环等待（5 ms 退避）直到截止时间，超时才返回 `-2` |
+| `conn_read_response` | 入口 `conn_deadline_set`；`-2` → 返回 **1（idle）** |
+| `sliver_http_session_recv` | `rc == 1` → **保留连接**返回 idle；`rc < 0` 才释放 |
+
+**验收（soak + 日志计数）**
+
+| 指标 | 修复前 | 修复后 |
+|---|---|---|
+| `poll idle (no response)` 次数（14 条命令） | 每 100 ms 一次（数百次） | **0** |
+| `poll status 200` | 与命令数无关，夹杂大量空轮询 | **14（1:1 对应命令）** |
+| 会话断连 / 重连 | 长跑必现 | **0** |
+| https soak | — | **14/14 命令成功** |
+| http soak | — | **12/12 命令成功** |
+
+即：空闲轮询不再重握手，轮询窗口真正由 `poll_timeout_ns` 决定；一次命令一次请求。
+
+**回归**：Windows `ctest` 9/9、POSIX 构建 + `ctest` 9/9、ASan/UBSan 9/9、
+`http-stub -ShellBurst`、`dns-stub`、http/https soak 全绿。
