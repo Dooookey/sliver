@@ -1131,3 +1131,33 @@ P2 SHELL order FAIL: first=5 second=74 third=-1 out="...echo order-first..."
 
 **剩余（1 项）**：stub 的会话级响应分派（让 harness 支持真正并发的多请求），
 做完即可补更多"并发 + 丢包"组合的回归。
+
+### 4.35 stub 会话级响应分派（最后一项）
+
+**问题**：stub 用 `sess.AcceptStream()` 取回复，两个**并发**请求会各自 accept、拿到对方的
+回复流并 Close，导致 yamux 复位（这正是 §4.30 里那次 `wsarecv: 连接被对方强制关闭`）。
+
+**做法（最小侵入）**：不改 `rpcCallRaw`，而是在 `execwConcurrencyCheck` 的窗口内起一个
+"独占 AcceptStream + 按 envelope id 路由"的读取 goroutine：
+
+- 登记 `pingID` 的回调通道，其它 id 的回复（长命令那条）直接丢弃；
+- 关闭 `stop` 即退出（内部再套一层 goroutine 让 `AcceptStream` 可被打断，
+  避免测试阻塞在无超时的 accept 上）；
+- 断言改为等待"按 id 送达的回复"，超时 3 s 判失败。
+
+**顺带补上的护栏**：harness 现在**断言** `P2 SHELL order ok` 与 `P2 EXECW ok`，
+以前只打印不断言。**端到端有效性验证**：把 ExecuteWindows 临时改回同步后
+
+```
+P2 EXECW FAIL: ping not answered within 3s while execute-windows ran
+MISSING: P2 EXECW ok
+TEMPORAL harness exit=1
+```
+
+即这两类回归现在会让 harness 整体变红，而不是"打印一行 FAIL 但仍绿"。
+
+**回归**：Windows `ctest` 11/11、POSIX `ctest` 11/11、ASan 11/11；
+`inject-config-selftest`（P0/P2/SHELL order/EXECW/KILL）、`http-stub -ShellBurst`、
+`dns-stub` 全绿；**live 8 组合矩阵 8/8 PASS**。
+
+**至此 33-roadmap 的 1.x 与 2.x 全部收口。**
