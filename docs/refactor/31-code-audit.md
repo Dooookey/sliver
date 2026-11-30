@@ -1610,3 +1610,53 @@ FAIL opening a stream on a full table fails
 
 **回归**：Windows/POSIX/ASan `ctest` **14/14**；三个 harness 全绿；mtls/https soak 各 6/6，0 断连。
 `yamux_units` 累计 **35 条断言**。W1（A1–A5）收口。
+
+### 4.48 v0.18 W2 · B1（HTTP 畸形响应）+ B4（告警清零）+ B5（-Werror）
+
+**B1：http-stub `-Malformed`**
+
+Go stub 增加 `writeMalformed`（`STUB_MALFORMED` 环境变量），PowerShell harness 增加 `-Malformed <mode>`，
+五种畸形各一条断言：
+
+| mode | 畸形内容 |
+|---|---|
+| `bad-chunked` | chunk 长度 `FFFFFFFFFFFF`（回绕值） |
+| `bad-status` | `HTTP/1.1 2x0 OK`（非数字状态码） |
+| `huge-header` | 单个头 32 KiB |
+| `short-body` | `Content-Length: 100` 只发 10 字节后关闭 |
+| `garbage` | 非 HTTP 响应 |
+
+断言：stub 确实发出了该畸形响应、**没有**任务被派发、植入体日志里出现错误。
+五种全部通过：`malformed case passed: '<mode>' was rejected and reported`。
+
+**B4：GCC 告警清零（`dispatch.c` 由 9 条 → 0）**
+
+- 3 处 `strncpy` → `snprintf`（NUL 保证，消除 `-Wstringop-truncation`）；
+- 12 处错误文本改用 **显式精度** `%.*s`（路径/错误串按 `sizeof(err)/3` 截断，不再"可能被截断"）；
+- 删除未使用的 `grep_file()`（`handle_grep` 删除后的孤儿）；
+- `src`/`evicted` 等"只在日志里用"的变量显式 `(void)`（日志宏编译为空时 GCC 会报未使用）。
+
+**B5：`-Werror` 按目标启用**
+
+`IMPLANT_WERROR` 选项本已存在，但 `sliver_apply_warnings` 会对**所有**目标加 `-Werror`；
+现在拆成 `sliver_apply_warnings`（只加告警）与 `sliver_apply_werror`（显式开启），
+目前只对 `sliver_core` 开启。理由：测试与 CLI 入口仍有几个"调试辅助函数未使用"类告警，
+不该阻塞库的严格门禁。
+
+**`-Werror` 抓到的真 bug（本轮最有价值的产出）**
+
+```
+src/platform/posix/atomic.c:38: error: __atomic_compare_exchange_8 writing 8 bytes into a
+region of size 4 overflows the destination
+```
+
+`sliver_atomic_int_t` 的字段是我写的 `volatile long`：Windows 上 `LONG` 是 32 位，**Linux LP64
+上是 64 位**，而 CAS 的 `expected` 是 `int`（4 字节）——每次 CAS 都会**越界写 4 字节**（栈腐蚀）。
+已改为 `volatile int`，Windows 侧用 `(volatile LONG *)(void *)&a->v` 转换。
+
+顺带修掉 `-Werror` 暴露的其余项：`proto.c` 5 个缺原型（补到 `proto.h`，并按真实签名核对）、
+`posix/net.c` 的 `v6` 未传递（IPv6 其实还没修好）与 `%u` 截断、`posix/fs.c` 3 处路径截断、
+`posix/exec.c` 与 `shell.c` 的遗留未用变量。
+
+**回归**：Windows/POSIX/ASan `ctest` **14/14**；`-Werror` POSIX 全量构建通过；
+`inject`、`http-stub -Malformed`、`dns-stub` 全绿。
