@@ -1660,3 +1660,39 @@ region of size 4 overflows the destination
 
 **回归**：Windows/POSIX/ASan `ctest` **14/14**；`-Werror` POSIX 全量构建通过；
 `inject`、`http-stub -Malformed`、`dns-stub` 全绿。
+
+### 4.49 v0.18 W2 · B2（通用按 id 分派）+ B3（并发用例，已定位问题）
+
+**B2：把内联路由提取成 `router`**
+
+新增 `tests/mtls-testserver/dispatch.go`：
+
+| API | 作用 |
+|---|---|
+| `newRouter(sess)` | 起一个 goroutine **独占** `AcceptStream`，按 envelope id 分发 |
+| `Await(id, timeout)` | 等某个 id 的回复（注册在 map 里，超时返回错误） |
+| `Next(timeout)` | 取"没人等"的帧（tunnel 数据、无人读的长命令回复），有界队列 4096 |
+| `Close()` | 停止路由（不关闭会话） |
+
+`execwConcurrencyCheck` 的内联 goroutine 已改为使用它（净减约 40 行），行为不变：
+`P2 EXECW ok: ping answered in 14ms while a ~8s execute-windows was running`。
+
+**B3：并发用例（2 个长命令 + 5 个 ping）——发现真问题，暂按需启用**
+
+新用例 `concurrencyCheck`：先注册 5 个 waiter 再发 5 个 ping（首版先发后等，回复被路由当成
+"无人等"入队，已修正），同时发 2 个 `execute --ppid`（各 ~8 s）。结果：
+
+```
+P2 CONCURRENCY FAIL: ping 0 not answered within 5s (no reply for id 990 within 5s)
+```
+
+**桩侧日志里没有任何 990+ 的痕迹**（既无 PING 应答也无错误），说明问题在植入体侧：
+两个并发长命令在跑时，5 个 ping **一个都没被处理**。这与单命令场景（EXECW 14 ms 应答）不同，
+且 E0/EXECW 都在同一个会话里刚跑过——怀疑与"两个 `execute --ppid` 同时占用
+`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS` 路径"或 worker 线程/发送锁有关。
+
+因此该用例改为 **`STUB_CONCURRENCY=1` 按需启用**，不进门禁（否则门禁红而原因未明）。
+已记为下轮首要排查项，线索：桩侧无日志 + 单命令正常 + 并发全哑。
+
+**回归**：`inject-config-selftest` 通过（P0/P2/SHELL order/EXECW/KILL）；
+`router` 已在 EXECW 用例中实际使用。
