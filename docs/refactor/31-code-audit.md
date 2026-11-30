@@ -1477,3 +1477,45 @@ CMake Error at cmake/SliverOptions.cmake:40 (message):
 这正是计划里 A2"先固化当前行为"的意义：先把现状钉住，再动实现。
 
 **回归**：Windows/POSIX `ctest` **14/14**（新增 `yamux_units`）；其余门禁未动。
+
+### 4.45 v0.18 W1 · A2（入站半程的真相 + 帧长硬化）
+
+A1 留下的"入站 `read` 会阻塞"终于定位，结论是**测试用例写错了**，不是产品缺陷：
+
+| 事实 | 说明 |
+|---|---|
+| `WINDOW_UPDATE` 的数值在**帧头 length 字段**，没有 body | 我在 ACK 里多塞了 4 字节 body |
+| 那 4 字节留在管道里，后续帧全部按错的偏移解析 | 于是 FIN 被解析成一个未知类型 + 巨大 length |
+| 未知类型走 `yamux_drain_body(length)` | 于是一头栽进 `io_read_body`，等满 **30 s** body 超时才返回 |
+
+诊断靠的是夹具本身（A1 的产出）：打点打印 `pump` 返回码 + `streams[]` 的 `in.len/fin_received`，
+一眼看到 `pump(data) rc=0` 但 `in.len` 仍是 0 —— 说明帧被当成了"未知流/未知类型"。
+
+**测试修正**：ACK 改为 `WINDOW_UPDATE + SYN|ACK, length=0`（hashicorp/yamux 的确认语义），
+FIN 改为 `WINDOW_UPDATE + FIN, length=0`。入站半程因此**一次通过**：
+
+```
+ok   pump consumes the stream acknowledgement
+ok   the opened stream keeps its slot
+ok   pump consumes the DATA frame
+ok   pump consumes the FIN frame
+ok   read returns the peer payload
+ok   read reports clean EOF after the peer FIN
+```
+
+**顺带硬化（真改进）**：帧头解析后，若 `type == DATA`（或未知类型）而 `length > 64 KiB`，
+直接 `failed = 1` 并 WARN。以前这种协议错会伪装成"卡 30 s"，现在是**立即失败**并有日志。
+新增断言：
+
+```
+ok   an oversized frame body fails the session
+ok   the failure is immediate, not a 30 s body timeout
+```
+
+**A3 的结论**：本地 id 判定可以动了——入站路径已完全理解并用断言钉住（ACK 语义、DATA 入缓冲、
+FIN→EOF、未知/超长帧失败）。
+
+**回归**：Windows/POSIX/ASan `ctest` **14/14**（`yamux_units` 共 22 项断言）；三个 harness 全绿。
+
+**测试自身的教训**：`fake_pipe_init` 在同一测试里重复调用会泄漏缓冲区，被 LeakSanitizer 抓到；
+已在重新 init 前补 `fake_pipe_free`。
