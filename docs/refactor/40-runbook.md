@@ -1,0 +1,136 @@
+# 40 · 运维 Runbook（症状 → 先看什么 → 怎么复现）
+
+用途：现场出问题时，**先定位到已知类别**，再决定是"配置问题"还是"代码回归"。
+每条都给出可复现的门禁；没有复现手段的问题，一律先补用例再改代码。
+
+审计条目统一在 `docs/refactor/31-code-audit.md`，本文件只做索引与操作步骤。
+
+---
+
+## 0. 三十秒判断
+
+| 你看到的 | 先去哪 |
+|---|---|
+| 植入体**根本不上线**（列表里没有） | §1 |
+| 上线了但**命令没结果** | §2 |
+| 一阵正常，跑久了**掉线/重连** | §3 |
+| **shell 卡住**、按键没反应 | §4 |
+| 输出**过大**、下载失败 | §5 |
+| 中文/本地化路径相关的**古怪错误** | §6 |
+| 只在**某个平台**出问题 | §7 |
+| 只在**并发**时出问题 | §8 |
+
+---
+
+## 1. 植入体不上线
+
+| 传输 | 先看 | 常见原因 |
+|---|---|---|
+| 全部 | 植入体 `stderr` 第一行：`starting from injected config: <host>:<port> (<url>)` | 配置注入错、端口不通 |
+| mtls | `mtls: handshake failed` / `certificate unknown` | CA/证书不匹配；时间偏差 |
+| http(s) | `http-c2: session init failed`（+ HTTP 状态码） | 监听器没起、域名/端口不符、前置代理拦 |
+| dns | `dns: session init query failed` 或 `rcode 3` | **父域不是权威**，或没给 `?resolvers=`（见下） |
+
+**DNS 专项**：URL 形如 `dns://<parent>?resolvers=<ip>:<port>`。
+
+- `rcode 3`（NXDOMAIN）= 解析器不认这个父域 → 检查是否权威（§4.13）。
+- 没写 `resolvers=` 会回退系统 DNS 并打 WARN（§4.13）；生产上必须显式给。
+- **端口实测**：如果 stub/自建解析器没起，症状是 `session init query failed`；
+  用 `Get-NetUDPEndpoint -LocalPort <port>` 确认端口没被别的进程占用（§4.50 的真实案例）。
+
+复现：`tests/scripts/live-listener-smoke.ps1 -All`（8 组合矩阵）、
+`tests/scripts/dns-stub-selftest.ps1`。
+
+## 2. 上线了但命令没结果
+
+顺序排查（每一步都能独立证实/排除）：
+
+1. **该通道的结果队列是否被钉住**（beacon）：看日志有没有
+   `beacon: check-in send failed ... evicted`、`dropping a result after N failed deliveries`（§4.32）。
+2. **回复是否超预算**：`output too large for this transport (...)`（§4.14/§4.34）；
+   DNS 上 `execute` 大输出请改 `execute --output <file>` + `download`。
+3. **是否 fire-and-forget 行的失败被吞**：`rpc: handler for type N failed (fire-and-forget row, no reply sent)`（§4.38）。
+4. **客户端是否忽略错误**：`execute` 的 `Response.Err` 现在会打印（§4.18）；若客户端仍旧静默，
+   先升级客户端。
+5. **DNS 下游丢块**：日志只有 `dns: reassembled X of Y bytes` 或干脆没有 → 属于 §5 的"消息丢失"，
+   块级重传尚未实现（§4.52 已评估）。
+
+复现：`tests/scripts/inject-config-selftest.ps1`（P0/P2 全套）、
+`http-stub-selftest.ps1 -Beacon / -BeaconShell`。
+
+## 3. 跑久了掉线 / 反复重连
+
+| 症状 | 根因类别 | 条目 |
+|---|---|---|
+| HTTP 每隔几秒重连一次，`poll idle` 刷屏 | TLS 读把"超时"当失败，连接被反复重建 | §4.21 |
+| 对端不读，链路假死几十分钟 | yamux 写无预算，持锁重试 | §4.22 |
+| 重连一段时间后进程**自己退出** | 重连计数只增不减 | §4.40（已修） |
+| 半开链路（NAT 静默丢包）无人发现 | 心跳失败未触发关闭 | §4.22 |
+
+**先看**：`reconnect in <n> ms (consecutive failures k/1000)` —— `k` 应随健康会话归零；
+不归零说明每次会话都很短（真正的网络问题或服务端拒绝）。
+**复现**：`tests/scripts/soak.ps1 -Listener <x> -Minutes 5`（会话 id 必须恒定、0 断连）。
+
+## 4. shell 卡住
+
+| 现象 | 根因 | 条目 |
+|---|---|---|
+| 输入无反应、也没有 EOF | 入站乱序帧被丢，缺口永远补不上 | §4.33（已修） |
+| 大量输出后停在中间 | 结果队列满 → 生产者背压 | §4.32 / beacon 队列 |
+| 会话建立后 shell 起不来 | `shell <path>: cannot start (err N)` | 路径/权限 |
+
+**复现**：`inject-config-selftest.ps1`（`P2 SHELL order ok` 专门验证乱序帧）、
+`http-stub-selftest.ps1 -ShellBurst`。
+
+## 5. 输出过大 / 下载失败
+
+- 单条消息有硬预算：DNS 48 KiB，其它通道同值（`sliver_rpc_reply_limit()`）。
+- 超限的正确行为是**明确报错**（`output too large for this transport ...`），不是超时（§4.34）。
+- DNS 下游有 **30 s 总预算**（§4.41）：超时丢帧、会话存活，但操作员会看不到这条结果。
+- 大输出请用 `execute --output <file>` + `download`（分片）。
+
+**复现**：`dns-stub-selftest.ps1`（含上传/下载路径）、`http-stub-selftest.ps1 -ShellBurst`。
+
+## 6. 中文 / 本地化相关的古怪错误
+
+- 早期 `FormatMessageA` 产生 GBK，服务端按 UTF-8 解析失败 →
+  `Internal desc = string field contains invalid UTF-8`（§4.23）。现已改 `FormatMessageW` + UTF-8。
+- 若仍出现，说明某处仍在用 `...A` API 返回本地化文本：看日志里该 RPC 的原始 `Err` 字段。
+
+**复现**：`inject-config-selftest.ps1` 的 `P2 CHOWN ok`（中文环境下的拒绝信息）。
+
+## 7. 平台相关
+
+| 平台 | 已知坑 | 条目 |
+|---|---|---|
+| Windows | 命令行 >8 KiB 会**报错**（不再静默截断） | §4.37 |
+| Windows | `--ppid` 每次调用曾漏一个属性表堆块 | §4.42 |
+| Windows | `screenshot` 的 COM 初始化登记仍缺（未修） | 33-roadmap |
+| POSIX | 捕获 60 s 超时后被 SIGKILL；僵尸已收 | §4.40 |
+| POSIX | `/proc/net/tcp6` 之前按 v4 解析（已修） | §4.42 |
+| POSIX | `-Werror` 全量构建可过（`-DIMPLANT_WERROR=ON`） | §4.48 |
+
+**复现**：`check-all.ps1`（含 POSIX/ASan/`-Werror` 三步，经 WSL）。
+
+## 8. 并发相关
+
+- 两个长命令并发时，**RPC 仍应即时响应**（`P2 EXECW ok: ping answered in Nms`，§4.28/4.31）。
+- 已知限制：**测试桩**的并发断言（2 长命令 + 5 ping）尚未进默认门禁（§4.49/4.51），
+  需 `STUB_CONCURRENCY=1` 手动开启。这属于测试覆盖缺口，不是产品结论。
+
+---
+
+## 9. 门禁速查
+
+| 目的 | 命令 |
+|---|---|
+| 发版门禁（11 步，三平台 + 畸形响应 + 体积） | `tests/scripts/check-all.ps1` |
+| 追加四通道 soak | `check-all.ps1 -WithSoak -SoakMinutes 3` |
+| 只跑会话稳定性 | `tests/scripts/soak.ps1 -All -Minutes 5` |
+| 协议级回归（P0/P2/EXECW/KILL） | `tests/scripts/inject-config-selftest.ps1` |
+| HTTP 畸形响应（4 种） | `check-all.ps1`（默认）或 `http-stub-selftest.ps1 -Malformed <mode>` |
+| DNS 离线回归 | `tests/scripts/dns-stub-selftest.ps1` |
+| 夜间 | `tests/scripts/nightly.ps1` |
+
+**规则**：任何现场问题，**先补一条能复现的门禁**，再改代码。改动 transport/RPC 后必须同时跑
+stub harness——主构建与被测配置的源文件集合可能不同（§4.41 的真实教训）。
