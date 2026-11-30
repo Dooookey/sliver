@@ -1519,3 +1519,43 @@ FIN→EOF、未知/超长帧失败）。
 
 **测试自身的教训**：`fake_pipe_init` 在同一测试里重复调用会泄漏缓冲区，被 LeakSanitizer 抓到；
 已在重新 init 前补 `fake_pipe_free`。
+
+### 4.46 v0.18 W1 · A3（本地 id 改单调判据）
+
+`is_local_id()` 原来查一张 **1024 项环形缓存**：满了就丢最老的 id，于是"迟到帧"（对端为我们早已
+发出的某个 id 补的确认）会被判成**对端新开的流**，分配一个客户端奇偶性的槽位，多路复用随即错乱。
+
+改为 O(1) 判据：
+
+```c
+static int is_local_id(const sliver_yamux_t *y, uint32_t id) {
+  if ((id & 1u) == 0) return 0;      /* 偶数是服务端的 */
+  return id < y->next_stream_id;     /* 我们自己发出的 id 都小于下一个待发 */
+}
+```
+
+前提成立：**只有 client 入口**（`sliver_yamux_client`），客户端 id 恒为奇数、单调递增、永不复用。
+环形缓存整个删掉（`local_ids` / `local_count`），结构体顺带缩小 4 KiB。
+
+**新增回归**（`test_late_syn_after_many_streams`）：
+
+```
+ok   opened 1100 streams (more than the old id ring could hold)
+ok   stream ids stay monotonic
+ok   next_stream_id keeps stepping by 2
+ok   pump accepts a late SYN for an evicted local id
+ok   a late local SYN is not queued as a peer stream
+ok   pump accepts a peer SYN
+ok   an even id is queued as a peer stream
+```
+
+**有效性验证**：把 `is_local_id` 临时改成恒返回 0（等价于旧实现里"id 已被挤出缓存"的行为），
+断言立刻变红：
+
+```
+FAIL a late local SYN is not queued as a peer stream
+FAIL an even id is queued as a peer stream
+```
+
+**回归**：Windows/POSIX/ASan `ctest` **14/14**；三个 harness 全绿；mtls soak 6/6，0 断连
+（`yamux_units` 累计 **29 条断言**）。
