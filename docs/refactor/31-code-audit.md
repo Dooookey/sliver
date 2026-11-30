@@ -1696,3 +1696,60 @@ P2 CONCURRENCY FAIL: ping 0 not answered within 5s (no reply for id 990 within 5
 
 **回归**：`inject-config-selftest` 通过（P0/P2/SHELL order/EXECW/KILL）；
 `router` 已在 EXECW 用例中实际使用。
+
+### 4.50 v0.18 W2 · B6（门禁一条命令覆盖三平台）+ B3 结论更正
+
+**B3 结论更正（重要）**
+
+上一节把"5 个 ping 无回应"记为植入体疑点。这次拿到**植入体侧日志**：
+
+```
+[debug] rpc: type 3 -> handler table row 0
+[debug] mtls: sent envelope on stream 311 (10 bytes)
+... 连续 5 次，stream 311/313/315/317/319/321
+```
+
+**五个 ping 全部被处理并回复了。** 真正的问题在测试桩的 `router`：每个用例 `Close()` 之后，
+它的 accept goroutine 仍阻塞在 `AcceptStream()`；下一个用例新建 router 时，这条**孤儿 goroutine
+抢走了**回复流并卡在 `streamCh <- s`（缓冲满、无人读），于是新 router 永远等不到。
+
+尝试"整会话一个 router"后又发现：串行用例（如 procdump）自己也在直接 `AcceptStream`，
+被 router 抢走流后失败（`P2 FAIL: procdump: session shutdown`）。因此已回退到已知良好状态，
+B3 用例仍以 `STUB_CONCURRENCY=1` 按需启用。
+
+**结论**：并发功能本身没有证据表明有问题；**测试桩的读取架构需要一次彻底迁移**（所有串行
+accept 站点统一走 router），这是 B3 的前置条件，留到下轮。
+
+**B6：`check-all.ps1` 覆盖三平台 + 畸形扫描**
+
+新增步骤（均可 `-Skip*` 关闭）：
+
+| 步骤 | 内容 |
+|---|---|
+| `http-stub -Malformed` ×4 | bad-chunked / bad-status / short-body / garbage |
+| `posix ctest (wsl)` | 通过 WSL 跑 POSIX 构建与测试 |
+| `asan ctest (wsl)` | ASan+UBSan 全量 |
+| `posix -Werror build (wsl)` | `-DIMPLANT_WERROR=ON` 全量构建 |
+
+另外两处硬化：
+
+- 每个步骤前清理遗留的 `sliver-server/gzipfix/mockdns/mtls-testserver`（上一个 stub 残留
+  监听是"端口占用"类假失败的头号原因）；
+- 新增 `Assert-PortFree`：端口被占时打 WARN 而不是让 stub 以"session init query failed"失败。
+  **本轮真实案例**：默认 `BasePort` 为 9990 时，dns 用 10010——该端口已被进程 11512 占用，
+  表现为 DNS 会话建立失败，看起来像产品 bug。默认基端口已改为 **15000**。
+
+**最终结果**：`check-all.ps1` 一次跑完 **11 步全绿（exit 0）**：
+
+```
+ok: ctest                 (14/14)
+ok: inject-config-selftest
+ok: http-stub-selftest
+ok: dns-stub-selftest
+ok: size gate
+ok: http-stub -Malformed {bad-chunked, bad-status, short-body, garbage}
+ok: posix ctest (wsl)     (14/14)
+ok: asan ctest (wsl)      (14/14)
+ok: posix -Werror build (wsl)
+CHECK-ALL PASSED
+```
