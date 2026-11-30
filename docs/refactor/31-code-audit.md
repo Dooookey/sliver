@@ -1792,3 +1792,22 @@ frame, err := dsp.Wait(waiter, id, 5*time.Second)
 3. 同一提交内替换：`rpcCall`、`rpcCallRaw`、`rawExchange`、register 读取、ls/pwd 读取、
    portfwd 循环、shell 循环、ooo 循环——全部改走 router；
 4. `go build` → `inject-config-selftest` → 打开 `STUB_CONCURRENCY=1` 再跑一次 → 进门禁。
+
+### 4.52 v0.18 W3 · C1（DNS 块级确认评估）
+
+评估报告见 `docs/refactor/39-dns-block-ack.md`。三条实测事实决定了范围：
+
+| 层 | 现状 | 代价（48 KiB 消息） |
+|---|---|---|
+| 上游 | 任一块失败 → **整条重发一次** | 重发 ≈ **321 次查询**（≈32 KB 上行） |
+| 下游 | 任一块失败 → **整条消息丢弃**（无重试） | 消息彻底丢失，操作员只见"没有结果" |
+| 服务端 | `OutgoingRead(msgID,start,stop)` 支持**任意区间**；`PendingEnvelope.Insert` 按 `Start` 幂等 | 块级重传**不需要改服务端** |
+
+**结论：做，且只改植入体侧。** 计划里的 C3（服务端改动）作废。
+
+- **C2-a 下游块级重试**（0.5 d）：每块最多 3 次、退避，仍受 30 s 总预算约束；全失败则 WARN + 丢帧
+  （把"静默丢失"变成"明确失败"）。
+- **C2-b 上游末块重发**（0.3 d）：末块 ack 超时先只重发末块一次，再超时才走今天的整条重发。
+- **不做**滑动窗口/累积确认：收益集中在"丢一块"的尾部，窗口要用并发度去换。
+- **C4 丢块用例**（0.5 d）：`STUB_DROP_BLOCK=<n>` 让第 n 次下游查询回 NXDOMAIN，验证首块/中间块/
+  连续 3 块都能恢复、连续 4 块会明确失败且会话存活。
