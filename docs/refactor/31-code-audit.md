@@ -1753,3 +1753,42 @@ ok: asan ctest (wsl)      (14/14)
 ok: posix -Werror build (wsl)
 CHECK-ALL PASSED
 ```
+
+### 4.51 B3 前置（桩侧 accept 迁移）：本轮未完成，记录三个硬结论
+
+尝试把 `mtls-testserver` 所有 `AcceptStream` 读取点迁到会话级 router，先后踩到三个问题，
+已全部回退到 v0.17 的已知良好状态（`inject-config-selftest` 绿）。三个结论对下轮直接可用：
+
+**① `Register` 必须先于 send**
+
+`router.Await(id)` 是"发送后注册"。回复往往比注册更快到达，于是帧被当作"无人等"入队，
+`Await` 空等 5 s。并发用例首版就是这样"丢失"了 5 个**已被植入体回复**的 ping
+（植入体日志 `stream 311..321` 是铁证）。正确形状：
+
+```go
+waiter := dsp.Register(id)          // 先占槽
+writeFrame(...)                      // 再发送
+frame, err := dsp.Wait(waiter, id, 5*time.Second)
+```
+
+**② router 必须整会话唯一**
+
+用例内 `newRouter()` + `Close()` 会遗留一条阻塞在 `AcceptStream()` 的 goroutine；它会**抢走**
+下一个用例的回复流并卡在发送端（缓冲满、无人读）。这就是"ping 无回应"的直接成因。
+
+**③ 迁移必须一次性完成，不能分批**
+
+只迁移序列化读取块（register/ls/pwd/portfwd/shell）而保留 `rpcCall`/`rpcCallRaw`/`rawExchange`
+的直连 accept，结果是两边互抢：`LS`/`PWD` 通过，而从 `SETENV` 起全部超时。
+反之先迁移 helper 也一样。**要么全迁，要么不动。**
+
+**实测代价**：分批尝试 4 轮，每轮约 3–5 分钟（harness 全流程），故本轮到此为止，
+把 B3 用例继续留在 `STUB_CONCURRENCY=1` 之后。
+
+**下轮做法**（一次改完，约 1 小时）：
+
+1. `dispatch.go` 提供 `Register/Unregister/Wait/Next`，`activeRouter` 包级；
+2. `handle()` 里创建一次，`defer Close()` 放在**会话结束**处；
+3. 同一提交内替换：`rpcCall`、`rpcCallRaw`、`rawExchange`、register 读取、ls/pwd 读取、
+   portfwd 循环、shell 循环、ooo 循环——全部改走 router；
+4. `go build` → `inject-config-selftest` → 打开 `STUB_CONCURRENCY=1` 再跑一次 → 进门禁。
