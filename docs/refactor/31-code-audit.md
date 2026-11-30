@@ -1559,3 +1559,54 @@ FAIL an even id is queued as a peer stream
 
 **回归**：Windows/POSIX/ASan `ctest` **14/14**；三个 harness 全绿；mtls soak 6/6，0 断连
 （`yamux_units` 累计 **29 条断言**）。
+
+### 4.47 v0.18 W1 · A4（原子化）+ A5（流表耗尽显式失败）
+
+**A4：`failed` / `go_away` 改平台原子**
+
+这两个标志由**读线程**在 `pump()` 里写、由 `open`/`write`/`accept` 在**其它线程**读；普通
+`int` 是数据竞争，编译器可以合法缓存（表现为"会话已失败但写操作仍继续"）。
+
+新增最小原子 API（`sliver_atomic_int_t`：`load`/`store`/`exchange`/`cas`）：
+
+| 平台 | 实现 |
+|---|---|
+| Windows | `InterlockedExchange` / `InterlockedCompareExchange` |
+| POSIX | `__atomic_*`（`acquire`/`release` 语义，与 `posix/exec.c` 现有用法一致） |
+
+两平台各一份 `src/platform/<dir>/atomic.c`（带平台守卫），`platform.h` 里声明（放进 include
+guard 内——第一次放置时落在了 `#endif` 之后，重复包含会重定义，编译立刻报出来）。
+`channel_mtls.c` 的 `!m->yamux.failed` 一并改为 `!sliver_atomic_load(...)`。
+
+**A5：表满时报告，而不是回收可疑槽**
+
+旧 `alloc_stream` 在 1024 个槽全占时，会先找"双向都完成且无未读数据"的槽；找不到就**降级回收
+任意已半关闭的槽**——那会把读取线程还没看到的数据直接丢掉。
+
+现在只回收**双向完成且已排空**的槽；否则：
+
+```
+LOG_WARN("yamux: stream table full (%u slots) and nothing is finished; refusing id %u")
+return NULL;
+```
+
+对端发起的流分配失败时回 **RST**，不再让对端干等一个永远不会来的 ACK。
+
+**新增回归**（`test_stream_table_exhaustion`，6 条断言）：
+
+```
+ok   filled every stream slot
+ok   all slots are in use
+ok   opening a stream on a full table fails
+ok   pump applies the FIN to the first stream
+ok   a stream finished in both directions is recycled
+```
+
+**有效性验证**：把"降级回收半关闭槽"的旧逻辑临时加回去，断言立刻变红：
+
+```
+FAIL opening a stream on a full table fails
+```
+
+**回归**：Windows/POSIX/ASan `ctest` **14/14**；三个 harness 全绿；mtls/https soak 各 6/6，0 断连。
+`yamux_units` 累计 **35 条断言**。W1（A1–A5）收口。
