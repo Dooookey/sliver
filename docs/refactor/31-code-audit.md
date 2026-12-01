@@ -1811,3 +1811,38 @@ frame, err := dsp.Wait(waiter, id, 5*time.Second)
 - **不做**滑动窗口/累积确认：收益集中在"丢一块"的尾部，窗口要用并发度去换。
 - **C4 丢块用例**（0.5 d）：`STUB_DROP_BLOCK=<n>` 让第 n 次下游查询回 NXDOMAIN，验证首块/中间块/
   连续 3 块都能恢复、连续 4 块会明确失败且会话存活。
+
+### 4.53 v0.19 · C2（DNS 块级重传）：已实现，端到端断言待对账
+
+**已实现（两方向，均在 `channel_dns.c`）**
+
+① **上游末块重发**：`dns_one_message` 的最后一块现在最多问两次；只有两次都拿不到 ack 才
+返回失败（`dns_send_envelope` 的整条重发兜底保留）。常见的"末块丢了"从"重发 300+ 查询"
+变成"重问 1 次"。
+
+② **下游块级重试**：块循环里每块最多 3 次、50/100/150 ms 退避，仍受 30 s 总预算约束；
+三次都失败才丢帧，并且**改为返回 idle**（原来返回 -1 会把会话拖死）。
+
+**顺带修掉一个静默损坏**：`sliver_dns_msg_decode` 对**空输入**返回成功（零值消息）。NXDOMAIN
+（无 TXT）因此被当成"0 字节的块"静默跳过，`got` 不足时才在末尾报 "reassembled X of Y"。
+现在每次尝试都校验：`chunk_resp_len != 0`、`chunk.id/start/stop` 与请求一致、
+`chunk.data_len == stop - start`；任一不符即视为失败并重试。
+
+**桩侧夹具（C4 的一半）**：`STUB_DROP_BLOCK=<n>` 让 stub 对第 n 次 `DATA_TO_IMPLANT`
+请求回 NXDOMAIN，并打印 `STUB DNS DROP BLOCK: #n start=…`；harness 增加 `-DropBlock <n>`，
+断言"确实丢了该块 + 消息仍完成 + 植入体记录重试"。
+
+**未完成的对账（重要）**：`-DropBlock 1` 实测结果与预期不符——
+
+```
+STUB DNS DROP BLOCK: #1 start=0 (nxdomain)
+STUB DNS RESULT ok: type=6 id=42
+植入体日志：1923 行，block/retry/reassembled/manifest/poll 全部 0 次命中
+```
+
+即：stub 确实丢了第一块，任务**仍然**被执行并回了结果，但植入体日志里**没有任何**下游拉取
+的痕迹（连 `manifest` 都没有）。说明这个夹具的"任务下发"路径与我的模型不同（可能经由
+init 应答/轮询应答直接携带，而非 manifest+块拉取），因此**不能据此断定块级重试生效**。
+
+结论：代码按计划实现且编译、回归全绿（默认路径不受影响：`-DropBlock` 默认 0），
+但 C4 的端到端证明需要先搞清该夹具的下发路径——这一条留给下一轮，**不谎报为已验证**。
