@@ -2049,3 +2049,23 @@ P2 CONCURRENCY ok: 5/5 pings answered (slowest 12ms) while two execute-windows r
 `STUB_CONCURRENCY` 开关删除——**并发用例现在是门禁的一部分**。
 
 **check-all 12 步全绿（exit 0）**。
+
+### 4.59 v0.19 收尾三项
+
+| 项 | 结果 |
+|---|---|
+| `nightly.ps1 -WithSoak` 丢 stdout | **已修**：嵌套调用改为 `Start-Process -Wait -RedirectStandardOutput <log>`，再从日志解析 `SOAK RESULT`。实测四个通道的结果行都被捕获 |
+| `screenshot.c` COM 登记 | **已修**：`CoInitializeEx` 返回 `RPC_E_CHANGED_MODE` 时**不计引用**，原来仍会 `CoUninitialize()`，把别人初始化的 COM 拆掉。现在用 `com_initialised` 跟踪，只在**我们**成功初始化时才反初始化（早退路径同样处理） |
+| `channel_http.c` 旧辅助函数 | **无死代码可删**：`sliver_http_roundtrip` 在本树中不存在（此前 grep 命中的是注释），且 POSIX `-Werror`（含 `-Wunused-function`）构建无告警 |
+
+**新发现（不阻塞发版，记为待查）**：修好 stdout 捕获后，nightly 内的四通道 soak 显示
+
+```
+SOAK RESULT (http):  ok=5 fail=0
+SOAK RESULT (https): ok=5 fail=0
+SOAK RESULT (mtls):  ok=5 fail=0
+SOAK RESULT (dns):   ok=0 fail=5      ← 单跑 soak.ps1 -Listener dns 通过
+```
+
+即 **dns 单独跑通过、串在 http/https/mtls 之后失败**，怀疑与端口/残留监听或 stub 状态有关，
+留待下轮定位（`build\nightly-soak.log` 有完整记录）。
