@@ -2010,3 +2010,42 @@ STUB DNS BLOCK req: ... #4                   ← 外层块级重试，成功
 **方法论**：本项连续三轮判断错误，全部源于"**把日志缺失当成事件未发生**"（先是 grep 词不存在，
 接着打点未落地，最后是夹具条件永不满足）。教训已写入 §4.56；本轮之后，
 判断"路径是否执行"一律先确认打点存在且条件可达。
+
+### 4.58 v0.19 · §4.51 收口：并发用例进门禁（单一"尾部 router"设计）
+
+§4.51 记录了三轮失败。本轮用**一个**正确的设计收口，不再分批。
+
+**设计：会话尾部唯一 router**
+
+```
+串行用例（register/ls/pwd/shell/portfwd/execw…）   ← 各自 accept，互不干扰
+        ↓
+dsp := newRouter(sess)          ← 串行部分全部结束后创建
+execw 用 dsp、concurrency 用 dsp   ← 同一个 router，永不 Close
+        ↓
+KILL（只等会话关闭，不读流）
+```
+
+**三轮失败的真正原因（这次都验证了）**
+
+| 症状 | 真实原因 |
+|---|---|
+| 5 个 ping"无回应" | `execw` 里 `newRouter` + `defer Close()` 留下的孤儿 accept goroutine 抢走了下一个用例的回复流 |
+| 整会话单 router 时串行用例失败 | 串行用例自己也在 `AcceptStream`，被 router 抢走 |
+| 注册了 waiter 仍超时 | `Await` 是"发送后注册"；现改为 `Register` → send → `Wait` |
+
+**本轮还踩到一个坑**：连续三次批量 `strings.Replace` **静默失败**（锚点不匹配），
+导致"看起来改了、其实三处 `newRouter` 都还在"——三个 router 互相抢流，症状是随机丢回复。
+改用精确 `edit`（逐处校验）后一次通过。教训：**对结构化代码不要用盲目字符串替换**。
+
+**结果**
+
+```
+P2 EXECW ok: ping answered in 2ms while a ~8s execute-windows was running
+P2 CONCURRENCY ok: 5/5 pings answered (slowest 12ms) while two execute-windows ran
+```
+
+`P2 CONCURRENCY ok` 已加入 `inject-config-selftest.ps1` 的断言列表，
+`STUB_CONCURRENCY` 开关删除——**并发用例现在是门禁的一部分**。
+
+**check-all 12 步全绿（exit 0）**。
