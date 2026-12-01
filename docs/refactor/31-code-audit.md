@@ -1892,3 +1892,75 @@ Windows/POSIX `ctest` **14/14**。
 **保留的打点**：`dns: fetching N block(s) of M bytes`（INFO）与
 `dns: asking block start/stop (attempt k/3)`（DEBUG）——它们让这类"路径到底走没走"的问题
 一次就能答，成本只有两行。
+
+### 4.55 v0.19 · C2 第 1 项续：**没有 Start 解析错配**，缺陷在 type=7 的发送路径
+
+上一节怀疑"桩解析 `msg.Start` 与植入体发送不一致"。本轮用两侧打点**证伪**了这个假设，
+并定位到真正的缺口。
+
+**证据一：植入体编码正确**
+
+在块请求编码后立刻用同一个解码器回读：
+
+```
+[debug] dns: encoded block req type=7 start=0 stop=136 size=0 len=10
+[debug] dns: asking block start=0 stop=136 (attempt 1/3)
+```
+
+即线上确实是 `type=7（DATA_TO_IMPLANT）、stop=136`，`start=0` 因为 proto3 省略零值而合法缺失。
+
+**证据二：两侧字段号完全一致**
+
+植入体 `dns_proto.c`：Type=1, ID=2, Start=3, Stop=4, Size=5, Data=6。
+桩 `dns_proto_stub.go`：`unmarshal` 读 `varints[1..5]` 与 `firstBytes(6)`，**逐一对应**。
+常量也一致：`dnsTypeDataToImplant = 7` == `SLIVER_DNS_DATA_TO_IMPLANT = 7`。
+
+**证据三：type=7 的查询根本没到桩**
+
+桩的通用解码日志（在 decode 成功之后打印）里，只出现过 `type=3`（POLL）：
+
+```
+STUB DNS QUERY: type=3 qtype=16 id=4693888 start=0 stop=0 size=0   × 9
+```
+
+既没有 `type=7` 的行，也没有 `STUB DNS: cannot decode …` 的错误行。而新增的
+`STUB DNS BLOCK req`（写在 `handleDownload` 里）**一次都没打印**，说明 `handleDownload`
+从未被调用。
+
+**结论**：桩的解析没有问题，**缺的是 type=7 查询的出站**。下一步应当检查块请求那次
+`dns_build_query` / `dns_send_all` 的返回值与 `qname` 长度（目前只有 `dns_ask` 内部的
+`send failed on all resolvers` 一条日志，未触发）。
+
+**本轮保留的观测点**（两行，成本极低）：
+
+| 位置 | 日志 |
+|---|---|
+| 块请求编码后 | `dns: encoded block req type/start/stop/size/len`（植入体自解码回显） |
+| 块请求进入桩 | `STUB DNS BLOCK req: id/start/stop/size/type/#n` |
+
+**回归**：默认路径 `dns-stub-selftest` 通过；Windows `ctest` 14/14。
+
+### 4.56 v0.19 · C2 第 1 项收尾：更正 §4.55 的错误结论
+
+§4.55 写"type=7 的查询根本没到桩"。**这条是错的**，原因是我把"日志里没有"当成了"事件没发生"，
+而那行桩侧日志当时根本没落地。补上之后立刻看到：
+
+```
+STUB DNS BLOCK req: id=28550659 start=0 stop=136 size=0 #1
+```
+
+**桩确实收到块请求，且 `start/stop` 完全正确。** 因此本项任务的原始假设——
+"桩解析 `msg.Start` 与植入体不一致"——**彻底证伪**：字段号、常量、解析器、编码回环，
+四处都对得上，**解析器不需要修**。
+
+**仍未解决**：`-DropBlock 3` 时只出现 **1 次** 块请求，且没有 `DROP BLOCK` 行，
+说明夹具的丢弃条件在该配置下未被满足（`dropBlock` 可能没有从环境变量生效，或因
+`downloadCount` 语义变化而错位）。因此"外层块级重试"依然**未经端到端证明**。
+
+**方法论教训（第二次同类）**：本会话里"日志缺失 ⇒ 路径未走"已经错了两次
+（第一次是 grep 词不存在，第二次是打点未落地）。以后判断"某路径是否执行"，
+必须先确认**打点本身存在**，否则只能算未知。
+
+**当前状态**：C2 的双向重传代码就位、默认路径与两平台回归全绿；
+端到端证明（连续丢同一块 → 外层重试 → 消息仍完成）仍缺，下一步需要先把
+`STUB_DROP_BLOCK` 的生效链路查清（先确认桩进程里的 `dropBlock > 0`）。
