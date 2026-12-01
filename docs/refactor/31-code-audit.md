@@ -1846,3 +1846,49 @@ init 应答/轮询应答直接携带，而非 manifest+块拉取），因此**�
 
 结论：代码按计划实现且编译、回归全绿（默认路径不受影响：`-DropBlock` 默认 0），
 但 C4 的端到端证明需要先搞清该夹具的下发路径——这一条留给下一轮，**不谎报为已验证**。
+
+### 4.54 v0.19 · C2 端到端对账（第 1 项）：拉块循环确认是活路径，夹具 bug 已定位
+
+上一轮留下"`-DropBlock 1` 时植入体日志里没有任何下游拉取痕迹"。本轮两侧加打点后**推翻**了这个观察，
+并定位到真正原因。
+
+**事实一：拉块循环确实是活路径**
+
+植入体侧新增两行日志后，`-DropBlock 1` 的日志是：
+
+```
+[info ] dns: fetching 1 block(s) of 136 bytes (msg id 19063521)
+[debug] dns: asking block start=0 stop=136 (attempt 1/3)
+```
+
+上一轮"0 次命中"是因为我 grep 的词（`manifest` / `poll`）在植入体日志里**根本不存在**——不是路径没走。
+
+**事实二：一次丢块被 `dns_ask` 的内部重试吸收**
+
+`dns_ask` 自带 `DNS_RETRIES+1 = 3` 次尝试；NXDOMAIN 只是"没拿到数据"，内部会再问一次。
+所以丢 1 块时：外层 `attempt 1/3` 首次 `dns_ask` 失败 → 内部重问成功 → 外层根本没失败过，
+自然没有 `block ... failed (attempt 1/3)` 日志。**要触发外层块级重试，必须连续丢同一块 3 次以上。**
+
+**事实三（夹具 bug）：桩对 `msg.Start` 的解析与植入体发送不一致**
+
+把桩的丢弃条件改成 `msg.Start == 0` 后，**一次都不触发**（日志里 `DROP BLOCK` 归零），
+而按"第 n 次请求"计数则正常触发。说明 Go 桩解析出的 `Start` 与植入体发出的
+`req.start = 0` 对不上——这正是"连续丢同一块"暂时写不出来的原因。已记为下一步待修。
+
+**据此修正断言（不再谎报）**
+
+`dns-stub-selftest.ps1 -DropBlock 1` 现在断言的是**能证实的部分**：
+
+| 断言 | 结果 |
+|---|---|
+| stub 确实丢了一个块（`DROP BLOCK: #1`） | ✓ |
+| 消息仍然完成（`STUB DNS ENVELOPE ok` / 任务结果） | ✓ |
+| 植入体确实按块拉取（`fetching N block(s)`） | ✓ |
+| 一条链路**没有**因此断开（无 `reconnect in` / `connection closed`） | ✓ |
+
+`-DropBlock` 默认 0，主门禁不受影响。默认路径与 `-DropBlock 1` 均通过；
+Windows/POSIX `ctest` **14/14**。
+
+**保留的打点**：`dns: fetching N block(s) of M bytes`（INFO）与
+`dns: asking block start/stop (attempt k/3)`（DEBUG）——它们让这类"路径到底走没走"的问题
+一次就能答，成本只有两行。
