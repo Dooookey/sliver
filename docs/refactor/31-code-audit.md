@@ -1964,3 +1964,49 @@ STUB DNS BLOCK req: id=28550659 start=0 stop=136 size=0 #1
 **当前状态**：C2 的双向重传代码就位、默认路径与两平台回归全绿；
 端到端证明（连续丢同一块 → 外层重试 → 消息仍完成）仍缺，下一步需要先把
 `STUB_DROP_BLOCK` 的生效链路查清（先确认桩进程里的 `dropBlock > 0`）。
+
+### 4.57 v0.19 · C2 第 1 项**完成**：块级重试端到端证明成立
+
+§4.55/§4.56 的反复，根因是**夹具语义写错**，不是解析器，也不是发送路径。改正后一次即中。
+
+**夹具语义修正**：`STUB_DROP_BLOCK=<k>` 原本是"丢掉第 k 次块请求"，但健康路径**只问一次**，
+所以永远等不到第 k 次。改为"**对 start=0 这一块的前 k 次请求都回 NXDOMAIN**"。
+
+**实测证据（`-DropBlock 3`）**
+
+桩侧：
+
+```
+STUB DNS BLOCK req: ... start=0 stop=136 #1 drop=3
+STUB DNS DROP BLOCK: #1 / #2 / #3            ← dns_ask 的 3 次内部尝试被逐一丢弃
+STUB DNS BLOCK req: ... #4                   ← 外层块级重试，成功
+```
+
+植入体侧：
+
+```
+[info ] dns: fetching 1 block(s) of 136 bytes (msg id 30627461)
+[debug] dns: asking block start=0 stop=136 (attempt 1/3)
+[warn ] dns: block 0/136 failed (attempt 1/3), retrying     ← 外层重试被触发
+[debug] dns: asking block start=0 stop=136 (attempt 2/3)    ← 重问同一块并成功
+```
+
+消息随后仍然完成（`STUB DNS ENVELOPE ok` / 任务结果照常上传），链路没有断。
+
+**断言已固化进 harness（`-DropBlock >= 3` 时生效）**
+
+| 断言 | 含义 |
+|---|---|
+| `block N/M failed (attempt 1/3)` | 外层块级重试确实触发 |
+| `asking block start=0 stop=... (attempt 2/3)` | 重试重问的是**同一块** |
+| `DROP BLOCK: #k` | 桩确实丢满了 k 次 |
+| `fetching N block(s)` + 无 `reconnect in` | 仍走块拉取；一条链路没因此断开 |
+
+**门禁已接入**：`check-all.ps1` 新增第 10 步 `dns block retry (drop 3)`，默认运行。
+
+**最终结果**：`check-all.ps1` **12 步全绿（exit 0）**，其中可见
+`[warn ] dns: block 0/136 failed (attempt 1/3), retrying` —— 即发版门禁本身在验证块级重试。
+
+**方法论**：本项连续三轮判断错误，全部源于"**把日志缺失当成事件未发生**"（先是 grep 词不存在，
+接着打点未落地，最后是夹具条件永不满足）。教训已写入 §4.56；本轮之后，
+判断"路径是否执行"一律先确认打点存在且条件可达。
