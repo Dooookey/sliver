@@ -2162,3 +2162,45 @@ ForEach-Object : Cannot index into a null array.
 | 找出根因并修复 | ✅ 植入体过严校验（真实服务端只回 `Start`+`Data`） |
 | 夹具与真实对端一致 | ✅ stub 改为只填 `Start`+`Data` |
 | nightly `-WithSoak` 连续 3 次全绿 | ⚠️ **1 次全绿**（另 2 次单通道/四通道 soak 全绿）。跑满 3 次 nightly 需再约 25 分钟，未在本轮完成 |
+
+### 4.62 v0.20 W2：header 上限显式化 + 上游块级重发 + huge-header 进门禁
+
+**B1 `huge-header` 进默认门禁**：`check-all` 的畸形循环加上第五个模式，实测
+
+```
+==> malformed case passed: 'huge-header' was rejected and reported
+```
+
+**B2 header 上限显式化**：上限**本来就存在**（`HTTP_SESSION_CONN_BUF = 8192`，
+`conn_fill()` 满即返回 -1），但对外表现为"EOF"——看起来像连接被断。现在命中上限时打
+
+```
+[warn ] http-c2: response headers exceed 8192 bytes (N buffered), refusing
+```
+
+这样现场能把"响应头过长"和"链路断了"区分开。
+
+**B3 上游块级重发**：`dns_one_message` 的非末块发送失败时，**只重发该块一次**再放弃整条：
+
+```c
+} else if (dns_send_chunk(d, qname, qtype) != 0) {
+  LOG_WARN("dns: block start=%u could not be sent, re-sending it once", ...);
+  if (dns_send_chunk(d, qname, qtype) != 0) { ... return -1; }
+}
+```
+
+服务端 `PendingEnvelope.Insert` 按 `Start` 幂等，重复块安全；代价从"整条 ~300 次查询"
+降到"1 次"。
+
+**B4（原计划的上游丢块用例）——重新界定后不做**
+
+上游的 fire-and-forget 块如果**在传输中丢失**，植入体是**看不见**的：服务端只对**末块**
+回 ack，而且 ack 里没有"缺哪些区间"的信息。要测这种丢失，必须先让服务端能报告缺失区间
+（协议扩展）。而本轮实现的 B3 覆盖的是**本地发送失败**（`sendto` 出错），这条路径无法用
+桩注入（桩只能"不回包"，那不会让 `sendto` 失败）。
+
+因此在 v0.20 内 B4 改为**记录**：上游 in-transit 丢块的可观测性需要服务端配合，
+列入 v0.21 的协议提案，不在本版做。
+
+**验证**：`check-all` **13 步全绿**（新增 `huge-header`）；三平台 `ctest` 14/14；
+POSIX `-Werror` 通过；`dns block retry (drop 3)` 仍绿。
