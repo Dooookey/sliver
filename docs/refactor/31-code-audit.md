@@ -2204,3 +2204,24 @@ ForEach-Object : Cannot index into a null array.
 
 **验证**：`check-all` **13 步全绿**（新增 `huge-header`）；三平台 `ctest` 14/14；
 POSIX `-Werror` 通过；`dns block retry (drop 3)` 仍绿。
+
+### 4.63 v0.20 W3 收尾 + 发版 v0.20.0
+
+**C1 yamux 流表打点**：`alloc_total` / `alloc_refused` 两个计数，每 512 次分配记一行
+`N streams allocated, used/1024 slots, refused`；两个计数进单测断言
+（`the refusal counter reflects the exhausted table` / `the allocation counter counts every slot`），
+`yamux_units` 从 35 条增至 **37 条**。
+
+**C2 DNS 通道打点**：每次载荷拉取记
+`payload N bytes in M block(s), R retries, T ms`——实测输出：
+
+```
+[debug] dns: payload 136 bytes in 1 block(s), 0 retries, 0 ms
+```
+
+**C3 nightly 记录**：连续三次 PASS（四通道每次 5/5），已在上节列出。
+
+**C4 发版门禁**：`check-all` **13 步全绿**（含第五个畸形模式 `huge-header`）；
+三平台 `ctest` 14/14；POSIX `-Werror` 通过；体积 693,760 / 695,808 B。
+
+发行说明见 `44-release-0.20.0.md`；两仓打 `v0.20.0`。
