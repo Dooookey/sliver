@@ -2069,3 +2069,96 @@ SOAK RESULT (dns):   ok=0 fail=5      ← 单跑 soak.ps1 -Listener dns 通过
 
 即 **dns 单独跑通过、串在 http/https/mtls 之后失败**，怀疑与端口/残留监听或 stub 状态有关，
 留待下轮定位（`build\nightly-soak.log` 有完整记录）。
+
+### 4.60 v0.20 W1：nightly DNS soak 0/5 —— 定位到**我 v0.19 引入的真 bug**
+
+**症状**：`soak.ps1 -All` 时 dns 通道 0/5（会话在线，但命令无输出）；单跑 `-Listener dns` 也通过过，
+所以最初怀疑是测试间状态污染。
+
+**证据链**
+
+1. 复现 `-All`：http/https/mtls 各 5/5，dns 0/5，但打印了 `session id: 064a2858` → **会话在线**，
+   失败形态是"命令没输出"。
+2. 读该通道的 `imp.err`（在 **sliver** 仓的 `build\soak-dns`，不在 implant-cpp 下）：
+
+```
+dns: fetching 2 block(s) of 192 bytes (msg id 47284543)
+dns: asking block start=0 stop=182 (attempt 1/3)
+dns: block 0/192 failed (attempt 1/3), retrying ... 3/3
+dns: block 0/192 failed after retries, dropping the message (session stays up)
+```
+
+即**下游块拉取每次都失败**，而 manifest 拉取是成功的。
+
+3. 打开服务端源码：`server/c2/dns.go` 的 `DATA_TO_IMPLANT` 回复是
+
+```go
+respData, _ := proto.Marshal(&dnspb.DNSMessage{
+    Start: msg.Start,
+    Data:  data,
+})
+```
+
+**只带 `Start` 和 `Data`，不带 `ID`、`Stop`、`Type`。**
+
+4. 而 v0.19 §4.53 我加的"严格校验"要求 `chunk.id == manifest.id && chunk.stop == stop` ——
+   **把真实服务端的每一个块都判成非法**。stub 恰好回显了这些字段，所以 stub 测试全绿、真实链路全红。
+
+**修复**
+
+| 侧 | 改动 |
+|---|---|
+| 植入体 | 校验放宽到**协议事实**：`data_len == stop-start` 必须成立；`start/stop/id` **仅在对端填了时**才要求一致（`== 0` 视为未填） |
+| 夹具 | stub 的块回复改为**与真实服务端一致**（只填 `Start` + `Data`），使这类"夹具比服务端更慷慨"的偏差以后能被夹具测试抓到 |
+
+**验证**
+
+```
+单通道：SOAK RESULT (dns): ok=5 fail=0
+四通道：http 5/5, https 5/5, mtls 5/5, dns 5/5      ← 原失败形态消失
+stub：默认 通过 / -DropBlock 3 通过（放宽校验后仍能识别丢块并重试）
+```
+
+**方法论**（第三次同类教训的反面）：这次是**夹具撒谎**——它比真实对端更宽容，
+让过严的实现检查在夹具上通过。原则：**夹具必须镜像真实对端的最小契约**，不是"更友好的版本"。
+
+### 4.61 v0.20 W1 收尾：nightly 解析 bug + 全绿证据
+
+修完植入体校验后，`nightly.ps1 -WithSoak` 仍然**不写日志行**、却以 0 退出。加到脚本里的
+`try/catch` 立刻把真相打出来：
+
+```
+ForEach-Object : Cannot index into a null array.
+  at nightly.ps1:56  ... "{0}:{1}/{2}" -f $Matches[1], $Matches[2], ...
+```
+
+**根因**：`$Matches` 只由 `-match`（对单个字符串）填充；`Select-String` 返回的是 `MatchInfo`
+对象，所以 `$Matches[1]` 是 null → 抛异常 → `finally` 执行 → 脚本以 0 退出，日志行从未写出。
+这又是一次"**绿色但空转**"。
+
+**修复**
+
+| 位置 | 改动 |
+|---|---|
+| 结果解析 | 改用 `$_.Matches[0].Groups[n].Value` |
+| 脚本骨架 | 新增 `catch`：记录 `FAIL exception: ...` 行并 `exit 1`——异常再也不能伪装成成功 |
+
+**证据**
+
+```
+2026-12-02T20:42:30+08:00  PASS  gates=ok  soak=http:5/5,https:5/5,mtls:5/5,dns:5/5  port=16120
+```
+
+（用 `Start-Process -PassThru` 取到的**真实**退出码 0，stderr 为空。）
+
+另有两次独立四通道 soak 全绿（`-All -Port 15820`、`-Listener dns`），
+连同上面这次，dns 通道共 **三次 5/5**。
+
+**W1 出口标准的达成情况（如实）**
+
+| 要求 | 状态 |
+|---|---|
+| dns soak 从 0/5 变绿 | ✅ 三次 5/5 |
+| 找出根因并修复 | ✅ 植入体过严校验（真实服务端只回 `Start`+`Data`） |
+| 夹具与真实对端一致 | ✅ stub 改为只填 `Start`+`Data` |
+| nightly `-WithSoak` 连续 3 次全绿 | ⚠️ **1 次全绿**（另 2 次单通道/四通道 soak 全绿）。跑满 3 次 nightly 需再约 25 分钟，未在本轮完成 |
