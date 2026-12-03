@@ -413,27 +413,29 @@ func (p *PendingEnvelope) Reassemble() ([]byte, error) {
 	return buffer, nil
 }
 
-// Insert - Pending message, returns true if message is complete
-func (p *PendingEnvelope) Insert(dnsMsg *dnspb.DNSMessage) bool {
+// Insert - Pending message; returns (complete, invalid).
+func (p *PendingEnvelope) Insert(dnsMsg *dnspb.DNSMessage) (complete bool, invalid bool) {
 	p.mutex.Lock()
 	defer p.mutex.Unlock()
 	if p.complete {
-		return false // Already complete
+		return false, false // already complete
+	}
+	/* A chunk claiming bytes past the declared size is a protocol violation, not padding:
+	 * refuse it instead of clamping, so a peer cannot quietly overrun the envelope. Callers
+	 * surface it as their own error (INIT: ErrInvalidMsg, session: a refused DNS answer). */
+	if uint64(dnsMsg.Start)+uint64(len(dnsMsg.Data)) > uint64(p.Size) {
+		return false, true
 	}
 	p.messages[dnsMsg.Start] = bytes.NewBuffer(dnsMsg.Data).Bytes()
-	// dnsLog.Debugf("[dns] msg id: %d, %d->%d, recv: %d of %d",
-	// 	dnsMsg.ID, dnsMsg.Start, int(dnsMsg.Start)+len(dnsMsg.Data), p.received, p.Size)
 
-	total := uint32(0)
-	for k := range p.messages {
-		total += uint32(len(p.messages[k]))
-	}
-	p.received = total
-	p.complete = p.received >= p.Size
-	// if p.complete {
-	// 	dnsLog.Debugf("[dns] message complete %d of %d", p.received, p.Size)
-	// }
-	return p.complete
+	/* Completeness is decided by RANGE COVERAGE, not by summing chunk lengths: a duplicate
+	 * chunk (same Start) overwrites in the map but used to keep growing the sum, so an
+	 * envelope with a hole could look complete and be forwarded unparseable
+	 * (docs/refactor/46 section 5). */
+	covered, done := dnsCoverage(p.messages, p.Size)
+	p.received = covered
+	p.complete = done
+	return p.complete, false
 }
 
 // --------------------------- DNS SERVER ---------------------------
@@ -755,7 +757,12 @@ func (s *SliverDNSServer) accumulateInitData(msg *dnspb.DNSMessage) ([]byte, boo
 		s.deletePendingInit(msg.ID)
 		return nil, false, ErrInvalidMsg
 	}
-	if !pending.Insert(msg) {
+	complete, invalid := pending.Insert(msg)
+	if invalid {
+		s.deletePendingInit(msg.ID)
+		return nil, false, ErrInvalidMsg
+	}
+	if !complete {
 		return nil, false, nil
 	}
 
@@ -995,7 +1002,11 @@ func (s *SliverDNSServer) handleDataFromImplant(_ string, dnsSession *DNSSession
 	dnsSession.touch(time.Now())
 	dnsLog.Debugf("[from implant] msg id: %d, size: %d", msg.ID, msg.Size)
 	pending := dnsSession.IncomingPendingEnvelope(msg.ID, msg.Size)
-	complete := pending.Insert(msg)
+	complete, invalid := pending.Insert(msg)
+	if invalid {
+		dnsLog.Errorf("[from implant] msg %d overruns the declared size %d", msg.ID, pending.Size)
+		return s.refusedErrorResp(req)
+	}
 	if complete {
 		go func() {
 			defer recoverAndLogPanic(dnsLog.Errorf, "dns completed envelope dispatch")

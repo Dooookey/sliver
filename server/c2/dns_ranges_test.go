@@ -8,7 +8,10 @@ package c2
 
 import (
 	"reflect"
+	"sync"
 	"testing"
+
+	"github.com/bishopfox/sliver/protobuf/dnspb"
 )
 
 func chunk(start int, n int) (uint32, []byte) {
@@ -116,5 +119,49 @@ func TestDNSRangesEmptyChunkIgnored(t *testing.T) {
 	if len(gaps) != 1 || !reflect.DeepEqual(gaps[0], dnsRange{Start: 0, Stop: 10}) {
 		t.Fatalf("gaps=%v (want a single [0,10); empty chunks are ignored), len=%d want %v",
 			gaps, len(gaps), want)
+	}
+}
+
+// --- PendingEnvelope behaviour (v0.21 A2) ---------------------------------
+
+func newPending(size uint32) *PendingEnvelope {
+	return &PendingEnvelope{Size: size, messages: map[uint32][]byte{}, mutex: &sync.Mutex{}}
+}
+
+func TestPendingInsertOverrunIsRefused(t *testing.T) {
+	p := newPending(8)
+	complete, invalid := p.Insert(&dnspb.DNSMessage{Start: 5, Stop: 10, Size: 8, Data: []byte("67890")})
+	if !invalid || complete {
+		t.Fatalf("chunk past the declared size: complete=%v invalid=%v, want false/true", complete, invalid)
+	}
+	if len(p.messages) != 0 {
+		t.Fatalf("a refused chunk must not be stored, got %d entries", len(p.messages))
+	}
+}
+
+func TestPendingDuplicateDoesNotComplete(t *testing.T) {
+	p := newPending(150)
+	if c, i := p.Insert(&dnspb.DNSMessage{Start: 0, Size: 150, Data: make([]byte, 100)}); c || i {
+		t.Fatalf("first chunk: complete=%v invalid=%v", c, i)
+	}
+	// Same Start again: the map overwrites, coverage stays 100 < 150.
+	if c, i := p.Insert(&dnspb.DNSMessage{Start: 0, Size: 150, Data: make([]byte, 100)}); c || i {
+		t.Fatalf("duplicate chunk must not complete the envelope (complete=%v invalid=%v)", c, i)
+	}
+	if p.received != 100 {
+		t.Fatalf("received=%d, want 100 (lengths must not be summed)", p.received)
+	}
+	if gaps := p.MissingRanges(4); len(gaps) != 1 || gaps[0] != (dnsRange{Start: 100, Stop: 150}) {
+		t.Fatalf("gaps=%v, want [{100 150}]", gaps)
+	}
+}
+
+func TestPendingMissingRangesEmptyWhenComplete(t *testing.T) {
+	p := newPending(100)
+	if c, _ := p.Insert(&dnspb.DNSMessage{Start: 0, Size: 100, Data: make([]byte, 100)}); !c {
+		t.Fatal("a full single chunk must complete the envelope")
+	}
+	if gaps := p.MissingRanges(4); len(gaps) != 0 {
+		t.Fatalf("a complete envelope has no gaps, got %v", gaps)
 	}
 }
