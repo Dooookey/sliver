@@ -2225,3 +2225,37 @@ POSIX `-Werror` 通过；`dns block retry (drop 3)` 仍绿。
 三平台 `ctest` 14/14；POSIX `-Werror` 通过；体积 693,760 / 695,808 B。
 
 发行说明见 `44-release-0.20.0.md`；两仓打 `v0.20.0`。
+
+### 4.64 v0.21 A2-a：区间覆盖与缺块计算（纯函数 + 8 个单测）
+
+新增 `server/c2/dns_ranges.go`：把"哪些字节真的到了"从**长度求和**改成**区间覆盖**。
+
+| 函数 | 语义 |
+|---|---|
+| `mergedRanges(messages, size)` | 取各块 `[Start, Start+len)`，**截断到 Size**、排序并合并重叠/相邻区间 |
+| `dnsCoverage(messages, size)` | 覆盖字节数与"是否完整"——重复与重叠只计一次 |
+| `dnsMissingRanges(messages, size, max)` | 缺口列表；缺口数 > max 时返回**单段 `[0, Size)`**（= 整条重发，复用既有兜底） |
+
+**这同时修掉一个既有缺陷**：原 `complete = received >= Size` 的 `received` 是长度之和，
+重复块会把和推高 → 误判完成 → 服务端转发一个中间有洞的信封。现在 `dnsCoverage` 按区间算。
+
+**单测（8 个，全绿）**
+
+| 用例 | 断言 |
+|---|---|
+| `TestDNSCoverageComplete` | 连续块 → 200/200、无缺口 |
+| `TestDNSMissingMiddleChunk` | 缺中间块 → 恰好 `[100,200)` |
+| `TestDNSDuplicateChunkDoesNotFakeCompleteness` | **重复块不得伪造完成**（旧逻辑会误判） |
+| `TestDNSOverlappingChunks` | 重叠块覆盖 150 而非 200 |
+| `TestDNSChunkPastEndIsClamped` | 超出 Size 的块被截断，不虚增覆盖 |
+| `TestDNSMissingRangesFallbackWhenTooMany` | 5 个缺口 + max=4 → 单段 `[0,100)`；max=8 → 5 段 |
+| `TestDNSMissingRangesUnsorted` | 插入顺序无关 |
+| `TestDNSRangesEmptyChunkIgnored` | 空块被忽略 |
+
+**踩到的两个环境坑（记录）**
+
+1. `go test ./server/c2` 需要 `-tags "server go_sqlite"`（`assetsFs` 与 `sqliteClient` 都由构建标签提供）；
+2. `go-tests.sh` 在 Windows 检出后是 **CRLF**，在 WSL 里直接执行会 `bad interpreter`；
+   而 WSL 侧 `go` 又要下载 go1.27.3 工具链（无网络）。本机可行路径是**Windows Go + 上面那组标签**。
+
+**验证**：`go test -tags "server go_sqlite" ./server/c2/` → **ok（整包通过，含既有 8 个 DNS 用例）**。
