@@ -2355,3 +2355,46 @@ STUB DNS RESULT ok: type=6 id=42         ← 任务结果照常上传
 1. 首次实现只做 TXT，导致"新植入体 + 老服务端"整条失败——补 A 回退后才符合兼容矩阵。
    这说明**提案里写下的兼容条款必须落到代码与断言里**，否则只是文档。
 2. 夹具删除了已完成的 pending，使确认重问误报"整条缺失"——夹具的**状态寿命**也是语义的一部分。
+
+### 4.67 v0.21 W2：HTTP header 边界（两侧各一刀）
+
+**目标**：把 v0.20 加的"超限 WARN"从"能过"变成**边界有据**：限内必须接受、限外必须拒绝并说明原因。
+
+**夹具新增两个模式**（`tests/gzipfix/stub.go`）
+
+| 模式 | 头块总长 | 构造 |
+|---|---|---|
+| `near-limit` | **8148 B** | `X-Junk` 填 8100 字节（17 + 8 + 8100 + 2 + 19 + 2） |
+| `over-limit` | **8248 B** | `X-Junk` 填 8200 字节 |
+
+`huge-header`（32 KiB）保留为"远超上限"的代表。
+
+**实测结果**
+
+```
+near-limit:  ==> boundary case passed: 'near-limit' (8148 byte header block) was accepted (poll status 200)
+over-limit:  ==> boundary case passed: 'over-limit' (8248 byte header block) was refused with a warning
+```
+
+**断言（`http-stub-selftest.ps1` 按模式分支）**
+
+| 模式 | 断言 |
+|---|---|
+| `near-limit` | stub 发出；植入体**没有** `response headers exceed`；植入体解析出 `poll status 200` |
+| `over-limit` | 未派发任务；植入体**必须**打出 `response headers exceed` |
+
+**过程中修正了一个错误假设**
+
+第一版 `near-limit` 断言"任务必须跑通、链路不能掉"——两条都不对：
+
+1. stub 的畸形分支**只回一个固定响应就关闭连接**（其他畸形模式同理），所以掉线是夹具行为；
+2. 该响应**不带签名体**，本来就不可能派发任务。
+
+真正的"接受"证据是植入体日志里的 `[debug] http-c2: poll status 200 (0 bytes)`——它说明头被完整解析、
+状态行被认同。改断言后一次通过。
+
+**边界结论**：上限就是 8 KiB 读缓冲（`HTTP_SESSION_CONN_BUF`）。
+8148 B（余 44 B）仍被接受，8248 B 被拒并告警——**留量够用，不需要扩大预算**，
+W2 的"header 预算是否扩张"因此有了结论：**不扩张**。
+
+**门禁**：`check-all` **16 步全绿**（新增 near-limit / over-limit 两个模式到畸形循环）。
