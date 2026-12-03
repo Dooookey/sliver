@@ -2259,3 +2259,50 @@ POSIX `-Werror` 通过；`dns block retry (drop 3)` 仍绿。
    而 WSL 侧 `go` 又要下载 go1.27.3 工具链（无网络）。本机可行路径是**Windows Go + 上面那组标签**。
 
 **验证**：`go test -tags "server go_sqlite" ./server/c2/` → **ok（整包通过，含既有 8 个 DNS 用例）**。
+
+### 4.65 v0.21 A2-b：末块 TXT 应答携带缺失区间 + 完整性改按区间覆盖
+
+**协议（`protobuf/dnspb/dns.proto`，用 Makefile 同款命令重新生成）**
+
+```proto
+message MissingRange { uint32 Start = 1; uint32 Stop = 2; }
+
+message DNSMessage {
+    ... 1..6 ...
+    repeated MissingRange Missing = 7;   // 新 field number，老植入体按 proto3 忽略
+}
+```
+
+**服务端（`server/c2/dns.go`）**
+
+- `handleDataFromImplant` 增加 **TXT 分支**：返回
+  `DNSMessage{Type=MANIFEST, ID, Size, Missing=[...]}`（base64 + TXT，与 `DATA_TO_IMPLANT` 同编码），
+  并 DEBUG 记录 `msg N missing ranges: [...]`；
+- `PendingEnvelope.MissingRanges(max)`（`complete` 时返回空），上限 `maxMissingRangesInAnswer = 4`
+  （超出时 `dnsMissingRanges` 自动折叠为单段 `[0,Size)`）。
+
+**行为影响：零。** 老植入体的末块仍发 **A** 查询，走原 checksum 分支；只有改用 TXT 的新植入体
+（A3）才会看到 `Missing`。这是跨仓改动的安全边界，A2-b 单独可上线。
+
+**顺带修正既有缺陷（§5）**：`Insert` 的完整性判定从"长度之和 >= Size"改为**区间覆盖**
+（`dnsCoverage`），重复块不再把 `received` 推高而误判完成。
+
+**为此把"越界"做成显式拒绝**（原有行为是隐式的，测试 `TestAccumulateInitDataRejectsReceivedOverrun`
+依赖它）：`Insert` 现在返回 `(complete, invalid)`，`Start+len(Data) > Size` 时 `invalid=true` 且不落库：
+
+- INIT 路径 → `ErrInvalidMsg`（与既有测试契约一致）；
+- 会话路径 → `refusedErrorResp` + ERROR 日志（以前会被静默截断）。
+
+**单测（`dns_ranges_test.go` 新增 3 个，全包通过）**
+
+| 用例 | 断言 |
+|---|---|
+| `TestPendingInsertOverrunIsRefused` | 越界块 `invalid=true` 且**不写入** messages |
+| `TestPendingDuplicateDoesNotComplete` | 重复块不得完成；`received` 仍是 100 而非 200；缺口为 `[100,150)` |
+| `TestPendingMissingRangesEmptyWhenComplete` | 完整信封无缺口 |
+
+整包 `go test -tags "server go_sqlite" ./server/c2/` → **ok**（24 个用例，含既有 8 个 DNS 往返）。
+
+**踩坑记录**：`dns.go` 里的 `§` 早前被一次编码不对的写入变成 `搂`，导致精确匹配失败；
+改用"显式行号 + 先打印后替换"的方式修复，并把边界断言的写法从"找下一个 `}`"改成"按行号定位"
+（前者把 `if` 块的 `}` 误当成函数结尾，直接把文件切坏，已用 `git checkout` 回退重做）。
