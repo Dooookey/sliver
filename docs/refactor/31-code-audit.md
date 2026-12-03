@@ -2457,3 +2457,73 @@ capabilities     : inproc-clr=0 wasm-ext=0
 `option(...)` 与下一行粘成
 `... OFF)option(IMPLANT_STRIP ...)`，CMake 报 `Parse error. Expected a newline, got identifier`。
 拼接 CMake 文本时必须在两段之间显式补换行。
+
+### 4.70 v0.22 W1：Impersonate 与 create-start 服务（两个新 RPC 打通）
+
+**协议号**：从 `protobuf/sliverpb/constants.go` 的 iota 顺序数出来，并与已存在的值交叉验证
+（`MAKE_TOKEN_REQ=64`、`SERVICES_REQ=130` 都与头文件一致）：
+
+| 常量 | 值 |
+|---|---|
+| `SLIVER_MSG_IMPERSONATE_REQ` / `_IMPERSONATE` | **26 / 27** |
+| `SLIVER_MSG_START_SERVICE_REQ` / `_START_SERVICE` | **60 / 61** |
+
+**Impersonate（26）**
+
+`ImpersonateReq{Username=1}` 的语义是"切换到 make-token 缓存的令牌"，而原来的
+`sliver_make_token` 是**登录即冒充、随后 CloseHandle**——没有任何东西可供切换。所以本轮补了**令牌缓存**：
+
+- `token_cache_store()`：按小写 `domain\user` 存 `HANDLE`（8 槽，满了淘汰最旧）；
+- `sliver_impersonate_cached(username)`：按**用户部分**大小写不敏感匹配（`alice` / `CORP\alice` / `corp\alice` 均可），
+  再 `ImpersonateLoggedOnUser`；
+- `make-token` 失败时仍关闭句柄，成功则交给缓存持有；
+- 平台差异：POSIX 无等价物 → handler 返回明确的 `not supported on this platform`。
+
+**StartService（60，带 BinPath 创建）**
+
+- `sliver_service_create_start(name, bin_path, args, description)`：`OpenSCManager(CREATE_SERVICE)` →
+  `CreateServiceA(..., SERVICE_DEMAND_START, "\"bin\" args")` → `StartServiceA`；
+  已存在（`ERROR_SERVICE_EXISTS`）时 `OpenService` + `ChangeServiceConfigA` 重新指向新路径再启动；
+  可选写 `SERVICE_CONFIG_DESCRIPTION`；
+- 错误语义：`ERROR_SERVICE_ALREADY_RUNNING` 视为成功；
+- POSIX：本轮返回 unsupported（systemd 实现在 W2），handler 文案说明原因。
+
+**harness 断言（`p2Checks`，两个新标记已进断言列表）**
+
+特权路径需要真实账号/管理员，CI 里不可达，所以断言的是**任何环境都能验证的契约**：
+
+```
+P2 IMPERSONATE ok: unknown user refused with "impersonate: no cached token for 'sliver-no-such-user' (run make-token first)"
+P2 STARTSERVICE ok: empty request refused with "start-service: ServiceName and BinPath are required"
+```
+
+这两条证明的是：路由注册正确、field-1 解码正确、令牌表查询生效、字段校验生效——
+**不证明**真实冒充与实际创建服务成功。后者需要手动在特权环境验证，已在文档注明。
+
+**踩坑**
+
+1. PowerShell 单行内嵌 `\"` 转义会把整条命令解析坏（`MissingEndParenthesis`），**什么都没执行**。
+   改为一律"写脚本文件 → 执行脚本"，避开命令行引号；
+2. POSIX `services.c` 用了 `LOG_DEBUG` 却没包含 `sliver/log.h`，`-Werror` 构建才暴露；
+3. `go run` 在本机被拦截（`cannot find the file specified`，疑似杀软），开发期小工具改成
+   `go build -o` 后再执行，或直接**数源码**拿常量（本轮最终采用后者）。
+
+**门禁先红了，这是 gate 的正常工作**
+
+W1 落地后 `check-all` 直接 `FAILED: size gate`：
+
+| | 之前 | W1 之后 | 增量 |
+|---|---|---|---|
+| session | 694,272 | **697,344** | +3,072 |
+| beacon | 696,320 | **700,416** | +4,096（**超出 700,000 416 B**） |
+
+按 v0.21 定下的规矩（"任何上调都必须写明来源"）处理：
+
+1. 预算从 `check-all.ps1` 与 `size-report.ps1` 里**挪到一个文件** `tests/scripts/size-budget.json`，
+   两个脚本都读它，杜绝两处漂移；
+2. 该文件里带一张**增长台账**（v0.19 → v0.22 W1 每次的体积与来源），以后每次上调追加一行；
+3. 默认预算 **700,000 → 716,000**，理由是"W1 的令牌缓存 + 两个 handler + create-start 用了
+   3.1/4.1 KB，并为 W2（RunAs、TaskReq、SSH、POSIX 路径）预留约 15 KB"；
+4. 带重型开关的构建仍单独判定（`heavy: 900000`）。
+
+重跑门禁：`ok: size gate`，**18 步全绿**。
