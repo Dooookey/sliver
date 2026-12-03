@@ -134,3 +134,30 @@
 
 **规则**：任何现场问题，**先补一条能复现的门禁**，再改代码。改动 transport/RPC 后必须同时跑
 stub harness——主构建与被测配置的源文件集合可能不同（§4.41 的真实教训）。
+
+## 10. 本地跑 Go 单测（Windows 主机上的实际可行路径）
+
+`go-tests.sh` 是官方入口，但它在本仓库的 Windows 检出里是 **CRLF**，在 WSL 里会
+`bad interpreter: /bin/bash^M`；而 WSL 侧的 `go` 又要按 `go.mod` 的 toolchain 指令下载
+go1.27.3（沙箱里无网络）。本机实测可行的组合是：
+
+```powershell
+cd D:\GOPATH\src\C2\sliver
+$env:GOFLAGS='-mod=mod'; $env:GOPROXY='off'
+go test -tags "server go_sqlite" ./server/c2/
+```
+
+两个标签各自解决一类未定义符号：
+
+| 标签 | 缺失时的报错 | 提供者 |
+|---|---|---|
+| `server` | `undefined: assetsFs` | `server/assets/assets_windows_amd64.go`（`//go:build server && !sliver_lint`） |
+| `go_sqlite` | `undefined: sqliteClient` | `server/db/sql-go.go`（`//go:build go_sqlite`） |
+
+若必须走 `go-tests.sh`：
+
+```bash
+tr -d '\r' < go-tests.sh > /tmp/go-tests.sh && bash /tmp/go-tests.sh --unit-only
+```
+
+（需要 WSL 侧能取到 `go.mod` 指定的工具链。）
