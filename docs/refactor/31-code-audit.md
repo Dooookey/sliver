@@ -2398,3 +2398,62 @@ over-limit:  ==> boundary case passed: 'over-limit' (8248 byte header block) was
 W2 的"header 预算是否扩张"因此有了结论：**不扩张**。
 
 **门禁**：`check-all` **16 步全绿**（新增 near-limit / over-limit 两个模式到畸形循环）。
+
+### 4.69 v0.22 W0：体积预算与按能力编译开关
+
+**为什么先做**：功能点排期（`48-plan-capabilities.md`）里有两项结构性增长——WASM 运行时
+（+50～100 KB）与进程内 CLR——而默认构建距 700,000 预算只剩个位数 KB。不先立规矩，
+后面每一波都会被 `size gate` 打断。
+
+**CMake 开关**（`cmake/SliverOptions.cmake`）
+
+```cmake
+option(SLIVER_ENABLE_INPROC_CLR "In-process .NET execution (ICorRuntimeHost)" OFF)
+option(SLIVER_ENABLE_WASM_EXT   "WASM runtime for Sliver extensions"          OFF)
+```
+
+两者都以 `0/1` 定义传给 `sliver_core`（`target_compile_definitions(... PUBLIC ...)`），
+所以代码里可以统一用 `#if SLIVER_ENABLE_WASM_EXT`；配置时打印一行：
+
+```
+-- capability gates: INPROC_CLR=0 WASM_EXT=0
+```
+
+并按能力区分预算：默认构建仍是 **700,000**；带开关的构建由 `size-report.ps1` 用 **900,000** 判定。
+
+**size-report 扩展**
+
+```powershell
+tests/scripts/size-report.ps1                      # 默认：<= 700,000
+tests/scripts/size-report.ps1 -EnableWasm          # 带 wasm：<= 900,000
+tests/scripts/size-report.ps1 -EnableClr           # 带 CLR：<= 900,000
+```
+
+报告头会打印生效的门（`gates: none | wasm-ext | wasm-ext, inproc-clr`），避免
+"以为开了其实没开"。
+
+**实测**
+
+| 变体 | session | beacon | 预算 | 结果 |
+|---|---|---|---|---|
+| 默认 `gates: none` | 694,272 | 696,320 | 700,000 | ok |
+| `gates: wasm-ext` | 694,272 | 696,320 | 900,000 | ok |
+
+两档体积目前相同，因为还没有代码使用这两个宏——这正是 W0 的预期：
+**先把门立起来并让"开/关"都可构建、可测量**，功能在 W1..W6 里逐波接上。
+
+**运行期可见性**：`print_banner()` 增加一行
+
+```
+capabilities     : inproc-clr=0 wasm-ext=0
+```
+
+它只在 `IMPLANT_DEBUG_LOG=ON` 时编译进去，且需要有效的注入配置才会执行到启动横幅——
+本轮用 `dev.json` 直接跑会先因为"缺少签名材料"退出，所以**该行尚未在运行期验证**；
+等第一个重型功能（W5）落地、门禁里出现 wasm 构建时再补断言。
+配置期的 `capability gates:` 行是当前可验证的权威证据。
+
+**踩坑**：PowerShell here-string 结尾**不带换行**，用 `$add + $anchor` 拼接会把
+`option(...)` 与下一行粘成
+`... OFF)option(IMPLANT_STRIP ...)`，CMake 报 `Parse error. Expected a newline, got identifier`。
+拼接 CMake 文本时必须在两段之间显式补换行。
