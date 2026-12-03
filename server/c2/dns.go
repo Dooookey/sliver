@@ -1017,6 +1017,37 @@ func (s *SliverDNSServer) handleDataFromImplant(_ string, dnsSession *DNSSession
 				A:   respBuf,
 			}
 			resp.Answer = append(resp.Answer, a)
+		case dns.TypeTXT:
+			/* v0.21: the implant asks its LAST upstream chunk as TXT so it can learn which
+			 * ranges never arrived (docs/refactor/46). Older implants keep asking with A and
+			 * never see this answer, so the addition is invisible to them. */
+			missing := pending.MissingRanges(maxMissingRangesInAnswer)
+			ranges := make([]*dnspb.MissingRange, 0, len(missing))
+			for _, r := range missing {
+				ranges = append(ranges, &dnspb.MissingRange{Start: r.Start, Stop: r.Stop})
+			}
+			respData, _ := proto.Marshal(&dnspb.DNSMessage{
+				Type:    dnspb.DNSMessageType_MANIFEST,
+				ID:      msg.ID,
+				Size:    pending.Size,
+				Missing: ranges,
+			})
+			rawTxt, _ := implantBase64.Encode(respData)
+			respTxt := string(rawTxt)
+			txts := []string{}
+			for start, stop := 0, 0; stop < len(respTxt); start = stop {
+				stop += s.MaxTXTLength
+				if len(respTxt) < stop {
+					stop = len(respTxt)
+				}
+				txts = append(txts, respTxt[start:stop])
+			}
+			resp.Authoritative = true
+			resp.Answer = append(resp.Answer, &dns.TXT{
+				Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: s.TTL},
+				Txt: txts,
+			})
+			dnsLog.Debugf("[from implant] msg %d missing ranges: %v", msg.ID, missing)
 		}
 	}
 	return resp

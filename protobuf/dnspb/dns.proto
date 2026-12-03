@@ -19,6 +19,14 @@ enum DNSMessageType {
     NOTE: DNS is very space sensitive so certain fields are re-purposed
     depending on the DNSMessageType.
 */
+/* A byte range that never arrived (v0.21). The server computes it from the chunks it has
+   and returns it in the last chunk's TXT answer, so the implant can resend just those
+   ranges instead of the whole envelope. */
+message MissingRange {
+    uint32 Start = 1;
+    uint32 Stop = 2;
+}
+
 message DNSMessage {
     DNSMessageType Type = 1;
     uint32 ID = 2; // 8 bit message id + 24 bit dns session ID
@@ -26,4 +34,7 @@ message DNSMessage {
     uint32 Stop = 4; // Bytes stop at
     uint32 Size = 5; // Total size
     bytes Data = 6; // Actual data
+    // v0.21: only used in the answer to the implant's last upstream chunk (Type = MANIFEST).
+    // A new field number, so older implants skip it and older servers never send it.
+    repeated MissingRange Missing = 7;
 }

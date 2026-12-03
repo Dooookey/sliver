@@ -100,3 +100,17 @@ func dnsMissingRanges(messages map[uint32][]byte, size uint32, max int) []dnsRan
 	}
 	return gaps
 }
+// maxMissingRangesInAnswer caps how many ranges fit in one TXT answer (~180 usable bytes,
+// 2 varints per range). Beyond that the answer collapses to [0, Size), which the implant
+// already understands as "resend the whole envelope".
+const maxMissingRangesInAnswer = 4
+
+// MissingRanges reports the gaps of the pending envelope, at most max entries.
+func (p *PendingEnvelope) MissingRanges(max int) []dnsRange {
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
+	if p.complete {
+		return nil
+	}
+	return dnsMissingRanges(p.messages, p.Size, max)
+}
