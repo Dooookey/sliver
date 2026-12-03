@@ -2306,3 +2306,52 @@ message DNSMessage {
 **踩坑记录**：`dns.go` 里的 `§` 早前被一次编码不对的写入变成 `搂`，导致精确匹配失败；
 改用"显式行号 + 先打印后替换"的方式修复，并把边界断言的写法从"找下一个 `}`"改成"按行号定位"
 （前者把 `if` 块的 `}` 误当成函数结尾，直接把文件切坏，已用 `git checkout` 回退重做）。
+
+### 4.66 v0.21 A3/A4/A5：上游缺块报告端到端打通（进入发版门禁）
+
+**植入体（A3）**
+
+- 末块对**上游载荷**改发 **TXT**（`qtype=16`），解析应答里的 `Missing`；
+- `dns_proto.c` 新增字段 7 解码（每段一条内嵌消息，**最多 4 段**，越界不写）；
+- 收到缺失区间 → `dns_resend_range()` **只补这些区间** → 再问一次末块确认，**最多 2 轮**；
+- **兼容回退**：TXT 无应答即视为"老服务端"，退回原来的 **A 查询**（日志
+  `no TXT answer for the final chunk, falling back to A`）——这正是提案 §3 兼容矩阵要求的；
+- TXT 应答为空/解析失败 → 视为已确认，**不**触发整条重发。
+
+**夹具（A4）**
+
+- stub 记录**区间**（`parts map[start][]byte`），`got` 改由区间求和（与 A2 的服务端修正一致）；
+- `STUB_DROP_UPSTREAM_BLOCK=<start,...>`：**只吞掉每个 Start 的第一次**上传（不落库、不应答），
+  模拟传输中丢失；补发的那次正常接收；
+- 已完成信封**保留状态**并打 `done` 标记：否则植入体的确认重问会看到"全新空状态"，
+  误报整条缺失（本轮就踩了这个坑）。
+
+**门禁（A5）**
+
+`check-all.ps1` 新增第 10 步 `dns upstream missing-range repair`，断言：
+
+| 断言 | 结果 |
+|---|---|
+| stub 吞掉了首个上游块（`DROP UPSTREAM: start=0`） | ok |
+| stub 报告了缺失区间（`STUB DNS MISSING:`） | ok |
+| 植入体按报告补发（`server reports 1 missing range(s)`） | ok |
+| **没有**退化成整条重发（不得出现 `failed, resending the whole envelope`） | ok |
+| 修复后任务结果仍然上传（`STUB DNS RESULT ok`） | ok |
+
+**实测证据**
+
+```
+STUB DNS DROP UPSTREAM: start=0 (ignored, not stored)
+STUB DNS MISSING: id=19453745 ranges=[{0 132}]
+[warn ] dns: server reports 1 missing range(s) (round 1/2), re-sending them
+STUB DNS ENVELOPE ok: type=1 id=0        ← 补发后信封完成
+STUB DNS RESULT ok: type=6 id=42         ← 任务结果照常上传
+```
+
+**门禁**：`check-all` **14 步全绿**；三平台 `ctest` 14/14；POSIX `-Werror` 通过。
+
+**本轮两个踩坑**
+
+1. 首次实现只做 TXT，导致"新植入体 + 老服务端"整条失败——补 A 回退后才符合兼容矩阵。
+   这说明**提案里写下的兼容条款必须落到代码与断言里**，否则只是文档。
+2. 夹具删除了已完成的 pending，使确认重问误报"整条缺失"——夹具的**状态寿命**也是语义的一部分。
