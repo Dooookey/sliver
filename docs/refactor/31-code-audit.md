@@ -2527,3 +2527,49 @@ W1 落地后 `check-all` 直接 `FAILED: size gate`：
 4. 带重型开关的构建仍单独判定（`heavy: 900000`）。
 
 重跑门禁：`ok: size gate`，**18 步全绿**。
+
+### 4.71 v0.22 W2：RunAs 与 TaskReq（远程注入原语）+ POSIX systemd
+
+**协议号**：`MsgRunAsReq=28 / MsgRunAs=29`；`MsgTaskReq=2`（响应同号 2，与 `EXECUTE_REQ` 一致）。
+
+**先纠正一个语义**：清单里的 `TaskReq` **不是计划任务**，而是 Sliver 的
+`TaskReq{Encoder, RWXPages, Pid, Data}` —— **把 shellcode 注入指定进程**（服务端 `rpc-msf.go` 用它
+对接 metasploit）。本树里没有任何"计划任务"RPC，所以按注入实现，并把"计划任务"从本版范围划掉。
+
+**新增共享原语（W4 的 Migrate 会直接复用）**
+
+| 文件 | 内容 |
+|---|---|
+| `include/sliver/inject.h` + `src/platform/{win32,posix}/inject.c` | `sliver_inject_shellcode(pid, data, len, rwx)`：`OpenProcess` → `VirtualAllocEx`（RWX 或 RW）→ `WriteProcessMemory` → 非 RWX 时 `VirtualProtectEx(RX)` → `CreateRemoteThread`；失败路径回收内存 |
+| `include/sliver/runas.h` + `src/platform/{win32,posix}/runas.c` | `sliver_run_as(...)`：`CreateProcessWithLogonW`（**只有宽字符版**，全部走 `MultiByteToWideChar`）+ 临时文件合并 stdout/stderr + 60 s 上限 + 清理 |
+
+**handler**
+
+- `RUNAS(28→29)`：解码 1..7（`Username/ProcessName/Args/Domain/Password/HideWindow/NetOnly`），
+  输出放进 `RunAs{Output=1}`；
+- `TASK(2→2)`：解码 `Encoder/RWXPages/Pid/Data`，`Encoder=="gzip"` 时先
+  `sliver_gzip_decompress(..., 8 MiB 上限)` 再注入。
+
+**POSIX**
+
+- `RunAs`/`Task`：明确的 `not implemented on this platform`（无等价原语）；
+- **服务创建（G2.2）**：写 `/etc/systemd/system/<name>.service`（`Type=simple`、`Restart=no`、
+  `ExecStart=<bin> <args>`）→ `systemctl daemon-reload` → `systemctl enable --now`；
+  `systemctl` 不存在时直接失败并记日志（容器/BSD 环境）。
+
+**harness（两个新标记已进断言列表）**
+
+```
+P2 RUNAS ok: empty request refused with "runas: Username and ProcessName are required"
+P2 TASK ok: empty request refused with "task: Pid and Data are required"
+```
+
+同样只证明路由/解码/字段校验；**真实注入与真实换用户需要特权环境手动验证**。
+
+**踩坑**
+
+1. `CreateProcessWithLogonW` **没有 ANSI 版本**，直接传 `char*` 会得到 C4133 警告并按垃圾指针执行——
+   必须 `MultiByteToWideChar` 转 `wchar_t`；
+2. `dispatch.c` 新增调用后忘了加 `runas.h/inject.h/crypto.h` 三个 include，MSVC 只给 **C4013
+   （隐式声明）警告**、照样链接——这类"能编过但调用约定可疑"的问题必须在 `-Werror` / POSIX 构建里抓；
+3. `sliver_gzip_decompress` 有**第五个参数**（解压上限），少传一个参数是硬错误，补 `8 MiB`。
