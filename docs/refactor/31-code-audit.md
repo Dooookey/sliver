@@ -2634,3 +2634,43 @@ P2 MIGRATE ok: empty request refused with "migrate: Pid and Data are required"
 ```
 
 同样只覆盖路由/解码/字段校验；**真实注入到目标进程需要目标环境手动验证**。
+
+### 4.74 v0.22 W5a：扩展注册表 + 列表 + 调用桩（G4.1/G4.2）
+
+**预算**：按指示默认 **800,000 → 1,000,000**（台账续记）。
+
+**协议号**：`REGISTER_EXTENSION_REQ=90`、`CALL_EXTENSION_REQ=91`、`LIST_EXTENSIONS_REQ=92`
+（应答同号；服务端常量里没有独立的 `MsgRegisterExtension`/`MsgCallExtension`/`MsgListExtensions`）。
+
+**G4.1 注册表**：`<TEMP>/sliver-ext/` 下一个扩展一个 `<name>.wasm` + 纯文本 `index.txt`。
+
+| 决定 | 理由 |
+|---|---|
+| 只用 `stdio` + 路径拼接，不扫目录 | 避免 `opendir` 与 `FindFirstFile` 的平台分叉 |
+| 名字校验：非空、≤96、只允许字母数字 `_` `-` | 名字会**变成文件名**，必须拒绝 `.` `/` `\` `:` 空格 |
+| 重复注册覆盖文件、不重复写索引 | 幂等，便于重装同版本 |
+| 列表读索引；空注册表不是错误 | 客户端不该因为"没装扩展"看到错误 |
+
+**G4.2 调用桩**：不挂运行时，但**按构建给出准确原因**，绝不让客户端等到超时：
+
+```
+SLIVER_ENABLE_WASM_EXT=0 -> call-extension: this build has no extension runtime (SLIVER_ENABLE_WASM_EXT=OFF)
+SLIVER_ENABLE_WASM_EXT=1 -> call-extension: built with wasm support but the runtime is not wired up yet (W5b)
+```
+
+**harness（三条断言，全部通过）**
+
+```
+P2 EXTENSIONS ok: register refused with "register-extension: Name is required (letters, digits, _ and -, no dots)"
+P2 EXTENSIONS ok: list answered (2 bytes)
+P2 EXTENSIONS ok: call answered with "call-extension: this build has no extension runtime (SLIVER_ENABLE_WASM_EXT=OFF)"
+```
+
+**明确未完成：G4.3/G4.4（wasm 运行时 + ABI 双端比对）**
+
+不在本次提交内。需要先 **vendor wasm3**（约 60 KB 源码）并把它纳入 `size-report` 的
+heavy 预算（1 MB 已经给 W5 留了空间，但接入后要重新测量）。留作 **W5b**，且必须在
+`SLIVER_ENABLE_WASM_EXT=ON` 的构建里做，默认产物不受影响。
+
+**踩坑**：`mkdir` 在 MSVC 下是 C4996 弃用（应 `_mkdir`）；POSIX 侧需要 `<sys/stat.h>`，
+Windows 侧需要 `<direct.h>`——都按平台分开包含。
