@@ -2573,3 +2573,39 @@ P2 TASK ok: empty request refused with "task: Pid and Data are required"
 2. `dispatch.c` 新增调用后忘了加 `runas.h/inject.h/crypto.h` 三个 include，MSVC 只给 **C4013
    （隐式声明）警告**、照样链接——这类"能编过但调用约定可疑"的问题必须在 `-Werror` / POSIX 构建里抓；
 3. `sliver_gzip_decompress` 有**第五个参数**（解压上限），少传一个参数是硬错误，补 `8 MiB`。
+
+### 4.72 v0.22 W3：进程外 execute-assembly 与 Sideload
+
+**预算**：按指示默认预算 **716,000 → 800,000**（台账已记：W1 +4.1 KB、W2 +10.2 KB、W3 待测，
+裁剪仍挂账）。
+
+**协议号**：`INVOKE_EXECUTE_ASSEMBLY_REQ=34 / EXECUTE_ASSEMBLY=36`；`SIDELOAD_REQ=38 / SIDELOAD=39`。
+
+**实现选择：两条都走"进程外"**
+
+| 能力 | 做法 |
+|---|---|
+| execute-assembly | 把 `Data` 写临时文件 → `powershell -NoProfile -Command "[Reflection.Assembly]::LoadFile(...); EntryPoint.Invoke(...)"` → 捕获 stdout/stderr 放进 `ExecuteAssembly{Output=1}` |
+| sideload | 写临时 DLL → `rundll32.exe <dll>,<EntryPoint>` → 捕获输出放进 `Sideload{Result=1}` |
+
+进程内 CLR（`SLIVER_ENABLE_INPROC_CLR`）留到 W6，这样默认产物不会因为 CLR hosting 变大。
+
+**关键约束：`dispatch.c` 不许引入 `windows.h`**
+
+第一版用 `GetTempPathA`/`DWORD` 取临时目录，直接编译失败（`DWORD 未声明`）。dispatch.c 是**跨平台
+RPC 层**，正确做法是从环境变量取目录：
+
+- Windows：`TEMP` → `TMP` → `.\`
+- 其他：`TMPDIR` → `/tmp/`
+
+**POSIX**：sideload 明确 `not implemented on this platform`（没有可信的 `LoadLibrary` 等价物）；
+execute-assembly 尝试 `pwsh`，宿主不存在时返回 `could not start the .NET host`。
+
+**harness（两个新标记已进断言列表）**
+
+```
+P2 EXECASSEMBLY ok: empty request refused with "execute-assembly: Data is required"
+P2 SIDELOAD ok: empty request refused with "sideload: Data is required"
+```
+
+同样只证明路由/解码/字段校验；**真实加载 .NET 程序集与真实 rundll32 调用需要目标环境验证**。
