@@ -2788,3 +2788,46 @@ while ((Test-PortBusy $port $proto) -and $waited -lt 5000) { Start-Sleep -Millis
 
 **B1 + B2 + B3 合起来的效果**：下次若再红，我们有**日志**、有**端口状态**、有**确切的步骤名**，
 不必再靠"再跑一次看看"。
+
+### 4.78 v0.23 C：体积——测量后的决定（不是猜测）
+
+计划里 C 组给了四条手段与一个回退条款。执行结果如下。
+
+**C1 mbedTLS 再裁：没有空间**
+
+`cmake/sliver_mbedtls_config.h` 已经裁到激进程度：TLS 1.2、DTLS、块密码（DES/Blowfish/Camellia/ARIA/XTS）、
+CBC/CFB/OFB、PKCS7/12/5、X.509 写、PEM 写、自测、错误串、FS_IO、NET_C、DEBUG_C **全部已 `#undef`**。
+
+唯一的大块可裁项是**曲线表**（`ecp_curves.obj` 127 KB），但 `server/certs/certs.go` 显示服务端证书
+可能是：
+
+```go
+curves = []elliptic.Curve{elliptic.P256()}                      // 默认
+curves = []elliptic.Curve{elliptic.P521(), elliptic.P384(), elliptic.P256()}  // 指定大key时
+case *rsa.PrivateKey: ...                                       // --rsa 时
+```
+
+**裁曲线会让使用 P-384/P-521 或 RSA 证书的部署直接连不上**，而这恰恰是本环境无法验证的场景。
+不做。
+
+**C2 编码器编译期裁剪：对默认构建无效**
+
+`SLIVER_HTTP_ENCODER` 默认是 `AUTO`，运行时按注入配置挑编码器 → 默认构建必须保留全部编码器。
+只有"钉死编码器"的构建才受益，而那不是发版产物。
+
+**C3/C4 编译器标志与文案去重：收益小、噪声大**，本轮不做。
+
+**C 的结论：按计划回退条款执行——预算从 1,000,000 收紧到 760,000**
+
+| | 数值 |
+|---|---|
+| 当前默认产物 | 720,384 / 722,944 |
+| 新预算 | **760,000**（余量 ≈ 37 KB） |
+| 重型开关构建 | 900,000（wasm 若落地会用它） |
+
+这是**收紧**而不是放宽：1 MB 是三次上调的终点，760,000 把可挥霍空间从 277 KB 压到 37 KB，
+同时保留"未来小改动不会被门禁误伤"的余量。
+
+**测量依据（obj 体积 top）**：`psa_crypto` 149.9 KB、`ecp_curves` 127 KB、`monocypher` 122.5 KB、
+`dispatch` 111.4 KB、`proto` 83.1 KB。其中三个是 mbedTLS（TLS 1.3 依赖 PSA，无法去），
+`monocypher` 是信封 AEAD，`dispatch`/`proto` 是我们自己的 RPC 面（v0.22 新增 11 个 handler 的直接代价）。
