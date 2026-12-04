@@ -2716,3 +2716,42 @@ P2 SSH ok: password auth refused with "ssh: password authentication needs sshpas
 （W3 的进程外路径已覆盖常见场景）。留作 W6b，在开关内实现并单独测体积。
 
 **体积**：session 720,384 / beacon 722,944（+1.5/+1.0 KB），台账已续记。
+
+### 4.76 v0.23 B1 + A1：失败转储与 wasm ABI 清单
+
+**B1 失败转储（已验证，不是"写了就算"）**
+
+`check-all.ps1` 的 `Step` 现在在每一步失败时调用 `Save-FailureArtifacts`：
+
+- 把 `build/`、`build/stub-implant/`、`build/live-smoke/_shared/root/logs/` 下最近 30 分钟的
+  `*.log` / `*.err` / `*.out` / `transcript.txt` 复制到 `build/fail-<step>/`；
+- 写一个 `FAILED.txt`（step / exit / time / 文件数），即使什么都没复制到也能看出是哪一步；
+- 打印目录路径，便于粘贴进问题记录。
+
+**验证方式**：用 `-MaxBytes 1000` 制造一次**确定性**的 size gate 失败，实测输出
+
+```
+FAILED: size gate (exit 1)
+artifacts: D:\GOPATH\src\C2\sliver\implant-cpp\build\fail-size-gate (12 file(s))
+```
+
+`FAILED.txt` 内容为 `step/exit/time/files` ✓。测试目录已清理。
+
+**A1 wasm ABI 清单：一个改变估算的发现**
+
+读参考实现 `implant/sliver/extension/wasm.go` 后确认：**扩展不是自定义宿主函数，而是纯 WASI 模块**。
+
+| 事实 | 出处 |
+|---|---|
+| 只实例化 `wasi_snapshot_preview1` | `wasm.go:125` |
+| 执行 = `InstantiateModule`，即跑 `_start` | `wasm.go:76` |
+| argv 为 `["wasi"] + args` | `wasm.go:74` |
+| stdio 接 `io.Pipe`，文件系统经 `WithFS` 作 preopen | `wasm.go:118-122` |
+| 非零退出码是**正常结果**（写 `exit_code: N` 后返回） | `wasm.go:79-84` |
+
+**后果（必须写进实现与发行说明）**：`CallExtensionReq.Export` 在 WASI 模型下**没有对应物**——
+扩展的入口就是 `_start`，`Args` 变成 argv，没有导出函数可调。
+
+C 侧真正要做的是**WASI 子集**（`args_sizes_get/args_get`、`fd_write`、`proc_exit`、
+`environ_*` 必做；`fd_read`/`path_open`/`random_get` 按需），估算因此从 1.5 d 调整为 **2.5 d**。
+详见 `51-wasm-abi.md`。
