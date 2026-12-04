@@ -2674,3 +2674,45 @@ heavy 预算（1 MB 已经给 W5 留了空间，但接入后要重新测量）�
 
 **踩坑**：`mkdir` 在 MSVC 下是 C4996 弃用（应 `_mkdir`）；POSIX 侧需要 `<sys/stat.h>`，
 Windows 侧需要 `<direct.h>`——都按平台分开包含。
+
+### 4.75 v0.22 W6a：SSHCommand（调用系统 ssh）
+
+**协议**：`SSHCommandReq{Username=1, Hostname=2, Port=3, Command=4, Password=5, PrivKey=6, ...}`
+→ `SSHCommand{StdOut=1, StdErr=2}`，消息号 **86 → 86**。
+
+**实现选择：不内嵌 SSH 协议栈**
+
+驱动系统 `ssh`（Windows 10+ 自带，POSIX 必有），理由与 `execute-assembly` 一致：体积小、
+行为与操作者自己的客户端一致。固定参数：
+
+```
+-o StrictHostKeyChecking=no -o BatchMode=yes -p <port> [-i <temp key>] user@host <command>
+```
+
+`BatchMode=yes` 很关键：没有它，密码/口令提示会让会话**卡在等待输入**上直到超时。
+
+**密码与密钥**
+
+- `PrivKey` → 写临时文件（`<TEMP>/sl-ssh-<ms>.key`）→ `-i`，调用后**立即删除**；
+- `Password` 且无 `PrivKey` → 明确拒绝：
+  `ssh: password authentication needs sshpass, which this implant does not bundle; use PrivKey instead`
+  （ssh 无法非交互喂密码，不带 `sshpass` 就只能挂住——宁可报错也不要挂）。
+
+**输出**：stdout → `StdOut(1)`，stderr → `StdErr(2)`，两者都走既有 `sliver_proc_exec` 捕获管线。
+
+**POSIX**：同一实现（只是可执行名从 `ssh.exe` 换成 `ssh`），所以本项**没有**平台分叉，
+`-Werror` 一次通过。
+
+**harness（两条，均通过）**
+
+```
+P2 SSH ok: empty request refused with "ssh: Hostname and Command are required"
+P2 SSH ok: password auth refused with "ssh: password authentication needs sshpass, which this implant does not bundle; use PrivKey instead"
+```
+
+**明确未完成：进程内 CLR（`SLIVER_ENABLE_INPROC_CLR`）→ W6b**
+
+需要 `ICorRuntimeHost` 的 COM vtable 手工声明与 `_AppDomain.Load` 调用，且默认构建不受益
+（W3 的进程外路径已覆盖常见场景）。留作 W6b，在开关内实现并单独测体积。
+
+**体积**：session 720,384 / beacon 722,944（+1.5/+1.0 KB），台账已续记。
