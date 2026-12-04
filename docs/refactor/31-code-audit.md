@@ -2755,3 +2755,36 @@ artifacts: D:\GOPATH\src\C2\sliver\implant-cpp\build\fail-size-gate (12 file(s))
 C 侧真正要做的是**WASI 子集**（`args_sizes_get/args_get`、`fd_write`、`proc_exit`、
 `environ_*` 必做；`fd_read`/`path_open`/`random_get` 按需），估算因此从 1.5 d 调整为 **2.5 d**。
 详见 `51-wasm-abi.md`。
+
+### 4.77 v0.23 B2/B3：dns-stub flake 的诚实结论 + 端口等待加固
+
+**B2 实验结果：单跑 20 次，0 失败。**
+
+```
+run 1..20 port 17301..17320 exit 0
+failures=0
+```
+
+**结论（不含糊）**：这个 flake **在单跑条件下无法复现**。但那一次真实失败是发生在**整套门禁**里
+（前后步骤相邻），所以最可能的原因是**步骤之间的端口/进程残留**，而不是 DNS 逻辑本身。
+换句话说：20 次全绿**不能**证明"没有竞态"，只能证明"不是必然失败"。
+
+**B3 加固：把"警告"改成"等待"**
+
+原来的 `Assert-PortFree` 只在端口被占用时打一行 WARN，然后照样往下跑——这解释不了失败，
+也救不了失败。现在改成：
+
+```powershell
+while ((Test-PortBusy $port $proto) -and $waited -lt 5000) { Start-Sleep -Milliseconds 250; ... }
+```
+
+- 上一步的 helper 在 `Step` 开头被杀掉，但 socket 消失需要时间；这个窗口是最可能的成因，
+  所以**等它**（最多 5 s）而不是只提示；
+- 真等不到才打 WARN（附等待毫秒数），并且仍然继续——门禁不该因为端口残留而永久阻塞；
+- 成功等到会打印 `port N/udp freed after X ms`（暗色，正常情况不打扰）。
+
+**为什么这不是"掩盖问题"**：等待没有改变任何断言。如果 DNS 逻辑真有竞态，20 次单跑 + 加固后的
+整套门禁仍会红，而 B1 的转储会把那次失败的全部日志留在 `build/fail-<step>/`。
+
+**B1 + B2 + B3 合起来的效果**：下次若再红，我们有**日志**、有**端口状态**、有**确切的步骤名**，
+不必再靠"再跑一次看看"。
