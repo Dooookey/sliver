@@ -2609,3 +2609,28 @@ P2 SIDELOAD ok: empty request refused with "sideload: Data is required"
 ```
 
 同样只证明路由/解码/字段校验；**真实加载 .NET 程序集与真实 rundll32 调用需要目标环境验证**。
+
+### 4.73 v0.22 W4：Migrate（复用 W2 的注入原语）
+
+**协议**：`InvokeMigrateReq{ Pid=1, Data=2, ProcName=3 }` → `Migrate{ Success=1, Pid=2 }`，
+消息号 **37 → 37**（服务端常量里没有独立的 `MsgMigrate`，参考实现同号应答）。
+
+**实现**：解码 `Pid`/`Data` → `sliver_inject_shellcode(pid, data, len, rwx=1)`（W2 建的原语，
+正好复用）→ 回 `Migrate{Success=true, Pid}`。
+
+**会话语义：有意不自杀**
+
+按排期"迁移 = 新会话"，但本轮**没有**在注入成功后终止自己，理由是：
+旧会话是当前**唯一**的链路，若注入的 payload 起不来而我们已退出，就彻底失联。
+把"杀旧会话"留给服务端（它在新会话注册后能判断），是本版更安全的选择。
+文档里把它记为**有意偏差**，不是遗漏；若将来要改成自杀式迁移，应做成配置开关。
+
+**POSIX**：`migrate: not implemented on this platform`（没有等价原语）。
+
+**harness**
+
+```
+P2 MIGRATE ok: empty request refused with "migrate: Pid and Data are required"
+```
+
+同样只覆盖路由/解码/字段校验；**真实注入到目标进程需要目标环境手动验证**。
