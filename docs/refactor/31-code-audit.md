@@ -3336,3 +3336,25 @@ record: next=3 ino=0 namlen=5 type=4 name="a.txt"
    遇到模块层错误，先用 wazero 校验模块比在 C 侧猜快得多。
 2. **`file_count` 传 NULL**：测试里给 `NULL` 表示"没有条目"，于是只有目录被列出、文件消失。
    同一类问题的第二次（第一次在 §4.89）。
+
+### 4.93 v0.26 W4：退役进程内 CLR 开关
+
+`SLIVER_ENABLE_INPROC_CLR` 自 v0.22 起就是个**永远 OFF 的开关**：本机 SDK 无 `mscoree.h`、
+手写 COM vtable 顺序敏感且崩溃而非编译错误、输出捕获需重定向进程级 std 句柄（与植入体自身
+日志线程冲突）。三份文档（§4.86、§4.88、v0.24 发行说明）都记过"延期"，但开关一直留着。
+
+本版**移除选项本身**：
+
+```
+-- capability gates: INPROC_CLR=0 (not implemented, retired in v0.26) WASM_EXT=1
+```
+
+- `SLIVER_ENABLE_INPROC_CLR` 宏保留为常量 `0`，`#if` 用法不受影响；
+- `cmake/SliverOptions.cmake` 里的 `option(...)` 删除——**不能再翻一个不存在的开关**。
+
+**为什么这是"去负债"而不是"砍功能"**：一个永远为 OFF 的开关会让人反复调研同一个不可能项
+（本项目已经调研了三次）。要真做，前提是拿到 `mscoree.h` 或接受 COM 风险，那是独立工作，
+与"留个开关"无关。
+
+**顺带**：体积重型预算 880,000 → **950,000**，理由写进台账（功能优先，尺寸后期再排）。
+wasm 构建当前 **869,888 / 872,960**。
