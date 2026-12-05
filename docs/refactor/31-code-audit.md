@@ -3256,3 +3256,37 @@ ok   spin: a normal module still runs afterwards
 
 **代价**：wasm 构建 **866,816 / 869,376**（+48 KB），预算 880,000，余量仅 **~11 KB**。
 下一次给 wasm 加功能前必须先议定预算。
+
+### 4.91 v0.26 W1+W3：预算可配、宿主侧上限、未支持字段显式拒绝
+
+**W1 预算可配**
+
+`SLIVER_EXT_OP_BUDGET` 覆盖编译期默认（40M 指令），错误信息报告**实际使用**的值：
+
+```
+budget override: rc=-1 err=extension exceeded its instruction budget (1000 ops) and was stopped
+ok   budget override: the message reports 1000 ops
+```
+
+**W1 宿主侧上限**（op 预算数不到宿主函数里的工作量）
+
+| 上限 | 值 | 超限行为 |
+|---|---|---|
+| 单次 `fd_read` 复制 | 1 MiB | 部分读（WASI 正常语义），模块可再次请求 |
+| 单个 memfs 条目 | 4 MiB | `ENOSPC` |
+| `Args`（field 3） | 64 KiB | 明确错误 |
+
+`Args` 的检查放在**跳过该字段的那一刻**——第一次我把它加在"要执行模块"的位置，编译直接报
+`args_len` 未声明，因为**该字段根本没被保存**（只 skip）。这类"我以为在读、其实在读空气"的
+假设，靠编译错误才发现。
+
+**W3 未支持字段显式拒绝**
+
+`Export`(4)、`BOFData`(5)、`IsBOF`(6)、`WantBOFOutputs`(7) 现在**拒绝而不是忽略**：
+
+```
+P2 EXT-REJECT ok: IsBOF refused with "call-extension: WASI modules have no export/BOF concept
+(IsBOF and WantBOFOutputs are not supported)"
+```
+
+这条断言在**默认构建**里也跑（拒绝逻辑与门无关），所以 21 步门禁本身就覆盖了它。
