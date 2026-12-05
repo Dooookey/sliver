@@ -3358,3 +3358,34 @@ record: next=3 ino=0 namlen=5 type=4 name="a.txt"
 
 **顺带**：体积重型预算 880,000 → **950,000**，理由写进台账（功能优先，尺寸后期再排）。
 wasm 构建当前 **869,888 / 872,960**。
+
+### 4.94 v0.27 时间预算：看门狗只置标志，中止仍在执行线程
+
+**缺口**：op 预算只数指令，管不住"指令很少但很慢"的模块（例如一次宿主调用搬大块数据、
+或模块本身在等待）。
+
+**做法**（关键约束：wasm3 单线程、不能用 `TerminateThread`）：
+
+```
+看门狗线程  ──→  置 ctx->time_exceeded = 1        （只写一个 volatile int）
+执行线程    ──→  op 钩子看到标志 → 返回 0 → trap    （中止发生在正确的线程上）
+```
+
+- 看门狗**从不接触** wasm3 的任何状态，因此没有跨线程竞争；
+- 中止由已有的三处钩子完成（`debugOp` / `jumpOp` / `Op(Loop)`），资源由原路径正常释放；
+- 默认 **5000 ms**，`SLIVER_EXT_TIME_BUDGET_MS` 覆盖，**0 表示关闭**。
+
+**验证**
+
+```
+time budget: rc=-1 err=extension exceeded its time budget (50 ms) and was stopped
+ok   time budget: the error names the time bound
+ok   time budget: the message reports 50 ms
+ok   time budget: a normal module still runs inside the bound
+```
+
+测试里把 op 预算调到 40 亿，确保被触发的是**时间**那条而不是指令那条。
+
+**一个构建坑**：POSIX 侧 `clock_gettime`/`CLOCK_REALTIME` 在严格 `-std=c11` 下不可见，
+必须先在文件顶部定义 `_POSIX_C_SOURCE 200809L`。门禁的 posix 步骤当场就红了——
+这正是"三个平台都编"的价值。
