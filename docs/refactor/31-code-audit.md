@@ -2990,3 +2990,33 @@ go test -tags 'server go_sqlite sliver_generate' ./server/generate \
 **为什么这条缺口不影响 v0.23 的结论**：ABI 语义已由 wazero/我们的垫片双端断言覆盖；
 未验证的是"模板能否渲染并编译"，属于构建工程问题，且它的失败方式会是**编译错误**（立刻可见），
 不会表现为"扩展行为诡异"。
+
+### 4.83 更正 §4.82：Go 模板渲染路径**已验证通过**（关掉杀软后）
+
+§4.82 记录的是"本环境未执行"。**这个结论已过期**：用户关闭火绒后重跑，一次通过。
+
+```
+=== RUN   TestGoImplantTemplatesRender
+    binaries_test.go:289: [mtls] EXE windows/amd64 - debug: false
+--- PASS: TestGoImplantTemplatesRender (36.77s)
+ok  	github.com/bishopfox/sliver/server/generate	37.002s
+```
+
+**结论**：`implant/sliver` 的模板（含 wasm 扩展支持）**能渲染并编译**。
+之前 `fork/exec generate.test.exe: Access is denied` 是**杀软拦截新构建的二进制**，
+不是代码问题——同一台机器上 `server/c2` 的测试能跑，只有这个含生成器逻辑的大二进制被拦。
+
+**已进门禁**：`check-all` 新增 `Go implant templates (generate)`，只生成**一个**
+mTLS/windows/amd64 会话式植入体（~37 s）；`TestSliverExecutableWindows` 的全矩阵（几十个产物）
+不进流水线。
+
+现在门禁里与 wasm 有关的三步成一条链：
+
+```
+ok: wasm extension runner (gated build)        ← C 侧：wasm3 + 自写 WASI 垫片，真实执行
+ok: wasm ABI cross-runtime (wazero reference)  ← Go 侧参照：同一模块，同一输出/退出码
+ok: Go implant templates (generate)            ← 模板渲染 + 编译
+```
+
+**第二条环境教训**（第一条是"日志缺失≠事件未发生"）：**"执行被拒绝"要先怀疑杀软，
+再怀疑代码**。这两次（`go run`、`generate.test.exe`）都是同一类问题，代价是多个回合的误判。
