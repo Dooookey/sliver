@@ -3119,3 +3119,41 @@ P2 EXT-CALL ok: call returned the module output
 真要补这一项，应作为**独立工作**（约 2 天）在能拿到 `mscoree.h` 或愿意承担 COM 风险的环境里做。
 
 **这条记录的价值**：避免下一个人重复"以为手写 vtable 很简单"的判断。
+
+### 4.87 v0.24.1：把 memfs 接进 RPC（扩展终于能从调用方拿到文件）
+
+v0.24.0 的 WASI 文件面只在单元测试里被喂过文件；`CALL_EXTENSION` 传的是 `NULL`。本版接上。
+
+**约定**：扩展 `NAME` 的文件放在 `<扩展目录>/NAME.files/`，目录里的每个常规文件都成为模块
+可见的 memfs 条目。操作者用普通 `upload` 把输入放进去，再 `call` 即可。
+
+**实现**
+
+| 文件 | 内容 |
+|---|---|
+| `include/sliver/extfiles.h` | `sliver_ext_files_load(dir, out, max)` / `sliver_ext_files_free` |
+| `src/platform/win32/extfiles.c` | `FindFirstFileA` 枚举 + 整文件读入 |
+| `src/platform/posix/extfiles.c` | `opendir`/`readdir` + `stat` 过滤常规文件 |
+| `dispatch.c` | `CALL_EXTENSION` 加载 `NAME.files` → 传给 `sliver_ext_run` → 用完释放 |
+
+**新增 `SLIVER_EXT_DIR`**（顺带修掉一个真实歧义）
+
+第一次跑 memfs 用例失败：模块输出 0 字节 = 文件没找到。原因是 `ext_dir()` 有**回退链**
+（`TEMP` → 当前目录 → 平台默认），harness 预置文件的目录与植入体实际选择的目录**不一定一致**。
+
+现在 `SLIVER_EXT_DIR` 存在时**优先且唯一**使用它（带可写探测），harness 也显式 pin 该变量。
+这既消除了 harness 的不确定性，也给现场一个确定的落点。
+
+**验证（门禁内）**
+
+```
+P2 EXT-CALL ok: registered 177 bytes
+P2 EXT-CALL ok: list contains the registered name
+P2 EXT-CALL ok: call returned the module output
+P2 EXT-MEMFS ok: the module read the staged file
+```
+
+最后一条是这次新增的：harness 在 `<SLIVER_EXT_DIR>/cat.files/data.txt` 预置内容 →
+注册 `wasi-cat.wasm` → 调用 → 断言输出含该内容。**这是 memfs 第一次在真实 RPC 链路上被验证。**
+
+**体积**：wasm 构建 **816,640 / 819,200**（+1.0/+1.5 KB），仍在 880,000 内。
