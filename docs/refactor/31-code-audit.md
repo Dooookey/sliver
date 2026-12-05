@@ -2923,3 +2923,41 @@ ext_runner: all checks passed
    - 函数体布局是 `size(locals+code)` **在前**、`locals` 在后（我一开始写反）。
 5. **`proc_exit` 的签名**：链接串是 `"v(i)"`（void 返回），若在函数里声明
    `m3ApiReturnType(uint32_t)` 就会读错栈槽——表现为"退出码恒为 1"。去掉返回类型即正确。
+
+### 4.81 wasm ABI 双端比对：同一模块，两个运行时，同一结果
+
+**为什么需要它**：C 侧（wasm3 + 自写 WASI 垫片）和 Go 侧（wazero）只要能跑通各自的路，
+就可能对同一个模块给出**不同**结果。扩展一旦在服务端能跑、在 C 植入体不能，就是现场事故。
+
+**参照物怎么选**：`implant/sliver/extension/*.go` 是**模板**（含 `{{if .Config.Debug}}`），
+不能直接执行；它底下真正的运行时是 **wazero**（主模块已 vendor `v1.12.0`）。
+所以用 wazero 直接跑同一个 fixture，等价于"参考实现的运行时"。
+
+**实现**（`wasmabi/wasi_hello_test.go`，package `wasmabi`）
+
+```go
+cfg := wazero.NewModuleConfig().WithArgs("wasi", "hello").WithStdout(&stdout).WithStderr(&stdout)
+_, err := runtime.InstantiateWithConfig(ctx, wasmBytes, cfg)   // proc_exit -> sys.ExitError
+```
+
+- argv 与参考实现一致（`"wasi"` 前缀，见 `wasm.go:74`）；
+- 断言 `stdout == "hello\n"` 且退出码 0——**与 C 侧 `test_ext.c` 的两条断言逐字对应**。
+
+**结果**
+
+```
+wazero reference: "hello\n", exit 0 (matches implant-cpp/tests/unit/test_ext.c)
+--- PASS: TestWasiHelloMatchesTheCShim
+```
+
+**已进门禁**：`check-all` 新增第 8 步 `wasm ABI cross-runtime (wazero reference)`，
+从 sliver 根目录跑 `go test ./wasmabi/`。现在**两侧任一垫片漂移都会红**：
+
+```
+ok: wasm extension runner (gated build)          ← C 侧真实执行
+ok: wasm ABI cross-runtime (wazero reference)    ← Go 侧参照
+```
+
+**这条测试的边界（写清楚，不含糊）**：它证明"同一模块在两个运行时输出与退出码一致"，
+**不证明**"Go 植入体的模板渲染路径逐字节一致"——那需要真的 `generate` 一个 Go 植入体并编译，
+属于更重的验证，未做。
