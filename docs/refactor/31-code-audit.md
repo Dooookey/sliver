@@ -3020,3 +3020,42 @@ ok: Go implant templates (generate)            ← 模板渲染 + 编译
 
 **第二条环境教训**（第一条是"日志缺失≠事件未发生"）：**"执行被拒绝"要先怀疑杀软，
 再怀疑代码**。这两次（`go run`、`generate.test.exe`）都是同一类问题，代价是多个回合的误判。
+
+### 4.84 v0.24 W1：WASI 文件面（只读 memfs）——扩展从"能跑"到"能用"
+
+**缺口**：参考实现给扩展一个**内存文件系统**（`WithFS(makeWasmMemFS(memFS))`），
+而 v0.23 的垫片只实现 `fd_write` —— **任何读文件的扩展都会失败**。
+
+**实现**（`src/ext/ext_run.c`）
+
+| WASI 函数 | 说明 |
+|---|---|
+| `fd_prestat_get` / `fd_prestat_dir_name` | 枚举 preopen（fd 3） |
+| `fd_fdstat_get` | 报告 `filetype`（目录/普通文件），其余字段清零 |
+| `path_open` | 在 memfs 里按名字查文件，分配 fd（4..15） |
+| `fd_read` / `fd_seek` / `fd_close` | 只读；越界 seek 返回 `ESPIPE` |
+
+`sliver_ext_run()` 新增 `files/file_count` 参数；`CALL_EXTENSION` 目前传 NULL（**W2 接注册表**）。
+
+**验证（两侧都在门禁里）**
+
+| 侧 | 断言 | 结果 |
+|---|---|---|
+| C（wasm3 + 自写垫片） | `wasi-cat.wasm` 输出 == `"preopened!\n"`、退出 0 | ✅ |
+| C 负路径 | 无文件时不泄漏内容、退出 0 | ✅ |
+| Go（wazero + `WithFS`） | 同模块输出 == `"preopened!\n"`、退出 0 | ✅ |
+
+**一个真实发现：两个运行时对 preopen 的"名字"定义不同**（wazero 报空名，我们报 `"."`）。
+因此 fixture 只**枚举** preopen、不打印它——比对的是文件面，而不是运行时的命名约定。
+这条差异已写进代码注释，避免以后有人"修正"成一个新的不一致。
+
+**三个字节级坑（全在手工构造 wasm 时踩到）**
+
+1. **`i32.const` 用有符号 LEB128**：`uleb(64)` 编成 `0x40`，解码是 **-64** → 所有 ≥64 的地址变成负数，
+   于是 `path_open` 的 `fd_out` 指针成了 `mem-64`、`m3ApiCheckMem` 直接 trap。
+   `hello` 模块的地址都 <64，所以这个 bug 直到 `cat` 才暴露。
+2. **函数类型的"结果计数"不能省**（`60 01 7f` 必须写成 `60 01 7f 00`）。
+3. **函数体布局**：`size(locals+code)` 在前，`locals` 在后。
+
+**体积**：wasm 构建 **815,616 / 817,664**（W1 增量 +3.1/+2.0 KB）。
+按计划把 heavy 预算从 900,000 **收紧到 880,000**（台账已记）。
