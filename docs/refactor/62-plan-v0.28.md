@@ -230,3 +230,74 @@ W2（逐条实现并验收时自然确定）。
 
 **W0 结论**：矩阵可用；真正的"植入体侧未实现"候选只剩 **3 条待确认** + 1 条命名统一，
 其余 7 条可判定为不适用。
+
+## 11. W1 方案修订（据 2026-12-06 的分层评审）
+
+操作者指出：迁出的 handler 直接落在 `src/rpc/handlers/` 与既有 `src/platform/<os>/` 分层冲突，
+命令的主要逻辑应当实现在 platform 层对应平台的文件里。**这条判断是对的**，以下是量化评估与修订方案。
+
+### 11.1 实测（不是推断）
+
+| 事实 | 数值 |
+|---|---|
+| `dispatch.c` 调用 `sliver_*` 平台层 API | **389 次** |
+| `dispatch.c` 直接调用 Win32 / POSIX API | **0 次** |
+| `dispatch.c` 里 `#if *_WIN32` 条件块 | **25 处**，合计约 **500 行** |
+| 迁出的 `handlers/ext.c` / `handlers/token.c` 里仍有条件块 | 4 / 1 处 |
+
+**结论**：OS **调用**已经全部经 platform 层（好），但"**按平台分叉的逻辑**"仍留在 dispatcher（问题）。
+所以真正要搬的不是整个 handler，而是这 25 处条件块。
+
+### 11.2 边界（一个不能说错的区分）
+
+| 内容 | 归属 | 理由 |
+|---|---|---|
+| protobuf 字段解码 / 响应编码 | **`src/rpc/`** | 协议，与操作系统无关；放进 platform 会让平台层依赖 proto |
+| 命令的**行为**（跨平台一致的部分） | `src/platform/<os>/` | 具体实现（WinAPI / POSIX）本就该在这里 |
+| 命令的**跨平台编排**（参数校验、超时、日志、错误映射） | `src/rpc/` 或 `src/cmd/` | 与协议、与平台都解耦，属"胶水" |
+| 按平台分叉的**逻辑** | **必须**在 `src/platform/<os>/` | 现在有 25 处留在 dispatcher，是要修的对象 |
+
+一句话：**platform 放"怎么做"，rpc 放"收到什么、回什么"。** 两者都不该知道对方的细节。
+
+### 11.3 修订后的 W1 结构
+
+```
+src/rpc/dispatch.c          路由表 + 信封收发 + 按域转发
+src/rpc/<domain>_rpc.c      该域的字段解码与响应编码（允许出现 #if 吗？→ 不允许，见 11.4）
+src/platform/win32/<domain>.c   sliver_<cmd> 的 Windows 实现
+src/platform/posix/<domain>.c   sliver_<cmd> 的 POSIX 实现
+include/sliver/<domain>.h       两侧共用的签名（中立接口）
+```
+
+**已迁出的 `src/rpc/handlers/*.c` 保留但重新定位**：它们是"协议胶水"层，不是命令实现层；
+其中残留的 5 处条件块要按 11.5 搬进 platform。目录后续改名为 `src/rpc/cmd/` 更贴合语义。
+
+### 11.4 新增硬性不变量（机械可查）
+
+> **`src/rpc/**` 里不允许出现 `#if defined(_WIN32)` / `#ifdef _WIN32` 形式的平台分叉。**
+
+理由：这条不变量一旦可查，分层就不会随时间腐化。落地方式：
+
+- 脚本 `tests/scripts/check-layering.py`：扫描 `src/rpc/**`，发现平台条件块即失败；
+- 迁移期允许**白名单**（当前 25 处 + 5 处，按"文件:行:函数"登记），每搬一处就从白名单删一条；
+- 白名单清空后，脚本进 `check-all` 成为常态门禁。
+
+### 11.5 迁移顺序（按"OS 代码占比"排序，先搬最脏的）
+
+| 顺序 | 目标 | 现况 | 搬去 |
+|---|---|---|---|
+| 1 | `handle_mount` | 105 行条件块 | `platform/<os>/mount.c`（两侧各自实现） |
+| 2 | `handle_ssh_command` | 81 行 | `platform/<os>/ssh_exec.c` |
+| 3 | `handle_memfiles_unsupported_posix` | 69 行（本身就是 POSIX 桩） | `platform/posix/memfiles.c` |
+| 4 | `handle_spawn_dll` | 62 行（Windows 专属） | `platform/win32/dll_spawn.c`；POSIX 返回"不支持" |
+| 5 | `handle_ping_impl` | 57 行（心跳里带 OS 信息） | `platform/<os>/ident.c` |
+| 6 | `handle_sideload` / `grep_v2` / `migrate` / `reg_read_hive` / `temp_dir` / `write_temp_payload` / `execute_assembly` | 9-38 行 | 各自域的平台文件 |
+| 7 | `handlers/ext.c` / `token.c` 里的 5 处 | — | 同上 |
+
+每步的验收不变：**ctest 全绿 + 真实植入体 harness 的 16 个命令标记全过**（这是"命令执行成功并返回结果"的证明）。
+
+### 11.6 对当前进度的处理
+
+已完成的"ext/token 迁出"**不回滚**：它把 470 行协议胶水从 2985 行的大文件里分离出来，
+本身是净收益；但它**不被当作分层重构的成果**，只是 W1b（协议域拆分）的一部分。
+真正体现"命令逻辑在 platform 层"的是 11.5 的七步迁移。
