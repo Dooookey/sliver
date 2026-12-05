@@ -3224,3 +3224,35 @@ W1（资源上限）查证后按计划挂到后面，本版先做 W2：扩展从
    → 堆损坏（`0xC0000374`）。测试里必须放堆副本。
 
 **体积**：wasm 构建 **818,688 / 820,736**（+2.0/+1.5 KB），仍远低于 880,000。
+
+### 4.90 v0.25.1：扩展的资源上限——用追踪钩子实现，三处挂钩
+
+§4.88 记录过"三条路径都不适合顺手做"。这一版做的是**第四条**：`d_m3EnableOpTracing` + 三个钩子点。
+
+| 钩子点 | 为什么必须有 |
+|---|---|
+| `debugOp`（每个 op） | 普通指令分发 |
+| `jumpOp`（分支） | `br` 走跳转，不经 `nextOp` |
+| `Op(Loop)` 的 `do/while` | 循环体由 `nextOpImpl()` **直连**驱动，两个上层钩子全被绕过 |
+
+**验证**
+
+```
+spin: rc=-1 err=extension exceeded its instruction budget (40000000 ops) and was stopped
+ok   spin: the run was stopped
+ok   spin: the error names the budget
+ok   spin: a normal module still runs afterwards
+```
+
+**四个调试教训（全部真实发生）**
+
+1. **头文件改了不等于重编**：MSBuild 没有重编 wasm3 的 .obj，两次"已修好"其实跑的是旧二进制。
+   最后靠"删 obj + 删 lib + 重建"才看到真实行为。**判断依据必须是行为变化，不是源码已改。**
+2. **钩子拿到的是 runtime，不是 userdata**：`m3MemRuntime(_mem)` 返回 `IM3Runtime`，
+   第一版直接强转成 `ctx` → 预算是垃圾 → 挂住。必须 `runtime->userdata`。
+3. **宏里不能有 `return`**：`(cond ? f() : return X)` 编译不过；写成 `do { ... } while (0)`。
+4. **门开宏没传给第三方目标**：`SLIVER_ENABLE_WASM_EXT` 只定义在 `sliver_core`，
+   wasm3 的 TU 里没有 → 三处钩子被 `#if` 全编译掉，且**没有任何报错**。
+
+**代价**：wasm 构建 **866,816 / 869,376**（+48 KB），预算 880,000，余量仅 **~11 KB**。
+下一次给 wasm 加功能前必须先议定预算。
