@@ -7,10 +7,10 @@
 
 | 项 | 数值 |
 |---|---|
-| `dispatch.c` 总行数 | **2509**（非空 2318） |
+| `dispatch.c` 总行数 | **2404**（非空 2225） |
 | 派发路由条目 | 83 |
 | 被路由到的 handler | 68 |
-| 文件内定义的 handler | 62 |
+| 文件内定义的 handler | 56 |
 | 有命令名标签的类型 | 20 |
 | 客户端 cobra 命令/子命令 | 39 |
 
@@ -82,12 +82,12 @@
 | `（无标签）` | MEMFILES_LIST_REQ | LS | `handle_memfiles_unsupported_posix` | **13** | — |
 | `（无标签）` | MEMFILES_ADD_REQ | MEMFILES_ADD | `handle_memfiles_unsupported_posix` | **13** | — |
 | `（无标签）` | MEMFILES_RM_REQ | MEMFILES_RM | `handle_memfiles_unsupported_posix` | **13** | — |
-| `registry read` | REGISTRY_READ_REQ | REGISTRY_READ_REQ | `handle_reg_read` | **23** | — |
-| `registry write` | REGISTRY_WRITE_REQ | REGISTRY_WRITE_REQ | `handle_reg_write` | **15** | — |
-| `registry create-key` | REGISTRY_CREATE_KEY_REQ | REGISTRY_CREATE_KEY_REQ | `handle_reg_create` | **14** | — |
-| `registry subkeys` | REGISTRY_SUBKEYS_LIST_REQ | REGISTRY_SUBKEYS_LIST_REQ | `handle_reg_subkeys` | **18** | — |
-| `registry values` | REGISTRY_LIST_VALUES_REQ | REGISTRY_LIST_VALUES_REQ | `handle_reg_values` | **21** | — |
-| `registry delete-key` | REGISTRY_DELETE_KEY_REQ | REGISTRY_DELETE_KEY_REQ | `handle_reg_delete` | **14** | — |
+| `registry read` | REGISTRY_READ_REQ | REGISTRY_READ_REQ | `handle_reg_read` | — | — |
+| `registry write` | REGISTRY_WRITE_REQ | REGISTRY_WRITE_REQ | `handle_reg_write` | — | — |
+| `registry create-key` | REGISTRY_CREATE_KEY_REQ | REGISTRY_CREATE_KEY_REQ | `handle_reg_create` | — | — |
+| `registry subkeys` | REGISTRY_SUBKEYS_LIST_REQ | REGISTRY_SUBKEYS_LIST_REQ | `handle_reg_subkeys` | — | — |
+| `registry values` | REGISTRY_LIST_VALUES_REQ | REGISTRY_LIST_VALUES_REQ | `handle_reg_values` | — | — |
+| `registry delete-key` | REGISTRY_DELETE_KEY_REQ | REGISTRY_DELETE_KEY_REQ | `handle_reg_delete` | — | — |
 | `（无标签）` | CP_REQ | CP | `handle_cp_async` | **5** | — |
 | `（无标签）` | MV_REQ | MV | `handle_mv_async` | **5** | — |
 | `（无标签）` | CHMOD_REQ | CHMOD | `handle_chmod_async` | **5** | — |
@@ -98,17 +98,17 @@
 
 | handler | 起始行 | 行数 |
 |---|---|---|
-| `handle_ssh_command` | 2037 | 320 |
-| `handle_task` | 1653 | 161 |
-| `handle_ping_impl` | 2357 | 154 |
+| `handle_ssh_command` | 1932 | 320 |
+| `handle_task` | 1548 | 161 |
+| `handle_ping_impl` | 2252 | 154 |
 | `sliver_rpc_handle_upload` | 337 | 131 |
-| `handle_service_start` | 1257 | 91 |
-| `handle_sideload` | 1883 | 89 |
-| `handle_service_remove` | 1022 | 85 |
+| `handle_service_start` | 1152 | 91 |
+| `handle_sideload` | 1778 | 89 |
+| `handle_service_remove` | 917 | 85 |
 | `handle_chtimes_entry` | 658 | 72 |
-| `handle_execute_assembly` | 1814 | 69 |
-| `handle_start_service` | 1554 | 68 |
-| `handle_migrate` | 1972 | 65 |
+| `handle_execute_assembly` | 1709 | 69 |
+| `handle_start_service` | 1449 | 68 |
+| `handle_migrate` | 1867 | 65 |
 | `sliver_rpc_handle_download` | 273 | 64 |
 
 ## 3. 客户端命令（含子命令）
@@ -281,6 +281,12 @@
 - 路由指向 `handle_call_extension`，但文件里没有匹配签名的定义
 - 路由指向 `handle_getsystem`，但文件里没有匹配签名的定义
 - 路由指向 `handle_rev2self`，但文件里没有匹配签名的定义
+- 路由指向 `handle_reg_read`，但文件里没有匹配签名的定义
+- 路由指向 `handle_reg_write`，但文件里没有匹配签名的定义
+- 路由指向 `handle_reg_create`，但文件里没有匹配签名的定义
+- 路由指向 `handle_reg_subkeys`，但文件里没有匹配签名的定义
+- 路由指向 `handle_reg_values`，但文件里没有匹配签名的定义
+- 路由指向 `handle_reg_delete`，但文件里没有匹配签名的定义
 - SLIVER_MSG_PING 没有命令名标签（`g_commands` 表缺项）
 - SLIVER_MSG_LS_REQ 没有命令名标签（`g_commands` 表缺项）
 - SLIVER_MSG_PWD_REQ 没有命令名标签（`g_commands` 表缺项）
