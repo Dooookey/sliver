@@ -2874,3 +2874,52 @@ size-report -EnableWasm: session 720,384 / beacon 722,944   ← 与默认构建*
 **为什么体积没涨**：还没有任何代码引用 wasm3，链接器把未引用的目标文件全部丢弃。
 这是 A2 的**预期**结果——真正的增量会在 A3 接上 WASI 垫片后出现，届时用 heavy 预算（900,000）判定。
 把"零增量"当成"wasm 不占空间"是错的，必须在 A3 后重测。
+
+### 4.80 v0.23 A3：WASI 垫片 + 扩展真正跑起来了
+
+**成果**：`CALL_EXTENSION` 在 `SLIVER_ENABLE_WASM_EXT=ON` 时**真的执行模块**，并拿到输出与退出码。
+
+```
+captured 6 byte(s), exit 0
+ok   the runner produced a buffer
+ok   the module wrote exactly 6 bytes
+ok   the output is "hello\n"
+ok   proc_exit(0) was recorded
+ext_runner: all checks passed
+```
+
+**实现**
+
+| 文件 | 内容 |
+|---|---|
+| `include/sliver/ext.h` | `sliver_ext_run(path, argv, argc, &out, &out_len, &exit, err, err_cap)` |
+| `src/ext/ext_run.c` | wasm3 宿主：解析 → 链接 WASI → `m3_FindFunction("_start")` → `m3_CallV`；`args_sizes_get`/`args_get`/`environ_*`/`fd_write`/`proc_exit` 五个导入，全部把输出写进内存缓冲 |
+| `tests/fixtures/wasi-hello.wasm` | **177 字节**手写模块（`gen_wasi_hello.py` 生成）：`fd_write(1,...)` 打印 `hello\n` 后 `proc_exit(0)` |
+| `tests/unit/test_ext.c` | ctest `ext_runner`：断言输出逐字节等于 `hello\n` 且退出码 0 |
+
+`CMakeLists.txt` 里 `src/ext/ext_run.c` 只在门开时加入 `SLIVER_CORE_SOURCES`；`tests/CMakeLists.txt`
+里的 `test_ext` 同样受门控制，默认构建仍然是 14 个测试。
+
+**体积（A5 实测）**
+
+| 构建 | session | beacon |
+|---|---|---|
+| 默认（门关） | 720,384 | 722,944 |
+| **`-EnableWasm`（门开）** | **812,544** | **815,616** |
+
+增量 **+92 KB**，比计划的 +40～70 KB 更大（wasm3 的解释器 + 我们自己的垫片）。
+仍在 heavy 预算 900,000 内，但**离上限只剩 84 KB**——下次给 wasm 加功能前必须先看这个数。
+
+**四个踩坑（每个都让构建/测试红过）**
+
+1. **CMake 顺序**：`list(APPEND SLIVER_CORE_SOURCES ...)` 放在 `set(SLIVER_CORE_SOURCES ...)`
+   之前会被**覆盖**，放在 `add_library` 之后则**无效**。必须夹在两者之间。
+2. **`target_compile_definitions` 早于 target 创建** → `CMake Error ... target_compile_definitions`。
+3. **wasm3 裸函数的隐式参数**：`m3ApiRawFunction` 展开为
+   `(IM3Runtime runtime, IM3ImportContext _ctx, uint64_t *_sp, void *_mem)`，
+   内存基址是 **`_mem`**（`_ctx` 上没有 `runtime` 成员）。
+4. **两处字节级错误**（手写 wasm 模块时）：
+   - 函数类型的**结果计数**不能省（`60 01 7f` 必须写成 `60 01 7f 00`）；
+   - 函数体布局是 `size(locals+code)` **在前**、`locals` 在后（我一开始写反）。
+5. **`proc_exit` 的签名**：链接串是 `"v(i)"`（void 返回），若在函数里声明
+   `m3ApiReturnType(uint32_t)` 就会读错栈槽——表现为"退出码恒为 1"。去掉返回类型即正确。
