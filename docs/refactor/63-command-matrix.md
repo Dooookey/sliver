@@ -155,7 +155,113 @@
 | shellcode-encoders | `encode` | `encode <shellcode file>...` | `--encoder`, `--arch`, `--iterations`, `--bad-chars`, `--output`, `--timeout` | `client/command/shellcode-encoders/commands.go` |
 | websites | `show` | `show [name]` | `--recursive`, `--website`, `--web-path`, `--content-type`, `--content` | `client/command/websites/commands.go` |
 
-## 4. 未解析项
+## 4. 命令域 → 用到的 RPC → C 路由
+
+| 域 | 该域的命令 | 域内用到的 sliverpb 请求 | 已路由 | 未实现 |
+|---|---|---|---|---|
+| ai | — | — | — | — |
+| aka | `aka`, `create`, `delete` | — | — | — |
+| alias | — | `EXECUTE_ASSEMBLY_REQ`, `INVOKE_SPAWN_DLL_REQ`, `SIDELOAD_REQ` | 1 | `EXECUTE_ASSEMBLY_REQ`≈`INVOKE_EXECUTE_ASSEMBLY_REQ`（命名不同）；`INVOKE_SPAWN_DLL_REQ`≈`SPAWN_DLL_REQ`（命名不同） |
+| armory | — | — | — | — |
+| backdoor | — | — | — | — |
+| beacons | — | — | — | — |
+| builders | — | — | — | — |
+| c2profiles | — | — | — | — |
+| certificates | `authorities` | — | — | — |
+| clean | `clean` | `KILL_REQ` | 0 | `KILL_REQ`≈`KILL_SESSION_REQ`（命名不同） |
+| command | — | — | — | — |
+| completers | — | — | — | — |
+| cppgen | — | — | — | — |
+| crack | `crack-test`, `job`, `jobs`, `pause`, `resume`, `test`, `top` | — | — | — |
+| creds | — | — | — | — |
+| cursed | — | `EXECUTE_REQ`, `LS_REQ`, `PS_REQ`, `TERMINATE_REQ` | 4 | 0 |
+| dllhijack | — | — | — | — |
+| docs | — | — | — | — |
+| edit | — | `DOWNLOAD_REQ`, `UPLOAD_REQ` | 2 | 0 |
+| environment | — | `ENV_REQ`, `SET_ENV_REQ`, `UNSET_ENV_REQ` | 3 | 0 |
+| exec | — | `EXECUTE_ASSEMBLY_REQ`, `EXECUTE_CHILDREN_REQ`, `EXECUTE_REQ`, `EXECUTE_WINDOWS_REQ`, `INVOKE_SPAWN_DLL_REQ`, `REMOVE_SERVICE_REQ`, `SERVICE_INFO_REQ`, `SHELL_REQ`, `SHELL_RESIZE_REQ`, `SIDELOAD_REQ`, `SSH_COMMAND_REQ`, `START_SERVICE_REQ`, `TASK_REQ`, `TUNNEL_REQ`, `UPLOAD_REQ` | 11 | `EXECUTE_ASSEMBLY_REQ`≈`INVOKE_EXECUTE_ASSEMBLY_REQ`（命名不同）；`INVOKE_SPAWN_DLL_REQ`≈`SPAWN_DLL_REQ`（命名不同）；`TUNNEL_REQ`≈`TUNNEL_DATA`（命名不同）；**`SERVICE_INFO_REQ`** 未实现 |
+| exit | `exit` | — | — | — |
+| extensions | `test` | `CALL_EXTENSION_REQ`, `LIST_EXTENSIONS_REQ`, `REGISTER_EXTENSION_REQ` | 3 | 0 |
+| filesystem | — | `CD_REQ`, `CHMOD_REQ`, `CHOWN_REQ`, `CHTIMES_REQ`, `CP_REQ`, `DOWNLOAD_REQ`, `GREP_REQ`, `LS_REQ`, `MEMFILES_ADD_REQ`, `MEMFILES_LIST_REQ`, `MEMFILES_RM_REQ`, `MKDIR_REQ`, `MOUNT_REQ`, `MV_REQ`, `PWD_REQ`, `RM_REQ`, `UPLOAD_REQ` | 17 | 0 |
+| flags | — | — | — | — |
+| generate | `sliver`, `test` | — | — | — |
+| hashcatdisplay | — | — | — | — |
+| help | — | — | — | — |
+| hexedit | — | `DOWNLOAD_REQ`, `UPLOAD_REQ` | 2 | 0 |
+| hosts | — | — | — | — |
+| info | — | `CURRENT_TOKEN_OWNER_REQ`, `PING_REQ` | 1 | `PING_REQ`≈`PING`（命名不同） |
+| jobs | — | — | — | — |
+| kill | — | `KILL_REQ` | 0 | `KILL_REQ`≈`KILL_SESSION_REQ`（命名不同） |
+| licenses | — | — | — | — |
+| loot | — | `DOWNLOAD_REQ` | 1 | 0 |
+| mcp | `console` | — | — | — |
+| monitor | `start`, `stop` | — | — | — |
+| network | — | `IFCONFIG_REQ`, `NETSTAT_REQ` | 2 | 0 |
+| operators | — | — | — | — |
+| opfor | `check`, `help`, `implant`, `list`, `load`, `opfor`, `run`, `scriptalias`, `unload` | `BOF_OUTPUT_REQ`, `CALL_EXTENSION_REQ` | 1 | **`BOF_OUTPUT_REQ`** 未实现 |
+| pivots | — | `PIVOT_LISTENERS_REQ`, `PIVOT_START_LISTENER_REQ`, `PIVOT_STOP_LISTENER_REQ` | 0 | **`PIVOT_LISTENERS_REQ`** 未实现, **`PIVOT_START_LISTENER_REQ`** 未实现, **`PIVOT_STOP_LISTENER_REQ`** 未实现 |
+| portfwd | — | — | — | — |
+| privilege | — | `GET_PRIVS_REQ`, `IMPERSONATE_REQ`, `MAKE_TOKEN_REQ`, `REV_TO_SELF_REQ`, `RUN_AS_REQ` | 3 | `GET_PRIVS_REQ`≈`GETPRIVS_REQ`（命名不同）；`RUN_AS_REQ`≈`RUNAS_REQ`（命名不同） |
+| processes | — | `PROCESS_DUMP_REQ`, `PS_REQ`, `SERVICES_REQ`, `SERVICE_DETAIL_REQ`, `SERVICE_INFO_REQ`, `START_SERVICE_BY_NAME_REQ`, `STOP_SERVICE_REQ`, `TERMINATE_REQ` | 7 | **`SERVICE_INFO_REQ`** 未实现 |
+| reaction | — | — | — | — |
+| reconfig | — | `RECONFIGURE_REQ` | 1 | 0 |
+| registry | — | `REGISTRY_CREATE_KEY_REQ`, `REGISTRY_DELETE_KEY_REQ`, `REGISTRY_LIST_VALUES_REQ`, `REGISTRY_READ_HIVE_REQ`, `REGISTRY_READ_REQ`, `REGISTRY_SUB_KEY_LIST_REQ`, `REGISTRY_WRITE_REQ` | 6 | **`REGISTRY_SUB_KEY_LIST_REQ`** 未实现 |
+| rportfwd | — | `RPORT_FWD_LISTENERS_REQ`, `RPORT_FWD_START_LISTENER_REQ`, `RPORT_FWD_STOP_LISTENER_REQ` | 0 | **`RPORT_FWD_LISTENERS_REQ`** 未实现, **`RPORT_FWD_START_LISTENER_REQ`** 未实现, **`RPORT_FWD_STOP_LISTENER_REQ`** 未实现 |
+| screenshot | — | `SCREENSHOT_REQ` | 1 | 0 |
+| serverctx | `server`, `switch` | — | — | — |
+| sessions | — | `CLOSE_SESSION_REQ`, `OPEN_SESSION_REQ` | 0 | **`CLOSE_SESSION_REQ`** 未实现, **`OPEN_SESSION_REQ`** 未实现 |
+| settings | `always-overflow`, `autoadult`, `beacon-autoresults`, `console-logs`, `small-terminal`, `user-connect` | — | — | — |
+| shell | `attach` | `SHELL_REQ`, `SHELL_RESIZE_REQ`, `TERMINATE_REQ`, `TUNNEL_REQ` | 3 | `TUNNEL_REQ`≈`TUNNEL_DATA`（命名不同） |
+| shellcode-encoders | `encode` | — | — | — |
+| shikata-ga-nai | — | — | — | — |
+| socks | — | `SOCKS_REQ` | 0 | **`SOCKS_REQ`** 未实现 |
+| targettable | — | — | — | — |
+| taskmany | — | — | — | — |
+| tasks | — | `CALL_EXTENSION_REQ`, `CHMOD_REQ`, `CHOWN_REQ`, `CHTIMES_REQ`, `CURRENT_TOKEN_OWNER_REQ`, `DOWNLOAD_REQ`, `ENVELOPE_REQ`, `ENV_INFO_REQ`, `EXECUTE_ASSEMBLY_REQ`, `EXECUTE_CHILDREN_REQ`, `EXECUTE_REQ`, `GET_PRIVS_REQ`, `GET_SYSTEM_REQ`, `IFCONFIG_REQ`, `IMPERSONATE_REQ`, `LS_REQ`, `MAKE_TOKEN_REQ`, `MEMFILES_ADD_REQ`, `MEMFILES_RM_REQ`, `MKDIR_REQ`, `MV_REQ`, `NETSTAT_REQ`, `PROCESS_DUMP_REQ`, `PS_REQ`, `PWD_REQ`, `REGISTRY_CREATE_KEY_REQ`, `REGISTRY_DELETE_KEY_REQ`, `REGISTRY_LIST_VALUES_REQ`, `REGISTRY_READ_REQ`, `REGISTRY_SUB_KEY_LIST_REQ`, `REGISTRY_VALUES_LIST_REQ`, `REGISTRY_WRITE_REQ`, `RM_REQ`, `RUN_AS_REQ`, `SCREENSHOT_REQ`, `SET_ENV_REQ`, `SIDELOAD_REQ`, `SPAWN_DLL_REQ`, `SSH_COMMAND_REQ`, `TASK_REQ`, `TERMINATE_REQ`, `UNSET_ENV_REQ`, `UPLOAD_REQ` | 35 | `EXECUTE_ASSEMBLY_REQ`≈`INVOKE_EXECUTE_ASSEMBLY_REQ`（命名不同）；`GET_PRIVS_REQ`≈`GETPRIVS_REQ`（命名不同）；`GET_SYSTEM_REQ`≈`INVOKE_GETSYSTEM_REQ`（命名不同）；`RUN_AS_REQ`≈`RUNAS_REQ`（命名不同）；**`ENVELOPE_REQ`** 未实现, **`ENV_INFO_REQ`** 未实现, **`REGISTRY_SUB_KEY_LIST_REQ`** 未实现, **`REGISTRY_VALUES_LIST_REQ`** 未实现 |
+| top | — | — | — | — |
+| update | — | — | — | — |
+| use | — | — | — | — |
+| wasm | — | `EXEC_WASM_EXTENSION_REQ`, `LIST_WASM_EXTENSIONS_REQ`, `REGISTER_WASM_EXTENSION_REQ`, `TUNNEL_REQ` | 0 | `TUNNEL_REQ`≈`TUNNEL_DATA`（命名不同）；**`EXEC_WASM_EXTENSION_REQ`** 未实现, **`LIST_WASM_EXTENSIONS_REQ`** 未实现, **`REGISTER_WASM_EXTENSION_REQ`** 未实现 |
+| websites | `show` | — | — | — |
+| wireguard | — | `WGTCP_FORWARDERS_REQ`, `WG_PORT_FORWARD_START_REQ`, `WG_PORT_FORWARD_STOP_REQ`, `WG_SOCKS_SERVERS_REQ`, `WG_SOCKS_START_REQ`, `WG_SOCKS_STOP_REQ` | 0 | **`WGTCP_FORWARDERS_REQ`** 未实现, **`WG_PORT_FORWARD_START_REQ`** 未实现, **`WG_PORT_FORWARD_STOP_REQ`** 未实现, **`WG_SOCKS_SERVERS_REQ`** 未实现, **`WG_SOCKS_START_REQ`** 未实现, **`WG_SOCKS_STOP_REQ`** 未实现 |
+
+> 粒度说明：命令在 `commands.go` 里**声明**、在别的文件里**实现**，且多个命令共用 helper。
+> 用正则做（命令 -> RPC）会得到看起来确定、实际错误的边，所以这里只按**域**归属。
+> W2 在逐条实现并验收时再细化到命令级。
+## 5. 候选缺口（自动判定，必须人工确认）
+
+- `exec` 域需要 `SLIVER_MSG_SERVICE_INFO_REQ`，C 侧没有对应 handler
+- `opfor` 域需要 `SLIVER_MSG_BOF_OUTPUT_REQ`，C 侧没有对应 handler
+- `pivots` 域需要 `SLIVER_MSG_PIVOT_LISTENERS_REQ`，C 侧没有对应 handler
+- `pivots` 域需要 `SLIVER_MSG_PIVOT_START_LISTENER_REQ`，C 侧没有对应 handler
+- `pivots` 域需要 `SLIVER_MSG_PIVOT_STOP_LISTENER_REQ`，C 侧没有对应 handler
+- `processes` 域需要 `SLIVER_MSG_SERVICE_INFO_REQ`，C 侧没有对应 handler
+- `registry` 域需要 `SLIVER_MSG_REGISTRY_SUB_KEY_LIST_REQ`，C 侧没有对应 handler
+- `rportfwd` 域需要 `SLIVER_MSG_RPORT_FWD_LISTENERS_REQ`，C 侧没有对应 handler
+- `rportfwd` 域需要 `SLIVER_MSG_RPORT_FWD_START_LISTENER_REQ`，C 侧没有对应 handler
+- `rportfwd` 域需要 `SLIVER_MSG_RPORT_FWD_STOP_LISTENER_REQ`，C 侧没有对应 handler
+- `sessions` 域需要 `SLIVER_MSG_CLOSE_SESSION_REQ`，C 侧没有对应 handler
+- `sessions` 域需要 `SLIVER_MSG_OPEN_SESSION_REQ`，C 侧没有对应 handler
+- `socks` 域需要 `SLIVER_MSG_SOCKS_REQ`，C 侧没有对应 handler
+- `tasks` 域需要 `SLIVER_MSG_ENVELOPE_REQ`，C 侧没有对应 handler
+- `tasks` 域需要 `SLIVER_MSG_ENV_INFO_REQ`，C 侧没有对应 handler
+- `tasks` 域需要 `SLIVER_MSG_REGISTRY_SUB_KEY_LIST_REQ`，C 侧没有对应 handler
+- `tasks` 域需要 `SLIVER_MSG_REGISTRY_VALUES_LIST_REQ`，C 侧没有对应 handler
+- `wasm` 域需要 `SLIVER_MSG_EXEC_WASM_EXTENSION_REQ`，C 侧没有对应 handler
+- `wasm` 域需要 `SLIVER_MSG_LIST_WASM_EXTENSIONS_REQ`，C 侧没有对应 handler
+- `wasm` 域需要 `SLIVER_MSG_REGISTER_WASM_EXTENSION_REQ`，C 侧没有对应 handler
+- `wireguard` 域需要 `SLIVER_MSG_WGTCP_FORWARDERS_REQ`，C 侧没有对应 handler
+- `wireguard` 域需要 `SLIVER_MSG_WG_PORT_FORWARD_START_REQ`，C 侧没有对应 handler
+- `wireguard` 域需要 `SLIVER_MSG_WG_PORT_FORWARD_STOP_REQ`，C 侧没有对应 handler
+- `wireguard` 域需要 `SLIVER_MSG_WG_SOCKS_SERVERS_REQ`，C 侧没有对应 handler
+- `wireguard` 域需要 `SLIVER_MSG_WG_SOCKS_START_REQ`，C 侧没有对应 handler
+- `wireguard` 域需要 `SLIVER_MSG_WG_SOCKS_STOP_REQ`，C 侧没有对应 handler
+
+> 这里给的是**候选**，不是判定。以下两类会出现在本表里但并非缺口：
+> ① 服务端 ↔ 客户端的类型（如 `BOFOutputReq`、`Pivot*`）根本不经过植入体；
+> ② 命名差异（`GetPrivsReq` vs `GETPRIVS_REQ`）已用归一化吸收，但仍有残余。
+> W2 逐条实现时必须先确认（是否是植入体命令），再决定（实现 / 标注不适用）。
+## 6. 未解析项
 
 - `sliver_rpc_execute_async`（37 行，第 467 行起）没有被 `g_handlers[]` 路由：确认它是否由别的 handler 间接调用
 - `handle_cp_entry`（26 行，第 543 行起）没有被 `g_handlers[]` 路由：确认它是否由别的 handler 间接调用
@@ -232,7 +338,7 @@
 - SLIVER_MSG_CHMOD_REQ 没有命令名标签（`g_commands` 表缺项）
 - SLIVER_MSG_CHTIMES_REQ 没有命令名标签（`g_commands` 表缺项）
 
-## 5. W2 要填的列
+## 7. W2 要填的列
 
 本文件只记录**事实**。W2 时对每条命令补：
 `参数覆盖状态（完整/部分/未实现）` + `缺口`，并在 `66-command-verification.md` 里

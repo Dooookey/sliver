@@ -204,3 +204,29 @@ implant 支持：--path、--details（其余未实现，见缺口）
 每条命令的"验收判定"三选一，**不允许空白**。
 
 这条同时是 W3（隐蔽性）的基线——同一份手册里加一列"该命令是否产生可见副作用"。
+
+### 10.4 W0 收尾：命令↔RPC 归属（域级）与候选缺口初判
+
+**粒度选择**：命令在 `<domain>/commands.go` **声明**、在别的文件**实现**、且多命令共用 helper。
+用正则做命令级归属会产出"看起来确定、实际错误"的边，所以矩阵按**域**归属；命令级细化留给
+W2（逐条实现并验收时自然确定）。
+
+**归一化吸收的命名差异**（否则缺口全是假阳性）：
+`InvokeExecuteAssemblyReq` ↔ `SLIVER_MSG_INVOKE_EXECUTE_ASSEMBLY_REQ`、
+`InvokeSpawnDllReq` ↔ `SLIVER_MSG_SPAWN_DLL_REQ`、`GetPrivsReq` ↔ `GETPRIVS_REQ`、
+`RunAsReq` ↔ `RUNAS_REQ`；驼峰转换必须识别连续大写（`SSHCommand`→`SSH_COMMAND`，
+否则变成 `S_S_H_COMMAND`）。
+
+**候选缺口初判**（11 条，W2 逐条确认）
+
+| 候选 | 初判 | 依据 |
+|---|---|---|
+| `PIVOT_LISTENERS_REQ` / `PIVOT_START_*` / `PIVOT_STOP_*` | **不适用** | 反向端口转发监听器由**服务端**管理，不经植入体 |
+| `RPORT_FWD_*`（三条） | **不适用** | 同上，服务端侧监听器管理 |
+| `BOF_OUTPUT_REQ` | **不适用** | 服务端↔客户端的流式输出，与植入体无关 |
+| `CLOSE_SESSION_REQ` | **待确认** | 我方用 `KILL_SESSION_REQ` 实现同类语义；需确认是否要独立区分"优雅关闭"与"强杀" |
+| `SERVICE_INFO_REQ` | **待确认** | 我方有 `SERVICE_DETAIL_REQ`；需确认 proto 里是否真有 `ServiceInfoReq`，还是正则误匹配 |
+| `REGISTRY_SUB_KEY_LIST_REQ` | **命名差异** | 我方 `REGISTRY_SUBKEYS_LIST_REQ`，语义相同 → W2 统一命名 |
+
+**W0 结论**：矩阵可用；真正的"植入体侧未实现"候选只剩 **3 条待确认** + 1 条命名统一，
+其余 7 条可判定为不适用。
