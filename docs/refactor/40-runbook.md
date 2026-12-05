@@ -193,3 +193,33 @@ schtasks /Change /TN "SliverNightly" /RU "SYSTEM"
 
 验证方式：改完之后立刻 `schtasks /Run /TN "SliverNightly"`，然后在**不登录**的情况下检查
 `build\nightly.log` 是否新增一行（登录时的验证不算数）。
+
+### 12.1 没有管理员权限时怎么验证（替代方案）
+
+`/RU SYSTEM` 本身需要管理员，但没有管理员也能验证**除它以外的全部环节**：
+
+| 想验证的 | 无管理员的做法 | 它证明了什么 / 不证明什么 |
+|---|---|---|
+| 脚本在非交互上下文能跑 | 用当前用户注册任务（`/IT` 关闭），锁定屏幕后等待触发 | 证明"没有交互终端也能跑"；**不证明**"无人登录也能跑" |
+| 单实例锁有效 | 同时启动两个 `nightly.ps1`，第二个应当直接退出且**不写 FAIL** | 证明并发保护成立（这是第一次失败的真实原因） |
+| 任务确实注册成了 SYSTEM | `schtasks /Query /TN "SliverNightly" /V /FO LIST` 看 `Run As User` | **只读验证**：不需要管理员即可确认既有任务的账户 |
+| 日志轮转 | 连续跑 31 次以上，确认 `nightly.log` 保持 30 行 | 证明轮转生效 |
+
+**结论**：只有"无人登录时触发"这一条**必须**要管理员或服务身份。其余都能在普通权限下验证，
+所以不要因为缺管理员就把整条链路标成"未验证"——那样会掩盖真正没验证的那一件事。
+
+### 12.2 DNS soak 已移入 nightly
+
+```powershell
+# 夜里跑门禁 + 2 次 DNS soak
+pwsh -File tests/scripts/nightly.ps1 -SoakRepeat 2
+```
+
+日志行形如：
+
+```
+2026-12-05T20:40:00+08:00  PASS  gates=ok  soak=skipped (use -WithSoak)  dns=dns soak 2/2 ok  port=17800
+```
+
+**为什么放 nightly 而不是门禁**：v0.23 那次 flake 至今 30 次连续未复现；重复是便宜的，
+但把 20 次重复塞进门禁会让每次提交都慢一大截。夜里跑足够发现回归。
