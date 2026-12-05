@@ -3290,3 +3290,49 @@ P2 EXT-REJECT ok: IsBOF refused with "call-extension: WASI modules have no expor
 ```
 
 这条断言在**默认构建**里也跑（拒绝逻辑与门无关），所以 21 步门禁本身就覆盖了它。
+
+### 4.92 v0.26 W2：目录树与 `fd_readdir`
+
+**实现**
+
+| 能力 | 说明 |
+|---|---|
+| `path_create_directory` | 记住目录名（内存文件系统是扁平的，目录只是一个被记住的名字） |
+| `fd_readdir` | 按 wasi-libc 布局输出 dirent：`u64 d_next, u64 d_ino, u32 d_namlen, u8 d_type` + 5 字节填充 = **24 字节**，名字紧随、无终止符 |
+| cookie 语义 | cookie 就是"已发送多少条"，短缓冲时模块用返回值再问一次 |
+
+**验证（C 侧，逐字段解析）**
+
+```
+ls: 56 byte(s) of dirents, exit 0
+record 0: next=1 namlen=3 type=3 name=sub     ← 模块自己创建的目录
+record 1: next=2 namlen=5 type=4 name=a.txt   ← 调用方预置的文件
+ok   ls: exactly two records
+ok   ls: the records consume the whole buffer
+```
+
+**验证（Go 侧，wazero 同模块）**
+
+```
+record: next=1 ino=0 namlen=1 type=3 name="."
+record: next=2 ino=0 namlen=2 type=3 name=".."
+record: next=3 ino=0 namlen=5 type=4 name="a.txt"
+```
+
+**这次比对抓到两处真实差异**
+
+| 差异 | wazero | 我们的垫片 | 结论 |
+|---|---|---|---|
+| 是否列 `.`/`..` | 列 | 不列 | 都合法，ABI 没规定 |
+| `d_ino` | 恒为 0 | 序号 | 都合法 |
+
+所以断言只校验**布局**（24 字节头、namlen 与名字长度一致、d_type 取值），
+**不校验取值**——否则测的是运行时的命名约定而不是线格式。这条与 §4.84 的 preopen 名问题同类。
+
+**踩到的两个坑**
+
+1. **`i64` 参数位置写错**：`fd_readdir` 的类型我写成 `(i,i,i,i,I)`，实际是 `(i,i,i,I,i)`。
+   wasm3 只报"missing imported function"，**wazero 直接给出** `expected i64, but was i32`——
+   遇到模块层错误，先用 wazero 校验模块比在 C 侧猜快得多。
+2. **`file_count` 传 NULL**：测试里给 `NULL` 表示"没有条目"，于是只有目录被列出、文件消失。
+   同一类问题的第二次（第一次在 §4.89）。
