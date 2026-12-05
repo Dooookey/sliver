@@ -2831,3 +2831,46 @@ case *rsa.PrivateKey: ...                                       // --rsa 时
 **测量依据（obj 体积 top）**：`psa_crypto` 149.9 KB、`ecp_curves` 127 KB、`monocypher` 122.5 KB、
 `dispatch` 111.4 KB、`proto` 83.1 KB。其中三个是 mbedTLS（TLS 1.3 依赖 PSA，无法去），
 `monocypher` 是信封 AEAD，`dispatch`/`proto` 是我们自己的 RPC 面（v0.22 新增 11 个 handler 的直接代价）。
+
+### 4.79 v0.23 A2：vendor wasm3 并挂在能力开关后面
+
+**下载路径证明**：HTTP 归档下载（`Invoke-WebRequest` codeload）两次尝试都**无产出**；
+`git clone --depth 1 --branch v0.5.0` 一次成功。以后取第三方源码优先用 git。
+
+**vendor 范围（有意裁剪）**
+
+| 保留 | 内容 |
+|---|---|
+| `source/` 29 个文件 / 328 KB | 核心解释器（`m3_env`/`m3_parse`/`m3_compile`/`m3_exec`/…） |
+| `LICENSE` | MIT |
+| `VENDOR.md` | 排除清单 + 原因 + 上游版本与日期 |
+
+| 排除 | 原因 |
+|---|---|
+| `m3_api_wasi.c` / `m3_api_uvwasi.c` | 依赖 POSIX 头（`sys/types.h`/`fcntl.h`）并写**真实 fd**；植入体要把 stdout 收进 RPC 回复缓冲 |
+| `m3_api_libc.c` / `m3_api_tracer.c` / `m3_api_meta_wasi.c` | 调试/CLI 用不到 |
+
+**CMake 接线**
+
+```cmake
+if(SLIVER_ENABLE_WASM_EXT)
+  file(GLOB WASM3_SOURCES .../third_party/wasm3/source/*.c)
+  add_library(wasm3_vendor STATIC ...)
+  target_link_libraries(sliver_core PUBLIC $<$<BOOL:${SLIVER_ENABLE_WASM_EXT}>:wasm3_vendor>)
+endif()
+```
+
+第三方代码不套项目的警告策略（与 `mbedtls_vendor` 同）。
+
+**验证**
+
+```
+-- wasm3 vendored from .../third_party/wasm3/source (12 个 .c)
+-- capability gates: INPROC_CLR=0 WASM_EXT=1
+Windows 构建通过（build=0）
+size-report -EnableWasm: session 720,384 / beacon 722,944   ← 与默认构建**完全相同**
+```
+
+**为什么体积没涨**：还没有任何代码引用 wasm3，链接器把未引用的目标文件全部丢弃。
+这是 A2 的**预期**结果——真正的增量会在 A3 接上 WASI 垫片后出现，届时用 heavy 预算（900,000）判定。
+把"零增量"当成"wasm 不占空间"是错的，必须在 A3 后重测。
