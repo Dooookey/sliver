@@ -3097,3 +3097,25 @@ P2 EXT-CALL ok: call returned the module output
 | 门开 | `... cannot read the module` |
 
 两者都证明"客户端不会被挂住"，这正是这条断言要守的性质。
+
+### 4.86 v0.24 W3：进程内 CLR——**查证后决定延期**（不是做不动，是不划算）
+
+计划里 W3 是"手写 `ICorRuntimeHost` COM vtable + `Load_3`/`Invoke_3`"。动手前先查了参考实现怎么做的：
+
+| 事实 | 出处 |
+|---|---|
+| 参考实现**确实**用进程内 CLR | `implant/sliver/taskrunner/dotnet_windows.go`：`runtimeHost *clr.ICORRuntimeHost` |
+| 它靠 **重定向进程 STD 句柄** 抓输出 | `implant/vendor/github.com/Ne0nd0g/go-clr/io.go`：`origSTDOUT`、`SetStdHandle`、管道读回 |
+| 本机 Windows SDK **没有** `mscoree.h` | `Windows Kits/10/Include` 下 `mscoree*.h` 为 0 个 |
+
+**结论：延期，理由三条**
+
+1. **vtable 必须手写**（没有头文件），方法顺序错一位就是崩溃，而不是编译错误——这是"高风险低收益"的典型；
+2. **输出捕获要重定向进程级 std 句柄**，而植入体自己的日志线程也在写 stderr，两者会互相干扰；
+3. **能力本身已覆盖**：v0.23 的进程外路径（写临时文件 + `powershell LoadFile`）正是生产 C2 的主流做法，
+   运维效果等价，只是多一个 `powershell` 进程。
+
+`SLIVER_ENABLE_INPROC_CLR` 开关保留，`INVOKE_EXECUTE_ASSEMBLY` 在门开时仍走进程外并在日志里注明。
+真要补这一项，应作为**独立工作**（约 2 天）在能拿到 `mscoree.h` 或愿意承担 COM 风险的环境里做。
+
+**这条记录的价值**：避免下一个人重复"以为手写 vtable 很简单"的判断。

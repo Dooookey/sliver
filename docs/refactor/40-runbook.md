@@ -177,3 +177,19 @@ tr -d '\r' < go-tests.sh > /tmp/go-tests.sh && bash /tmp/go-tests.sh --unit-only
 - **改动后用真门禁验证**：`check-all`（16 步）是唯一权威；`ctest` 全绿 ≠ 功能可用。
 - **报告前先自问"我验证到哪一步"**：区分"编译通过 / 单测通过 / 门禁通过 / 真实链路通过"，
   没验证的部分直接说没验证。
+
+## 12. 计划任务：真正做到无人值守（`/RU SYSTEM`）
+
+`nightly.ps1` 现在的 `SliverNightly` 任务**只在用户登录会话里触发**。要它在无人登录时也跑：
+
+```cmd
+schtasks /Change /TN "SliverNightly" /RU "SYSTEM"
+```
+
+- 需要**管理员**权限（本仓库的开发环境通常没有，所以这条没有自动化）；
+- `SYSTEM` 会话没有用户环境变量，`nightly.ps1` 里对 `TEMP`/`SLIVER_ROOT_DIR` 的依赖会退回到
+  系统默认——这也是它现在**显式设置**这些变量的原因；
+- 撤销：`schtasks /Change /TN "SliverNightly" /RU "%USERNAME%"`。
+
+验证方式：改完之后立刻 `schtasks /Run /TN "SliverNightly"`，然后在**不登录**的情况下检查
+`build\nightly.log` 是否新增一行（登录时的验证不算数）。
