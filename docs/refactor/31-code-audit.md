@@ -3059,3 +3059,41 @@ ok: Go implant templates (generate)            ← 模板渲染 + 编译
 
 **体积**：wasm 构建 **815,616 / 817,664**（W1 增量 +3.1/+2.0 KB）。
 按计划把 heavy 预算从 900,000 **收紧到 880,000**（台账已记）。
+
+### 4.85 v0.24 W2：扩展的实机路径（register → list → call）
+
+v0.23 只覆盖了"门关 → 返回 not enabled"这一条路。W2 把它补成真的：
+
+```
+P2 EXT-CALL ok: registered 177 bytes
+P2 EXT-CALL ok: list contains the registered name
+P2 EXT-CALL ok: call returned the module output
+```
+
+**怎么做**
+
+| 侧 | 改动 |
+|---|---|
+| harness | 新增 `-WasmExt`：cmake 传 `-DSLIVER_ENABLE_WASM_EXT=ON`，并把 `STUB_EXT_WASM` 指向 `tests/fixtures/wasi-hello.wasm` |
+| stub（Go） | 当 `STUB_EXT_WASM` 存在时，经真实 RPC 做三件事：`RegisterExtension`(90) 注册 177 字节模块、`ListExtensions`(92) 断言含该名、`CallExtension`(91) 断言输出含 `hello\n` |
+| 门禁 | 新增第 7 步 `wasm extension path (register/list/call)`，共 **21 步** |
+
+这同时验证了**注册表的磁盘持久化**（注册写 `<TEMP>/sliver-ext/hello.wasm` + `index.txt`，列表读索引）。
+
+**一个顺手修掉的健壮性问题**
+
+第一次跑 `-WasmExt` 时注册失败：`register-extension: cannot write the module`。
+原因：harness 把 `TEMP` 指向一个**尚不存在**的目录，而 `mkdir` 不递归 → 创建 `sliver-ext` 失败。
+现在 `ext_dir()` 走**候选链 + 可写探测**：`TEMP`/`TMP` → 当前目录 → 平台默认，第一个能成功写入
+探测文件的胜出。这既修好了 harness，也让植入体在受限环境里不至于完全用不了扩展。
+
+**用两条断言区分两种构建**
+
+`notinstalled` 的调用错误文案随构建变化，断言也跟着分支：
+
+| 构建 | 期望错误 |
+|---|---|
+| 门关 | `... no extension runtime (SLIVER_ENABLE_WASM_EXT=OFF)` |
+| 门开 | `... cannot read the module` |
+
+两者都证明"客户端不会被挂住"，这正是这条断言要守的性质。
