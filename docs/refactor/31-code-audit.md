@@ -2961,3 +2961,32 @@ ok: wasm ABI cross-runtime (wazero reference)    ← Go 侧参照
 **这条测试的边界（写清楚，不含糊）**：它证明"同一模块在两个运行时输出与退出码一致"，
 **不证明**"Go 植入体的模板渲染路径逐字节一致"——那需要真的 `generate` 一个 Go 植入体并编译，
 属于更重的验证，未做。
+
+### 4.82 Go 模板渲染路径：**未能在本环境验证**（如实记录）
+
+v0.23 的双端比对（wazero vs 我们的 wasm3 垫片）已经证明**ABI 语义一致**，但它用的是 wazero 直连，
+绕过了 Go 植入体的**模板渲染**路径（`implant/sliver/extension/*.go` 是带 `{{if .Config.Debug}}`
+的模板）。本想把这一层也验证掉，结果卡在环境上。
+
+**尝试与结果**
+
+| 尝试 | 结果 |
+|---|---|
+| 用 PowerShell 驱动 `sliver-server.exe` 控制台跑 `generate` | 脚本里 `ReadLineAsync` 与 `BeginOutputReadLine` 混用报错；修掉后仍 exit=2、输出 0 字节。**放弃**（调试成本超过验证价值），脚本已删 |
+| 直接跑仓库已有的生成测试 `TestSliverExecutableWindows` | 它会生成**几十个**产物（wireguard/mtls/dns × 各架构 × beacon × debug），耗时以小时计——不适合当一次性验证 |
+| 新增聚焦测试 `TestGoImplantTemplatesRender`（只生成 1 个 mTLS/windows/amd64 会话式植入体） | **编译通过**，但执行被环境拒绝：`fork/exec ...\generate.test.exe: Access is denied`。同目录下 `server/c2` 的测试却能跑，说明是**该二进制**被拦（疑似 AV 按内容判定），不是 Go 测试整体不可用 |
+
+**结论**：这条路径需要一台**能执行新构建二进制**的机器。本环境做不到，所以
+`server/generate/goimplant_templates_test.go` **已加入仓库但未被执行**——它带 `sliver_generate`
+标签，不进任何门禁，不会造成"假绿"。
+
+要在有正常环境的机器上验证，一条命令：
+
+```bash
+go test -tags 'server go_sqlite sliver_generate' ./server/generate \
+        -run TestGoImplantTemplatesRender -timeout 120m -v
+```
+
+**为什么这条缺口不影响 v0.23 的结论**：ABI 语义已由 wazero/我们的垫片双端断言覆盖；
+未验证的是"模板能否渲染并编译"，属于构建工程问题，且它的失败方式会是**编译错误**（立刻可见），
+不会表现为"扩展行为诡异"。
