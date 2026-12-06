@@ -3645,3 +3645,45 @@ UnauthorizedAccessException: Access to the path
 
 **若确实想让 session/beacon 在体积上明显不同**：需要把 `beacon.c` 也从 session 构建里裁掉，
 目前被一个 ctest（`beacon_queue` 自检）挡住——属于要改测试与构建的地方，不是改一行能解决的。
+
+### 4.120 v0.30 W0（第一批）：zig 交叉工具链打通并验证
+
+**背景**：`generate-cpp` 此前**无法从 Windows 主机产出 Linux 产物**。cmake-matrix 已验证 zig 通路可行，
+本次把它移植进 implant-cpp 并跑通。
+
+**产物验证**
+
+```
+bin/implant: ELF 64-bit LSB executable, x86-64, dynamically linked, stripped
+2,510,744 bytes
+```
+
+Windows 侧既有测试不受影响：`ctest 15/15`。
+
+**移植中必须解决的四个问题（都写进了工具链注释）**
+
+| # | 问题 | 现象 | 解决 |
+|---|---|---|---|
+| 1 | 目标三元组走环境变量 | `set(ENV{...})` 不跨进程 → configure 正常、build 出的是 **PE** | 改用 `CMAKE_C_FLAGS_INIT` / `*_LINKER_FLAGS_INIT` 传 `-target` |
+| 2 | 包装器靠环境变量找 zig | `'zig' is not recognized` | **在构建目录生成包装器**，把 zig 绝对路径与缓存路径写死进去 |
+| 3 | zig 缓存默认在 `%LOCALAPPDATA%` | `unable to create compilation: AccessDenied` | `ZIG_GLOBAL_CACHE_DIR` / `ZIG_LOCAL_CACHE_DIR` 指到构建目录 |
+| 4 | 链接阶段要系统临时目录 | `unable to make temporary file: Permission denied`（187/188 步之后才失败） | 包装器内强制 `TEMP`/`TMP` 到构建目录，并在 configure 阶段建好该目录 |
+
+另有两条 CMake 侧的坑：
+
+- `try_compile` 在独立子项目里跑、看不到 `-D` 变量 → 必须 `list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES ...)`，
+  否则第二次 pass 报 "zig not found"；
+- CMake 归档收尾会调 `${CMAKE_RANLIB} <lib>`，而 `zig ar <lib>` 无命令字会报
+  `expected [relpos] for a,b,i modifier` → 置空 `CMAKE_C_ARCHIVE_FINISH`。
+
+**入库内容**
+
+| 项 | 说明 |
+|---|---|
+| `cmake/toolchains/windows-zig-linux.cmake` | 已验证的 zig 交叉工具链（含生成式包装器） |
+| `CMakePresets.json` | 新增 `zig-linux-x64` / `zig-linux-arm64` 与对应 build preset |
+| `cmake/vendor/cmake-matrix/` | 4 个模块 + 7 个工具链 + 2 个参考包装器，**仅作参考、未接线**（含 README 记录来源与待改造点） |
+| `.gitignore` | 忽略 `.zig-cache/` |
+
+**W0 尚未完成的部分**（下一步）：`DetectTarget`/`CompilerPreflight`/`ArtifactMetadata` 三个模块的
+适配与接线、其余 6 个工具链的逐个验证。
