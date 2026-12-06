@@ -442,3 +442,34 @@ P2 REGEXT-INIT ok: refused with "register-extension: Init entry points are not s
 ```
 
 **矩阵**：字段全对齐 45 → **46**，缺口 12 → **11**。
+
+### 4.103 v0.28 W2 收尾：11 个缺口的复核结论与矩阵收敛
+
+**逐条读代码后的分类（不是猜的）**
+
+| 类别 | 数量 | 请求 | 依据 |
+|---|---|---|---|
+| **工具误报（委托解析）** | 6 | `CHMOD`/`CP`/`MV`/`CHTIMES`/`EXECUTE`/`EXECUTE_WINDOWS` | handler 把整个 `req` 交给 `start_file_job`（worker 线程）或 `sliver_rpc_execute_async`（另一编译单元），字段在那里解析。一层调用图看不到线程入口 |
+| **无需读取（已确认）** | 3 | `SERVICES.Hostname`、`START_SERVICE.Hostname`、`UPLOAD.Encoder` | 前两者指向另一台主机（本植入体单机）；Encoder 由客户端施加 |
+| **真缺口（本轮修掉）** | 2 | `ENV.Name`、`INVOKE_MIGRATE.ProcName` | 见下 |
+
+**本轮实现的两个真缺口**
+
+1. **`ENV.Name(1)`**：原来无视请求、永远返回整个环境，`env PATH` 看起来成功但其实回了全部。
+   现在按名字过滤，未命中返回空块（wire 上"未设置"就是这个形态）。
+2. **`INVOKE_MIGRATE.ProcName(3)`**：原来只认 Pid，按名字迁移静默无效。
+   现在通过 `sliver_proc_list`（`ps` 用的同一份枚举）解析，大小写不敏感子串匹配、首个命中；
+   找不到就报 `no process named "..."`，而不是无声失败。
+
+**报告工具改进**：矩阵现在把结果分成三类——`gap` / `delegated`（交给 worker 或别的编译单元）/
+`n/a`（已确认无需读，附理由）。只有 `gap` 计为缺口。
+
+**矩阵最终状态：57/57 全部对齐，真实缺口 0。**
+
+**过程中被 POSIX `-Werror` 抓到的真 bug**
+
+`vars[i].key` 是字符数组，永远不为 NULL——我写的判空恒为假。MSVC 不警告，gcc 报了 `-Waddress`。
+这已经是本轮第二次"只有严格 POSIX 构建能发现"的问题（前一次是 `format-truncation`）。
+
+**验证**：Windows ctest 15/15、POSIX `-Werror` + ctest 14/14、harness `exit=0`，
+新增标记 `P2 MIGRATE-NAME ok`。
