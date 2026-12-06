@@ -3604,3 +3604,44 @@ UnauthorizedAccessException: Access to the path
 最后一条是这次排查最重要的教训：**错误信息只写进日志、不给到调用者，等于没有**。
 
 **验证**：按新布局 `configure OK` → `build OK`（`...\build\cppbuild\windows-amd64-PROBE\build\bin\implant.exe`）。
+
+### 4.119 为什么 session 与 beacon 产物"大小一样"
+
+**结论：大小相同是 PE 段对齐的结果，两个产物并不相同。**
+
+**实测（同一份配置，仅翻转 `beacon` 标志）**
+
+| 项 | beacon | session | 差值 |
+|---|---|---|---|
+| 文件大小 | 795,136 | 795,136 | **0** |
+| SHA-256 | `C8BC03DE…` | `FA02F68F…` | **不同** |
+| 不同字节数 | — | — | **706,566（88.9%）** |
+
+**段表对比（这才是关键）**
+
+| 段 | beacon | session | 差值 |
+|---|---|---|---|
+| `.text`（代码） | 563,856 | 563,520 | **−336** |
+| `.rdata` | 193,578 | 194,234 | +656 |
+| `.data` | 916,760 | 916,808 | +48 |
+| `.pdata` | 27,468 | 27,432 | −36 |
+| 合计 | — | — | **+332** |
+
+- `.text` 少了 **336 字节**：beacon 构建确实删掉了 `src/modes/session.c`（CMakeLists:262-264），剪枝**是生效的**；
+- 其余段反向变化几百字节（注入的配置块、异常表等）；
+- 合计只差 **332 字节**，而 PE 每个段的文件长度按 **0x200（512 字节）** 对齐 →
+  **这点差值全部落进填充里，文件大小不变。**
+
+**为什么 88.9% 的字节都变了**：删掉几百字节代码会让其后的所有地址整体位移，
+调试信息、重定位、字符串表跟着变——**内容大改、大小不变**是完全正常的。
+
+**CMakeLists 里早有注释**（第 63-64 行）：
+
+> Pruning the scheduler barely moves the needle (the linker already drops unreferenced code with
+> /OPT:REF), but pruning a whole transport does.
+
+**所以体积真正的杠杆是传输层**：你测到的 mtls 747KB / http 777KB / dns 775KB 正是整份传输源码被裁剪的结果
+（`channel_http.c` + `http_session.c` 约 1100 行），而不是调度器。
+
+**若确实想让 session/beacon 在体积上明显不同**：需要把 `beacon.c` 也从 session 构建里裁掉，
+目前被一个 ctest（`beacon_queue` 自检）挡住——属于要改测试与构建的地方，不是改一行能解决的。
