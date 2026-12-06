@@ -48,3 +48,5 @@
 | `rpc/dispatch.c` 单体 | **本版处理**（v0.28 W1） | 2784 行、62 个 handler，最大 `ls_collect` 448 行；拆分方案见 `62-plan-v0.28.md` |
 | 命令参数覆盖度 | **本版盘点**（v0.28 W0/W2） | 从未做过系统对照：服务端命令参数 vs C 侧实现 |
 | 测试夹具的"最小契约" | 持续 | 三条工程规则之一（`40-runbook.md` §11）：夹具必须镜像真实对端的最小契约，不能用简化桩掩盖真问题 |
+
+| 重连路径（C3）不稳定 | 可复现：`inject-config-selftest.ps1 -ReconnectRounds 2 -SoakWarmupSeconds 45`。三次运行中两次到达 `RECONNECT ok: round 3 after 2 drop(s)`（进程未重启、无泄漏），一次因植入体退避 60→120→240 s 耗尽窗口未回到第 3 轮。因此该模式默认关闭、不进门禁。查清方向：断链后植入体何时重置退避、harness 该等多久 |

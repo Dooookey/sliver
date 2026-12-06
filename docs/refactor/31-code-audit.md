@@ -3389,3 +3389,44 @@ ok   time budget: a normal module still runs inside the bound
 **一个构建坑**：POSIX 侧 `clock_gettime`/`CLOCK_REALTIME` 在严格 `-std=c11` 下不可见，
 必须先在文件顶部定义 `_POSIX_C_SOURCE 200809L`。门禁的 posix 步骤当场就红了——
 这正是"三个平台都编"的价值。
+
+### 4.95 v0.28 W4a：长跑护栏与重连路径（C3 部分完成）
+
+**已完成**
+
+| 项 | 结果 |
+|---|---|
+| C1 长跑脚本 | `inject-config-selftest.ps1 -SoakMinutes`：对端每 N 秒 ping+ls，harness 采样植入体 RSS/句柄 |
+| C2 泄漏判定 | RSS > +20% 或句柄 > +100 判 FAIL，曲线落盘 `build/soak-samples.csv` |
+| C4 nightly | `-ImplantSoakMinutes`（默认 30），结论进 nightly 日志行 `implant=` 字段 |
+
+**实测（4 分钟 / 15 s / 18 采样）**：`rss 10,293,248 -> 10,493,952 (+1.9%)`、`handles 163 -> 162 (-1)`、**SOAK ok**。
+
+**C3 重连路径：机制成立，但未稳定到可进门禁**
+
+`-drop-rounds N`（对端在检查后主动断开 N 次）+ harness `-ReconnectRounds N`。两次运行都到达
+`RECONNECT ok: round 3 after 2 drop(s)`，且采样显示**同一进程**存活、无泄漏（RSS +1.9%/+3.2%）。
+
+但第三次运行时，植入体的重连退避走到 `60 s → 120 s → 240 s`（三次连续失败），窗口内没能回到第 3 轮。
+原因未查清，因此：
+
+- 该模式**默认关闭**（`-ReconnectRounds 0`），不进门禁；
+- 需要时手动跑，结论按当时日志判断；
+- 已记入 `64-known-debts.md`，附复现命令。
+
+**两次方法论修正（都已落地）**
+
+1. **预热窗口**：第一版从进程启动（2.6 MB）采到检查跑完（10.6 MB），报出 297% 的"泄漏"——那是冷启动。
+   加 `-SoakWarmupSeconds`（默认 60）后同一 run 为 +1.9%。
+2. **重连模式的标记冲突**：`P2 CONCURRENCY ok` 与 `KILL ok` 都需要第二轮会话，而 soak/重连把第一轮占住。
+   现在这两种模式会**明确说明**这些检查未被覆盖，而不是假失败或假通过。
+
+**踩到的坑（都是我的）**
+
+| 现象 | 原因 |
+|---|---|
+| `SOAK tick 1 FAIL ping: want type 1 got 0` | ping 是 type 3 且要回显 nonce |
+| `want type 5 got 6` | LsReq(5) 的响应是 6 |
+| `declared and not used` | flag 在 `main()`、循环在 `handle()` |
+| 判定块打印 MISSING 却 exit=0 | 我把 verdict 插到了脚本第 76 行（第一个 `if ($Beacon)`），`$rc` 随后被重置 |
+| `unexpected keyword return` | 脚本拼接把两行粘成一行（两次） |
