@@ -414,3 +414,31 @@ P2 EXECASSEMBLY-ARGS ok: ProcessArgs reached the host ("")
 `path(512) + escaped(1024) + 包装串`，扩到 2600。这类问题只有开 `-Werror` 的 POSIX 构建会抓。
 
 **矩阵**：字段全对齐 44 → **45**，缺口 13 → **12**。
+
+### 4.102 v0.28 W2 item 4：RegisterExtensionReq 的 OS / Init
+
+两个字段此前无人读取，处理方式按语义分开：
+
+| 字段 | 处理 | 理由 |
+|---|---|---|
+| `OS(3)` | **校验**：非空且不含当前平台 → 拒绝，报 `module declares OS "plan9" but this implant runs on windows` | 注册一个本机跑不了的模块会浪费操作者时间，且看起来像成功 |
+| `Init(4)` | **显式拒绝**：`Init entry points are not supported by the WASI runtime` | WASI runner 调用模块的 `_start`，没有"独立 init 导出"的概念；接受却忽略等于谎报 |
+
+`OS` 的匹配是大小写不敏感、逗号/分号/空格分隔（参考实现就是这么填的）。
+
+**新增平台能力**：`sliver_platform_os_name()`（`windows` / `linux` / `darwin`），
+与 `sliver_platform_unsupported_name()` 同型——"我是哪个平台"本来就属于平台层。
+
+**顺带修掉**：重写 `tempfile.c` 时丢了 `#include <windows.h>`，`GetTickCount` 被当作隐式 int
+（MSVC 只报 C4013 警告）。这类问题在 `/WX` 下会直接失败，补上了。
+
+**验证**：`exit=0`
+
+```
+P2 REGEXT-OS ok: refused with "register-extension: module declares OS \"plan9\"
+                 but this implant runs on windows"
+P2 REGEXT-INIT ok: refused with "register-extension: Init entry points are not supported
+                 by the WASI runtime"
+```
+
+**矩阵**：字段全对齐 45 → **46**，缺口 12 → **11**。

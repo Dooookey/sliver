@@ -12,8 +12,8 @@
 | 项 | 数值 |
 |---|---|
 | 路由到的请求类型 | 57 |
-| 字段全部读取 | 45 |
-| **存在未读字段** | **12** |
+| 字段全部读取 | 46 |
+| **存在未读字段** | **11** |
 
 ## 1. 未读字段（W2 的缺口清单）
 
@@ -27,7 +27,6 @@
 | `EXECUTE_WINDOWS` | `handle_execute_windows_async_entry` | 1=Path, 2=Args, 4=Stdout, 5=Stderr, 9=Request | — | **1=Path**, **2=Args**, **4=Stdout**, **5=Stderr** |
 | `INVOKE_MIGRATE` | `handle_migrate` | 2=Data, 3=ProcName, 9=Request | 1, 2 | **3=ProcName** |
 | `MV` | `handle_mv_async` | 1=Src, 2=Dst, 9=Request | — | **1=Src**, **2=Dst** |
-| `REGISTER_EXTENSION` | `handle_register_extension` | 1=Name, 2=Data, 3=OS, 4=Init, 9=Request | 1, 2 | **3=OS**, **4=Init** |
 | `SERVICES` | `handle_services` | 1=Hostname, 9=Request | — | **1=Hostname** |
 | `START_SERVICE` | `handle_start_service` | 1=ServiceName, 2=ServiceDescription, 3=BinPath, 4=Hostname, 5=Arguments, 9=Request | 1, 2, 3, 5 | **4=Hostname** |
 | `UPLOAD` | `sliver_rpc_handle_upload` | 1=Path, 2=Encoder, 3=Data, 5=FileName, 9=Request | 1, 3, 5, 7 | **2=Encoder** |
@@ -60,6 +59,7 @@
 | `PS` | `sliver_rpc_handle_ps` | 9=Request |
 | `PWD` | `sliver_rpc_handle_pwd` | 9=Request |
 | `RECONFIGURE` | `handle_reconfigure` | 4=C2URI, 9=Request |
+| `REGISTER_EXTENSION` | `handle_register_extension` | 1=Name, 2=Data, 3=OS, 4=Init, 9=Request |
 | `REGISTRY_CREATE_KEY` | `handle_reg_create` | 1=Hive, 2=Path, 3=Key, 4=Hostname, 9=Request |
 | `REGISTRY_DELETE_KEY` | `handle_reg_delete` | 1=Hive, 2=Path, 3=Key, 4=Hostname, 9=Request |
 | `REGISTRY_LIST_VALUES` | `handle_reg_values` | 1=Hive, 2=Path, 4=Hostname, 9=Request |
