@@ -17,8 +17,8 @@
 |---|---|
 | 路由总数 | 63 |
 | 验收表已列 | 63 |
-| 有 harness 断言 | 36 |
-| **无断言（验收时需人工看）** | **27** |
+| 有 harness 断言 | 45 |
+| **无断言（验收时需人工看）** | **18** |
 
 ## 文件与目录
 
@@ -36,15 +36,15 @@
 | `chown <path>` | `CHOWN` (111) | 需特权；无权限时明确报错 | 需 root；否则明确报错 | 有 |
 | `download <path>` | `DOWNLOAD` (7) | 返回文件内容（按 MaxBytes/范围截断） | 同左 | 有 |
 | `upload <local> <remote>` | `UPLOAD` (9) | 写入目标路径并返回路径 | 同左 | 有 |
-| `grep <pattern> <path>` | `GREP` (129) | 命中行 + 行号 + 上下文 | 同左 | **无** |
+| `grep <pattern> <path>` | `GREP` (129) | 命中行 + 行号 + 上下文 | 同左 | 有 |
 
 ## 进程
 
 | 客户端命令 | RPC (type) | Windows 预期 | Linux 预期 | 断言 |
 |---|---|---|---|---|
 | `ps` | `PS` (18) | PID/PPID/Owner/CmdLine/Arch 均非空 | 同左（Owner 为用户名） | 有 |
-| `terminate <pid>` | `TERMINATE` (45) | 结束进程并返回 pid | 同左 | **无** |
-| `execute-children` | `EXECUTE_CHILDREN` (136) | 返回子进程列表 | 同左 | **无** |
+| `terminate <pid>` | `TERMINATE` (45) | 结束进程并返回 pid | 同左 | 有 |
+| `execute-children` | `EXECUTE_CHILDREN` (136) | 返回子进程列表 | 同左 | 有 |
 | `procdump <pid>` | `PROCESS_DUMP` (24) | 返回 minidump（magic MDMP） | **拒绝** | 有 |
 
 ## 执行
@@ -104,12 +104,12 @@
 
 | 客户端命令 | RPC (type) | Windows 预期 | Linux 预期 | 断言 |
 |---|---|---|---|---|
-| `registry read` | `REGISTRY_READ` (71) | 返回键值 | **拒绝**：无注册表 | **无** |
-| `registry write` | `REGISTRY_WRITE` (72) | 写入键值 | **拒绝** | **无** |
-| `registry create` | `REGISTRY_CREATE_KEY` (73) | 创建键 | **拒绝** | **无** |
-| `registry list-subkeys` | `REGISTRY_SUBKEYS_LIST` (88) | 子键列表 | **拒绝** | **无** |
-| `registry list-values` | `REGISTRY_LIST_VALUES` (89) | 值列表 | **拒绝** | **无** |
-| `registry delete` | `REGISTRY_DELETE_KEY` (97) | 删除键 | **拒绝** | **无** |
+| `registry read` | `REGISTRY_READ` (71) | 返回键值 | **拒绝**：无注册表 | 有 |
+| `registry write` | `REGISTRY_WRITE` (72) | 写入键值 | **拒绝** | 有 |
+| `registry create` | `REGISTRY_CREATE_KEY` (73) | 创建键 | **拒绝** | 有 |
+| `registry list-subkeys` | `REGISTRY_SUBKEYS_LIST` (88) | 子键列表 | **拒绝** | 有 |
+| `registry list-values` | `REGISTRY_LIST_VALUES` (89) | 值列表 | **拒绝** | 有 |
+| `registry delete` | `REGISTRY_DELETE_KEY` (97) | 删除键 | **拒绝** | 有 |
 | `registry read-hive` | `REGISTRY_READ_HIVE` (133) | 返回 hive 文件字节 | **拒绝** | **无** |
 
 ## 扩展

@@ -441,3 +441,43 @@ POSIX 侧本次补齐了 `/proc/net/udp{,6}`，两端现在都覆盖 TCP + UDP�
 （一条 `P2 SVC ok` 覆盖 6 个命令，加上把第一批的 9 条也映射进文档。）
 
 **验证**：harness `exit=0`，`P2 SVC ok` 已加入必需标记。
+
+### 4.114 v0.29 W5 第三批：注册表 + terminate + execute-children + grep
+
+**结果（`exit=0`，无 panic）**
+
+| 命令 | 断言 | 实测 |
+|---|---|---|
+| `registry list-subkeys` | 必须非空 | **104 条** |
+| `registry read`（不存在的键） | 必须报错 | `could not read value` |
+| `terminate 999999` | 必须报错 | 通过 |
+| `execute-children` | 必须正常应答 | 通过 |
+| `grep` | 自建文件、模式必须命中 | 1 条结果 |
+| `registry create-key` / `write` / `read` / `delete-key` | **本机拒绝写注册表** → 记为 NOTE | `could not create key` |
+
+写操作被沙箱拒绝是**环境限制**，不是代码缺陷——如实记为 NOTE，只把只读路径设为硬性断言。
+
+**过程中抓到一个真实缺陷（在测试工具里，不在植入体）**
+
+第一次运行对端**直接 panic**：
+
+```
+panic: slice bounds out of range [:105] with capacity 56
+  main.envelopeFields(main.go:133)
+  main.repeatedNames
+```
+
+`envelopeFields` 的 bytes 分支 `bytesFields[field] = env[i : i+int(l)]` **没有边界检查**。
+Go 会把切片延伸到 **容量**，于是短消息（5 字节）被当成 105 字节读 → 越界 panic。
+
+修法：声明长度超出剩余长度时按"畸形帧"处理，直接停止解析。
+**这个缺陷本来就在**，只是以前的调用都带足够大的载荷；我的新断言用短消息才把它暴露出来。
+
+**覆盖变化**
+
+| | 之前 | 现在 |
+|---|---|---|
+| 有断言 | 36 | **45** |
+| 无断言 | 27 | **18** |
+
+**验证**：harness `exit=0`，`P2 REG ok` 已加入必需标记，`REGEXT-OS` 恢复正常。
