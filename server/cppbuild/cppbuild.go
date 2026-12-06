@@ -106,6 +106,13 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 		return "", err
 	}
 
+	// Environment check runs first, before anything is written to disk. A missing toolchain used to
+	// surface as "cmake -S: exit status 1" minutes later, after a build tree had been created; now the
+	// answer is immediate and says what to install.
+	if err := RequireTarget(config.GOOS, config.GOARCH); err != nil {
+		return "", err
+	}
+
 	tgt, err := resolveTarget(config.GOOS, config.GOARCH, format, opts)
 	if err != nil {
 		return "", err

@@ -1,0 +1,503 @@
+// Package cppbuild: host capability probing.
+//
+// generate-cpp has to answer "can this machine build that target, and with what" *before* it touches
+// the disk. Until now the answer was discovered by starting a build and reading the wreckage: a
+// missing zig showed up as "cmake -S: exit status 1" several minutes later.
+//
+// The model mirrors the reference matrix's doctor: every component is PASS, WARN or FAIL with a fix
+// command. A target is buildable when its first toolchain in the chain is PASS.
+package cppbuild
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+)
+
+// CheckStatus is the verdict for one component.
+type CheckStatus string
+
+const (
+	StatusPass CheckStatus = "PASS"
+	StatusWarn CheckStatus = "WARN"
+	StatusFail CheckStatus = "FAIL"
+)
+
+// Check is one line of the environment report.
+type Check struct {
+	Name   string      `json:"name"`
+	Status CheckStatus `json:"status"`
+	Detail string      `json:"detail"` // version or path, or what is missing
+	Fix    string      `json:"fix"`    // copy-pasteable remedy, empty when status is PASS
+}
+
+// HostReport is the full capability picture for this machine.
+type HostReport struct {
+	HostOS   string  `json:"host_os"`
+	HostArch string  `json:"host_arch"`
+	Checks   []Check `json:"checks"`
+}
+
+// toolchainProbe describes one way to reach a target.
+type toolchainProbe struct {
+	Name string // human name, also what the operator can force
+	Tool string // the binary or directory the probe looks for
+	Fix  string // what to do when it is missing
+	// check reports the version/path detail and whether the tool is usable.
+	check func() (bool, string)
+}
+
+func lookTool(names ...string) (string, bool) {
+	for _, n := range names {
+		if p, err := exec.LookPath(n); err == nil {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+// findIn checks a list of directories for one of the given names. Tools like cl.exe are installed but
+// not on PATH (vcvars adds them per-shell), so a PATH-only probe reports a capable machine as unable
+// to build anything - which is exactly what the first version did.
+func findIn(dirs []string, names ...string) (string, bool) {
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		for _, n := range names {
+			candidate := filepath.Join(dir, n)
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				return candidate, true
+			}
+		}
+	}
+	return "", false
+}
+
+// vswherePath is the documented way to locate a Visual Studio installation without guessing paths.
+func vswherePath() string {
+	pf := os.Getenv("ProgramFiles(x86)")
+	if pf == "" {
+		pf = `C:\Program Files (x86)`
+	}
+	return filepath.Join(pf, "Microsoft Visual Studio", "Installer", "vswhere.exe")
+}
+
+// findMSVC locates cl.exe the way the build does: through vswhere, not through PATH.
+func findMSVC() (string, bool) {
+	vs := vswherePath()
+	if _, err := os.Stat(vs); err == nil {
+		out, err := exec.Command(vs, "-latest", "-products", "*",
+			"-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+			"-property", "installationPath").Output()
+		if err == nil {
+			root := strings.TrimSpace(string(out))
+			if root != "" {
+				tools := filepath.Join(root, "VC", "Tools", "MSVC")
+				entries, _ := os.ReadDir(tools)
+				// Newest toolset first: the directory names sort by version.
+				for i := len(entries) - 1; i >= 0; i-- {
+					if !entries[i].IsDir() {
+						continue
+					}
+					bin := filepath.Join(tools, entries[i].Name(), "bin", "Hostx64", "x64")
+					if p, ok := findIn([]string{bin}, "cl.exe"); ok {
+						return p, true
+					}
+				}
+			}
+		}
+	}
+	// A developer shell (vcvars already run) is the other legitimate case.
+	return lookTool("cl.exe")
+}
+
+// clangCLDirs covers PATH, the LLVM installer default, the copy Visual Studio ships, and an explicit
+// override for portable layouts.
+func clangCLDirs() []string {
+	dirs := []string{os.Getenv("SLIVER_CLANG_CL_BIN")}
+	if pf := os.Getenv("ProgramFiles"); pf != "" {
+		dirs = append(dirs, filepath.Join(pf, "LLVM", "bin"))
+	}
+	if pf := os.Getenv("ProgramFiles(x86)"); pf != "" {
+		dirs = append(dirs, filepath.Join(pf, "Microsoft Visual Studio", "2022",
+			"BuildTools", "VC", "Tools", "Llvm", "x64", "bin"))
+		dirs = append(dirs, filepath.Join(pf, "Microsoft Visual Studio", "2022",
+			"Community", "VC", "Tools", "Llvm", "x64", "bin"))
+	}
+	return dirs
+}
+
+// msvcToolsetDir returns the newest MSVC toolset root (…/VC/Tools/MSVC/<ver>), or "".
+func msvcToolsetDir() string {
+	vs := vswherePath()
+	if _, err := os.Stat(vs); err != nil {
+		return ""
+	}
+	out, err := exec.Command(vs, "-latest", "-products", "*",
+		"-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+		"-property", "installationPath").Output()
+	if err != nil {
+		return ""
+	}
+	root := strings.TrimSpace(string(out))
+	if root == "" {
+		return ""
+	}
+	tools := filepath.Join(root, "VC", "Tools", "MSVC")
+	entries, _ := os.ReadDir(tools)
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].IsDir() {
+			return filepath.Join(tools, entries[i].Name())
+		}
+	}
+	return ""
+}
+
+// hasMSVCArch reports whether the installed toolset carries libraries for the given target arch.
+// cl.exe itself is the same binary for every target; the ARM64 component is what may be missing, and
+// reporting arm64 as buildable without it produces a link failure much later.
+func hasMSVCArch(arch string) (bool, string) {
+	toolset := msvcToolsetDir()
+	if toolset == "" {
+		return false, "MSVC toolset not found"
+	}
+	lib := filepath.Join(toolset, "lib", arch)
+	if info, err := os.Stat(lib); err != nil || !info.IsDir() {
+		return false, "no " + arch + " libraries in " + toolset + " (install the " + arch + " build tools component)"
+	}
+	return true, lib
+}
+
+func findClangCL() (string, bool) {
+	if p, ok := lookTool("clang-cl", "clang-cl.exe"); ok {
+		return p, true
+	}
+	return findIn(clangCLDirs(), "clang-cl.exe", "clang-cl")
+}
+
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return strings.TrimSpace(s[:i])
+	}
+	return strings.TrimSpace(s)
+}
+
+// semverAtLeast pulls the first x.y(.z) out of a version string and compares it.
+func semverAtLeast(out string, major, minor int) bool {
+	re := regexp.MustCompile(`(\d+)\.(\d+)`)
+	m := re.FindStringSubmatch(out)
+	if m == nil {
+		return false
+	}
+	var ma, mi int
+	fmt.Sscanf(m[1], "%d", &ma)
+	fmt.Sscanf(m[2], "%d", &mi)
+	if ma != major {
+		return ma > major
+	}
+	return mi >= minor
+}
+
+// probeCMake is a hard requirement for every target: without it nothing builds.
+func probeCMake() (bool, string) {
+	p, ok := lookTool("cmake")
+	if !ok {
+		return false, "not found"
+	}
+	out, err := exec.Command(p, "--version").CombinedOutput()
+	if err != nil {
+		return false, "cannot run: " + err.Error()
+	}
+	if !semverAtLeast(string(out), 3, 25) {
+		return false, firstLine(string(out)) + " (need >= 3.25)"
+	}
+	return true, firstLine(string(out)) + " (" + p + ")"
+}
+
+func probeNinja() (bool, string) {
+	p, ok := lookTool("ninja")
+	if !ok {
+		return false, "not found"
+	}
+	out, err := exec.Command(p, "--version").CombinedOutput()
+	if err != nil {
+		return false, "cannot run: " + err.Error()
+	}
+	return true, firstLine(string(out)) + " (" + p + ")"
+}
+
+func probeSimple(tool string, args ...string) func() (bool, string) {
+	return func() (bool, string) {
+		p, ok := lookTool(tool)
+		if !ok {
+			return false, "not found"
+		}
+		if len(args) == 0 {
+			return true, p
+		}
+		out, err := exec.Command(p, args...).CombinedOutput()
+		if err != nil {
+			return true, p // present, version unknown
+		}
+		return true, firstLine(string(out)) + " (" + p + ")"
+	}
+}
+
+// probeZig needs a version check: 0.11 and older lack complete glibc support and fail with
+// "unable to find libc" deep into a build.
+func probeZig() (bool, string) {
+	p := ""
+	if dir := os.Getenv("SLIVER_ZIG_BIN"); dir != "" {
+		candidate := filepath.Join(dir, "zig")
+		if runtime.GOOS == "windows" {
+			candidate += ".exe"
+		}
+		if _, err := os.Stat(candidate); err == nil {
+			p = candidate
+		}
+	}
+	if p == "" {
+		var ok bool
+		if p, ok = lookTool("zig", "zig.exe"); !ok {
+			return false, "not found"
+		}
+	}
+	out, err := exec.Command(p, "version").CombinedOutput()
+	if err != nil {
+		return false, "cannot run: " + err.Error()
+	}
+	if !semverAtLeast(string(out), 0, 13) {
+		return false, firstLine(string(out)) + " (need >= 0.13)"
+	}
+	return true, firstLine(string(out)) + " (" + p + ")"
+}
+
+// probeXwin looks for the SDK layout, not just an executable: xwin ships data, and a half-splatted
+// directory fails much later with a confusing missing-header error.
+func probeXwin() (bool, string) {
+	root := os.Getenv("XWIN_ROOT")
+	if root == "" {
+		home, _ := os.UserHomeDir()
+		root = filepath.Join(home, "xwin")
+	}
+	crt := filepath.Join(root, "crt", "include")
+	sdk := filepath.Join(root, "sdk", "include", "ucrt", "stdio.h")
+	if _, err := os.Stat(crt); err != nil {
+		return false, "no xwin data at " + root
+	}
+	if _, err := os.Stat(sdk); err != nil {
+		return false, "xwin data incomplete at " + root + " (missing sdk/include/ucrt/stdio.h)"
+	}
+	return true, root
+}
+
+// toolchainsFor returns the probe chain for a target on this host, most preferred first.
+func toolchainsFor(hostOS, goos, goarch string) []toolchainProbe {
+	switch {
+	case hostOS == "windows" && goos == "windows":
+		if goarch == "arm64" {
+			// The x64 cl.exe is always present; the arm64 libs are a separate component, so the
+			// probe has to look at the libraries rather than at the compiler.
+			return []toolchainProbe{
+				{Name: "msvc-arm64", Tool: "cl.exe",
+					Fix:   "install the ARM64 build tools component (MSVC v143 ARM64)",
+					check: func() (bool, string) { return hasMSVCArch("arm64") }},
+			}
+		}
+		if goarch == "386" {
+			return []toolchainProbe{
+				{Name: "msvc-x86", Tool: "cl.exe",
+					Fix:   "install the x86 build tools component (MSVC v143 x86/x64)",
+					check: func() (bool, string) { return hasMSVCArch("x86") }},
+			}
+		}
+		return []toolchainProbe{
+			{Name: "msvc", Tool: "cl.exe",
+				Fix: "install the VC.Tools.x86.x64 component (vs_BuildTools.exe --add ...)",
+				check: func() (bool, string) {
+					if p, ok := findMSVC(); ok {
+						return true, p
+					}
+					return false, "cl.exe not found (looked via vswhere and PATH)"
+				}},
+			{Name: "clang-cl", Tool: "clang-cl",
+				Fix: "install LLVM (winget install LLVM.LLVM); VS also ships one under VC/Tools/Llvm",
+				check: func() (bool, string) {
+					if p, ok := findClangCL(); ok {
+						return true, p
+					}
+					return false, "clang-cl not found (PATH, LLVM install dir, VS Llvm dir)"
+				}},
+		}
+	case hostOS == "windows" && goos == "linux":
+		return []toolchainProbe{
+			{Name: "zig", Tool: "zig", Fix: "winget install zig.zig (needs >= 0.13)", check: probeZig},
+		}
+	case hostOS == "linux" && goos == "windows":
+		prefix := "x86_64-w64-mingw32"
+		switch goarch {
+		case "386":
+			prefix = "i686-w64-mingw32"
+		case "arm64":
+			prefix = "aarch64-w64-mingw32"
+		}
+		return []toolchainProbe{
+			{Name: "mingw", Tool: prefix + "-gcc", Fix: "sudo apt install mingw-w64", check: probeSimple(prefix + "-gcc")},
+			{Name: "clang-cl-xwin", Tool: "clang-cl", Fix: "sudo apt install clang lld llvm && xwin splat --output ~/xwin",
+				check: func() (bool, string) {
+					ok, detail := probeSimple("clang-cl")()
+					if !ok {
+						return false, detail
+					}
+					xok, xdetail := probeXwin()
+					if !xok {
+						return false, detail + "; " + xdetail
+					}
+					return true, detail + " + xwin " + xdetail
+				}},
+		}
+	case hostOS == "linux" && goos == "linux":
+		if goarch == "arm64" {
+			return []toolchainProbe{
+				{Name: "aarch64-gcc", Tool: "aarch64-linux-gnu-gcc", Fix: "sudo apt install gcc-aarch64-linux-gnu",
+					check: probeSimple("aarch64-linux-gnu-gcc")},
+				{Name: "zig", Tool: "zig", Fix: "install zig >= 0.13", check: probeZig},
+			}
+		}
+		return []toolchainProbe{
+			{Name: "gcc", Tool: "gcc", Fix: "sudo apt install build-essential", check: probeSimple("gcc")},
+			{Name: "clang", Tool: "clang", Fix: "sudo apt install clang", check: probeSimple("clang")},
+		}
+	}
+	return nil
+}
+
+// ProbeHost builds the capability report. It never fails: a missing tool is a WARN, and the caller
+// decides whether the requested target is reachable.
+func ProbeHost() HostReport {
+	rep := HostReport{HostOS: runtime.GOOS, HostArch: runtime.GOARCH}
+
+	add := func(name string, hard bool, probe func() (bool, string), fix string) {
+		ok, detail := probe()
+		status := StatusPass
+		if !ok {
+			if hard {
+				status = StatusFail
+			} else {
+				status = StatusWarn
+			}
+		}
+		c := Check{Name: name, Status: status, Detail: detail}
+		if !ok {
+			c.Fix = fix
+		}
+		rep.Checks = append(rep.Checks, c)
+	}
+
+	add("cmake", true, probeCMake, "apt install cmake / winget install Kitware.CMake (>= 3.25)")
+	add("ninja", false, probeNinja, "apt install ninja-build / winget install Ninja-build.Ninja")
+	add("msvc (cl.exe)", false, func() (bool, string) {
+		if p, ok := findMSVC(); ok {
+			return true, p
+		}
+		return false, "not found via vswhere or PATH"
+	}, "Windows: install the VC.Tools.x86.x64 component (vs_BuildTools.exe --add ...)")
+	add("clang-cl", false, func() (bool, string) {
+		if p, ok := findClangCL(); ok {
+			return true, p
+		}
+		return false, "not found in PATH, LLVM install dir or VS Llvm dir"
+	}, "Windows: winget install LLVM.LLVM   Linux: apt install clang")
+	add("zig", false, probeZig, "winget install zig.zig (>= 0.13)")
+	add("mingw-w64 (x86_64)", false, probeSimple("x86_64-w64-mingw32-gcc"), "apt install mingw-w64")
+	add("aarch64 cross", false, probeSimple("aarch64-linux-gnu-gcc"), "apt install gcc-aarch64-linux-gnu")
+	add("musl-gcc", false, probeSimple("musl-gcc"), "apt install musl-tools")
+	add("xwin", false, probeXwin, "cargo install xwin && xwin --accept-license splat --output ~/xwin")
+	add("wine", false, probeSimple("wine"), "apt install wine (only needed to run cross-built tests)")
+
+	return rep
+}
+
+// TargetSupport is one row of the "what can this machine build" table.
+type TargetSupport struct {
+	GOOS      string `json:"goos"`
+	GOARCH    string `json:"goarch"`
+	Available bool   `json:"available"`
+	Toolchain string `json:"toolchain"`
+	Detail    string `json:"detail"`
+}
+
+// SupportedTargets evaluates every target of interest against the host report.
+func SupportedTargets(rep HostReport) []TargetSupport {
+	type want struct{ goos, goarch string }
+	wants := []want{
+		{"windows", "amd64"}, {"windows", "386"}, {"windows", "arm64"},
+		{"linux", "amd64"}, {"linux", "arm64"},
+	}
+	out := make([]TargetSupport, 0, len(wants))
+	for _, w := range wants {
+		row := TargetSupport{GOOS: w.goos, GOARCH: w.goarch}
+		chain := toolchainsFor(rep.HostOS, w.goos, w.goarch)
+		for _, tc := range chain {
+			if ok, detail := tc.check(); ok {
+				row.Available = true
+				row.Toolchain = tc.Name
+				row.Detail = detail
+				break
+			} else if row.Detail == "" {
+				row.Detail = tc.Name + ": " + detail
+			}
+		}
+		if !row.Available && len(chain) == 0 {
+			row.Detail = "no toolchain path from " + rep.HostOS + " to " + w.goos + "/" + w.goarch
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// RequireTarget is the gate the build runs first. It returns a fully formed refusal when the target
+// cannot be built here, naming what is missing and how to get it - the caller adds it to the error.
+func RequireTarget(goos, goarch string) error {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		return fmt.Errorf("cppbuild: this host (%s) has no supported toolchain path", runtime.GOOS)
+	}
+	for _, row := range SupportedTargets(ProbeHost()) {
+		if row.GOOS != goos || row.GOARCH != goarch {
+			continue
+		}
+		if row.Available {
+			return nil
+		}
+		return fmt.Errorf("cppbuild: cannot build %s/%s on this %s host.\n  %s\n  see docs/refactor/73-build-env-guidance.md",
+			goos, goarch, runtime.GOOS, row.Detail)
+	}
+	return fmt.Errorf("cppbuild: %s/%s is not a supported target", goos, goarch)
+}
+
+// FormatReport renders the environment report as the operator-facing table.
+func FormatReport(rep HostReport) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "host: %s/%s\n", rep.HostOS, rep.HostArch)
+	fmt.Fprintf(&b, "%-22s %-5s %s\n", "component", "state", "detail")
+	for _, c := range rep.Checks {
+		fmt.Fprintf(&b, "%-22s %-5s %s\n", c.Name, c.Status, c.Detail)
+		if c.Fix != "" {
+			fmt.Fprintf(&b, "%-22s %-5s %s\n", "", "", "fix: "+c.Fix)
+		}
+	}
+	fmt.Fprintf(&b, "\n%-18s %-9s %-12s %s\n", "target", "buildable", "toolchain", "detail")
+	for _, t := range SupportedTargets(rep) {
+		avail := "no"
+		if t.Available {
+			avail = "yes"
+		}
+		fmt.Fprintf(&b, "%-18s %-9s %-12s %s\n", t.GOOS+"/"+t.GOARCH, avail, t.Toolchain, t.Detail)
+	}
+	return b.String()
+}
