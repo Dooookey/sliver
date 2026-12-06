@@ -7,7 +7,7 @@
 
 | 项 | 数值 |
 |---|---|
-| `dispatch.c` 总行数 | **2096**（非空 1925） |
+| `dispatch.c` 总行数 | **2028**（非空 1857） |
 | 派发路由条目 | 77 |
 | 被路由到的 handler | 64 |
 | 文件内定义的 handler | 40 |
@@ -56,7 +56,7 @@
 | `（无标签）` | GREP_REQ | GREP_REQ | `handle_grep_v2` | **37** | — |
 | `make-token` | MAKE_TOKEN_REQ | MAKE_TOKEN | `handle_make_token` | — | — |
 | `（无标签）` | RUNAS_REQ | RUNAS | `handle_runas` | **31** | — |
-| `（无标签）` | TASK_REQ | TASK_REQ | `handle_task` | **161** | 1,2,3,4 |
+| `（无标签）` | TASK_REQ | TASK_REQ | `handle_task` | **92** | 1,2,3,4 |
 | `（无标签）` | INVOKE_EXECUTE_ASSEMBLY_REQ | EXECUTE_ASSEMBLY | `handle_execute_assembly` | **69** | 1 |
 | `（无标签）` | SIDELOAD_REQ | SIDELOAD | `handle_sideload` | **89** | 1,4 |
 | `（无标签）` | INVOKE_MIGRATE_REQ | INVOKE_MIGRATE_REQ | `handle_migrate` | **65** | 1,2 |
@@ -92,18 +92,18 @@
 
 | handler | 起始行 | 行数 |
 |---|---|---|
-| `handle_ssh_command` | 1631 | 313 |
-| `handle_task` | 1247 | 161 |
-| `handle_ping_impl` | 1944 | 154 |
-| `sliver_rpc_handle_upload` | 337 | 140 |
-| `handle_start_service` | 1103 | 113 |
-| `handle_reconfigure` | 901 | 108 |
-| `handle_sideload` | 1477 | 89 |
-| `handle_chtimes_entry` | 667 | 72 |
-| `handle_execute_assembly` | 1408 | 69 |
-| `handle_migrate` | 1566 | 65 |
-| `sliver_rpc_handle_download` | 273 | 64 |
-| `sliver_rpc_handle_ls` | 76 | 62 |
+| `handle_ssh_command` | 1563 | 313 |
+| `handle_ping_impl` | 1876 | 154 |
+| `sliver_rpc_handle_upload` | 338 | 140 |
+| `handle_start_service` | 1104 | 113 |
+| `handle_reconfigure` | 902 | 108 |
+| `handle_task` | 1248 | 92 |
+| `handle_sideload` | 1409 | 89 |
+| `handle_chtimes_entry` | 668 | 72 |
+| `handle_execute_assembly` | 1340 | 69 |
+| `handle_migrate` | 1498 | 65 |
+| `sliver_rpc_handle_download` | 274 | 64 |
+| `sliver_rpc_handle_ls` | 77 | 62 |
 
 ## 3. 客户端命令（含子命令）
 
@@ -257,12 +257,12 @@
 > W2 逐条实现时必须先确认（是否是植入体命令），再决定（实现 / 标注不适用）。
 ## 6. 未解析项
 
-- `sliver_rpc_execute_async`（37 行，第 477 行起）没有被 `g_handlers[]` 路由：确认它是否由别的 handler 间接调用
-- `handle_cp_entry`（26 行，第 553 行起）没有被 `g_handlers[]` 路由：确认它是否由别的 handler 间接调用
-- `handle_mv_entry`（25 行，第 579 行起）没有被 `g_handlers[]` 路由：确认它是否由别的 handler 间接调用
-- `handle_chmod_entry`（20 行，第 604 行起）没有被 `g_handlers[]` 路由：确认它是否由别的 handler 间接调用
-- `handle_chtimes_entry`（72 行，第 667 行起）没有被 `g_handlers[]` 路由：确认它是否由别的 handler 间接调用
-- `start_file_job`（28 行，第 739 行起）没有被 `g_handlers[]` 路由：确认它是否由别的 handler 间接调用
+- `sliver_rpc_execute_async`（37 行，第 478 行起）没有被 `g_handlers[]` 路由：确认它是否由别的 handler 间接调用
+- `handle_cp_entry`（26 行，第 554 行起）没有被 `g_handlers[]` 路由：确认它是否由别的 handler 间接调用
+- `handle_mv_entry`（25 行，第 580 行起）没有被 `g_handlers[]` 路由：确认它是否由别的 handler 间接调用
+- `handle_chmod_entry`（20 行，第 605 行起）没有被 `g_handlers[]` 路由：确认它是否由别的 handler 间接调用
+- `handle_chtimes_entry`（72 行，第 668 行起）没有被 `g_handlers[]` 路由：确认它是否由别的 handler 间接调用
+- `start_file_job`（28 行，第 740 行起）没有被 `g_handlers[]` 路由：确认它是否由别的 handler 间接调用
 - 路由指向 `handle_execute_windows_async_entry`，但文件里没有匹配签名的定义
 - 路由指向 `handle_chown`，但文件里没有匹配签名的定义
 - 路由指向 `handle_kill_session`，但文件里没有匹配签名的定义
