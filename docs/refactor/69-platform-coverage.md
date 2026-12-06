@@ -11,15 +11,13 @@
 | 路由总数 | 63 |
 | 双平台实现 | 41 |
 | 明确拒绝 | 11 |
-| **需补** | **1** |
+| **需补** | **0** |
 | 待复核 | 0 |
-| **缺 harness 断言** | **48** |
+| **缺 harness 断言** | **47** |
 
 ## 1. 需补清单（W4 的输入）
 
-| 请求 | handler | 结论 | win | posix | 平台 API | 断言 |
-|---|---|---|---|---|---|---|
-| `SCREENSHOT` | `handle_screenshot` | **需补（桩实现）** | impl | stub | sliver_screenshot_capture | **否** |
+- 无
 
 ## 2. 缺少 harness 断言（W5 的输入）
 
@@ -34,7 +32,6 @@
 | `PWD` | `sliver_rpc_handle_pwd` | 双平台实现 |
 | `RM` | `sliver_rpc_handle_rm` | 双平台实现 |
 | `MKDIR` | `sliver_rpc_handle_mkdir` | 双平台实现 |
-| `PS` | `sliver_rpc_handle_ps` | 双平台实现 |
 | `TERMINATE` | `sliver_rpc_handle_terminate` | 双平台实现 |
 | `DOWNLOAD` | `sliver_rpc_handle_download` | 双平台实现 |
 | `UPLOAD` | `sliver_rpc_handle_upload` | 委托（worker/其他单元） |
@@ -42,7 +39,7 @@
 | `SHELL` | `sliver_rpc_handle_shell` | 双平台实现 |
 | `SHELL_RESIZE` | `sliver_rpc_handle_shell_resize` | 共享逻辑（无平台差异） |
 | `PORTFWD` | `sliver_rpc_handle_portfwd` | 双平台实现 |
-| `SCREENSHOT` | `handle_screenshot` | **需补（桩实现）** |
+| `SCREENSHOT` | `handle_screenshot` | 平台专属（另一侧合理拒绝） |
 | `GETPRIVS` | `handle_getprivs` | 双平台实现 |
 | `IFCONFIG` | `handle_ifconfig` | 双平台实现 |
 | `NETSTAT` | `handle_netstat` | 双平台实现 |
@@ -91,7 +88,7 @@
 | `CD` | `sliver_rpc_handle_cd` | 双平台实现 | impl | impl | sliver_fs_chdir, sliver_fs_getcwd | 是 |
 | `RM` | `sliver_rpc_handle_rm` | 双平台实现 | impl | impl | sliver_fs_remove | **否** |
 | `MKDIR` | `sliver_rpc_handle_mkdir` | 双平台实现 | impl | impl | sliver_fs_mkdir | **否** |
-| `PS` | `sliver_rpc_handle_ps` | 双平台实现 | impl | impl | sliver_proc_free, sliver_proc_list | **否** |
+| `PS` | `sliver_rpc_handle_ps` | 双平台实现 | impl | impl | sliver_proc_free, sliver_proc_list | 是 |
 | `TERMINATE` | `sliver_rpc_handle_terminate` | 双平台实现 | impl | impl | sliver_proc_terminate | **否** |
 | `ENV` | `sliver_rpc_handle_env` | 双平台实现 | impl | impl | sliver_env_free, sliver_env_list | 是 |
 | `DOWNLOAD` | `sliver_rpc_handle_download` | 双平台实现 | impl | impl | sliver_fs_exists, sliver_fs_is_dir | **否** |
@@ -100,7 +97,7 @@
 | `SHELL` | `sliver_rpc_handle_shell` | 双平台实现 | impl | impl | sliver_child_free, sliver_child_last_error, sliver_child_spawn | **否** |
 | `SHELL_RESIZE` | `sliver_rpc_handle_shell_resize` | 共享逻辑（无平台差异） | n/a | n/a | - | **否** |
 | `PORTFWD` | `sliver_rpc_handle_portfwd` | 双平台实现 | impl | impl | sliver_socket_close, sliver_socket_send, sliver_socket_set_recv_timeout | **否** |
-| `SCREENSHOT` | `handle_screenshot` | **需补（桩实现）** | impl | stub | sliver_screenshot_capture | **否** |
+| `SCREENSHOT` | `handle_screenshot` | 平台专属（另一侧合理拒绝） | impl | stub | sliver_screenshot_capture | **否** |
 | `SPAWN_DLL` | `handle_spawn_dll` | refuse（明确拒绝） | impl | impl | sliver_dll_load, sliver_temp_dir, sliver_temp_write | 是 |
 | `GETPRIVS` | `handle_getprivs` | 双平台实现 | impl | impl | sliver_getprivs | **否** |
 | `IFCONFIG` | `handle_ifconfig` | 双平台实现 | impl | impl | sliver_net_list | **否** |

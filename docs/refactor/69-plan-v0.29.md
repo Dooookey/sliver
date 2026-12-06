@@ -209,3 +209,44 @@ harness 是否有对应断言。共享的协议解码器不算平台事实。
 
 **对排期的影响**：W4 的"平台执行逻辑补全"从"27 项"收缩到"1 项 + 若干质量缺陷"；
 W5（断言接线）从可选变成**主要工作**（48 条）。
+
+### 4.107 v0.29 W2：`ps` 字段补全（两端）+ screenshot 分类纠正
+
+**你的质疑成立，我的分类错了**
+
+`screenshot` 在 Windows 上是真实实现，POSIX 桩是**合理拒绝**（无显示设备）。
+把它标成"需补"混淆了「缺失」与「该平台不具备」。判定规则已修正：
+
+> 一侧 `impl` + 另一侧 `stub` → **平台专属（另一侧合理拒绝）**，不计入缺口。
+
+修正后：**需补 = 0**（41 双平台实现 / 11 明确拒绝 / 1 平台专属 / 47 无断言）。
+
+**`ps` 的字段补齐**
+
+| 平台 | 改前 | 改后 |
+|---|---|---|
+| Windows `owner` | 从不填充（空列） | 进程令牌 → `TokenUser` → `LookupAccountSid`，得 `DOMAIN\user`；受保护进程读不到则留空 |
+| Windows `cmdline` | 从不填充 | PEB → `ProcessParameters` → `CommandLine`，`ReadProcessMemory` 读取；失败留空，不猜 |
+| Windows `arch` | 所有进程都写成本进程架构 | `IsWow64Process` + `GetNativeSystemInfo`，按**目标进程**判定 |
+| POSIX `owner` | 数字 uid（`1000`） | `getpwuid_r` 解析为用户名；账户已删除时回退为数字 |
+| POSIX `arch` | 本进程架构 | 读 `/proc/<pid>/exe` 的 ELF `EI_CLASS`：1=x86，2=x64，非 ELF 给 `?` |
+
+**为什么 `owner` 用用户名而不是 uid**：其他列都是人类可读的，让操作者自己去查 uid 是没必要的负担。
+
+**断言（关键）**
+
+旧的 `PS ok` 只数进程个数，**看不见空列**——这正是缺陷能存活的原因。新增断言解析每个 `ProcessInfo`，
+要求至少一个非空 owner / cmdline / arch：
+
+```
+P2 PS-FIELDS ok: 9/10 owners, 9/10 cmdlines, 10/10 archs
+```
+
+9/10 而不是 10/10 是对的：有一个受保护进程读不到令牌——**优雅降级，不是失败**。
+
+**验证边界（如实说明）**
+
+| 平台 | 验证方式 |
+|---|---|
+| Windows | harness 实跑，真实数据（9/10 字段非空） |
+| POSIX | 编译 + ctest 通过；**未做运行时断言**（需在 Linux 上跑植入体） |
