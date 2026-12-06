@@ -50,6 +50,12 @@ import (
 // Keeping the official path untouched means a bug in the C/C++ backend can
 // never regress the Go implant generation.
 func (rpc *Server) GenerateCpp(ctx context.Context, req *clientpb.GenerateReq) (*clientpb.Generate, error) {
+	// --doctor / --list-targets answer questions about the build host; they must not compile anything or
+	// touch the DB, so they return before any of the normal generate plumbing runs.
+	if req.Doctor || req.ListTargets {
+		return buildHostReport(req)
+	}
+
 	var (
 		err    error
 		config *clientpb.ImplantConfig
@@ -146,4 +152,23 @@ func (rpc *Server) GenerateCpp(ctx context.Context, req *clientpb.GenerateReq) (
 		ImplantName:    build.Name,
 		ImplantBuildID: build.ID,
 	}, nil
+}
+
+// buildHostReport answers the two "what can this machine do" questions without building anything.
+//
+// The report travels in Generate.File: no new response message, and the client already knows how to
+// print a file's bytes. Keeping it text also means the server can add rows without a protocol change.
+func buildHostReport(req *clientpb.GenerateReq) (*clientpb.Generate, error) {
+	var (
+		text string
+		name string
+	)
+	switch {
+	case req.ListTargets:
+		text, name = cppbuild.TargetsText(), "targets.txt"
+	default:
+		text, name = cppbuild.DoctorText(), "doctor.txt"
+	}
+	rcpGenLog.Infof("%s report requested (%d bytes)", name, len(text))
+	return &clientpb.Generate{File: &commonpb.File{Name: name, Data: []byte(text)}}, nil
 }

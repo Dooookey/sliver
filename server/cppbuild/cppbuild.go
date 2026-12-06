@@ -78,6 +78,8 @@ type Options struct {
 	CMake     string // cmake binary
 	BuildType string // Release (default) or Debug
 	Jobs      int    // parallel build jobs, 0 = cmake default
+	// Toolchain, when set, forces one toolchain by name instead of picking the best available.
+	Toolchain string
 }
 
 // CompileExecutable mirrors generate.SliverExecutable.

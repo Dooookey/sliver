@@ -68,6 +68,10 @@ func Commands(con *console.SliverClient) []*cobra.Command {
 
 	flags.Bind("generate-cpp", true, generateCppCmd, func(f *pflag.FlagSet) {
 		f.Int64P("timeout", "t", flags.DefaultTimeout, "grpc timeout in seconds")
+		// Host questions, answered by the server (it owns the toolchains). Neither compiles anything.
+		f.Bool("doctor", false, "report the build environment of the server host (no build)")
+		f.Bool("list-targets", false, "list which targets the server host can build (no build)")
+		f.String("toolchain", "", "force a toolchain by name instead of picking the best available")
 	})
 	cppImplantFlags(generateCppCmd)
 

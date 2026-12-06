@@ -45,6 +45,32 @@
 
 ## 3. 环境检查（命令的第一步）
 
+### 3.0 两个查询命令
+
+```text
+sliver > generate-cpp --list-targets     # 本机能编哪些目标
+sliver > generate-cpp --doctor           # 完整环境报告（组件 + 目标两段）
+sliver > generate-cpp --os linux --toolchain=zig ...   # 强制指定工具链
+```
+
+`--doctor` / `--list-targets` **不编译任何东西、不写产物、不落库**：服务端在构建流程之前就返回文本。
+实机输出（`--list-targets`）：
+
+```text
+host: windows/amd64
+target             buildable toolchain      detail
+windows/amd64      yes       msvc           ...\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64\cl.exe
+windows/386        yes       msvc-x86       ...\VC\Tools\MSVC\14.44.35207\lib\x86
+windows/arm64      no                       msvc-arm64: no arm64 libraries (...)
+linux/amd64        no                       zig: not found
+linux/arm64        no                       zig: not found
+force one with --toolchain=<name>; guidance: docs/refactor/73-build-env-guidance.md
+```
+
+`--toolchain=<name>` 是**硬要求**：名字不在该目标可用列表里时直接报错并列出候选，
+**不会静默回退**到别的工具链（那会让人以为用了 A 实际用了 B）。
+
+
 失败时返回的就是这张表的子集，只是附上你请求的目标：
 
 ```

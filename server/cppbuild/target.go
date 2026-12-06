@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/bishopfox/sliver/protobuf/clientpb"
 )
@@ -144,9 +145,34 @@ func resolveTarget(goos, goarch string, format Format, opts Options) (target, er
 	}
 
 	artifact := artifactName(format)
+	// An explicit toolchain is a hard requirement: silently falling back would report success while the
+	// operator believes a different toolchain built the artifact.
+	forced := strings.TrimSpace(opts.Toolchain)
+	var forcedNames []string
+	if forced != "" {
+		for _, e := range catalog(opts) {
+			if e.hostOS == runtime.GOOS && e.goos == goos && e.goarch == goarch {
+				forcedNames = append(forcedNames, e.toolchain)
+			}
+		}
+		found := false
+		for _, name := range forcedNames {
+			if name == forced {
+				found = true
+			}
+		}
+		if !found {
+			return target{}, fmt.Errorf("cppbuild: toolchain %q is not a path to %s/%s on %s; available: %v",
+				forced, goos, goarch, runtime.GOOS, forcedNames)
+		}
+	}
+
 	var tried []string
 	for _, e := range catalog(opts) {
 		if e.hostOS != runtime.GOOS || e.goos != goos || e.goarch != goarch {
+			continue
+		}
+		if forced != "" && e.toolchain != forced {
 			continue
 		}
 		if !toolchainUsable(runtime.GOOS, goos, goarch, e.toolchain) {
@@ -162,6 +188,10 @@ func resolveTarget(goos, goarch string, format Format, opts Options) (target, er
 		}, nil
 	}
 
+	if forced != "" {
+		return target{}, fmt.Errorf("cppbuild: requested toolchain %q cannot be used for %s/%s here (not installed?); "+
+			"see docs/refactor/73-build-env-guidance.md", forced, goos, goarch)
+	}
 	if len(tried) == 0 {
 		return target{}, fmt.Errorf("cppbuild: no toolchain path from %s to %s/%s (see docs/refactor/71-plan-build-pipeline.md)",
 			runtime.GOOS, goos, goarch)
@@ -233,3 +263,24 @@ func describeCatalog(opts Options) string {
 // ensure os is used even when the build tags strip the probe helpers (keeps gofmt/vet honest about
 // imports during refactors of this file).
 var _ = os.Stat
+
+// TargetsText renders the target table for the client (--list-targets).
+func TargetsText() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "host: %s/%s\n\n", runtime.GOOS, runtime.GOARCH)
+	fmt.Fprintf(&b, "%-18s %-9s %-14s %s\n", "target", "buildable", "toolchain", "detail")
+	for _, t := range SupportedTargets(ProbeHost()) {
+		avail := "no"
+		if t.Available {
+			avail = "yes"
+		}
+		fmt.Fprintf(&b, "%-18s %-9s %-14s %s\n", t.GOOS+"/"+t.GOARCH, avail, t.Toolchain, t.Detail)
+	}
+	b.WriteString("\nforce one with --toolchain=<name>; guidance: docs/refactor/73-build-env-guidance.md\n")
+	return b.String()
+}
+
+// DoctorText renders the full environment report for the client (--doctor).
+func DoctorText() string {
+	return FormatReport(ProbeHost())
+}

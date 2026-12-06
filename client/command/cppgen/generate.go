@@ -20,6 +20,12 @@ import (
 // hands it to the GenerateCpp RPC. All target/limits/transport semantics match
 // upstream because the C2 URI parsing and the units are shared with it.
 func GenerateCppCmd(cmd *cobra.Command, con *console.SliverClient, args []string, isBeacon bool) {
+	// Host reports run before anything is parsed into a build: --doctor has to work even when the
+	// operator has given no target flags, and a report must never compile or save an artifact.
+	if handleHostReport(cmd, con) {
+		return
+	}
+
 	name, config, ok := parseCppFlags(cmd, con, isBeacon)
 	if !ok {
 		return
@@ -52,9 +58,11 @@ func GenerateCppCmd(cmd *cobra.Command, con *console.SliverClient, args []string
 	ctrl := make(chan bool)
 	con.SpinUntil("Compiling with cmake, please wait ...", ctrl)
 
+	toolchain, _ := cmd.Flags().GetString("toolchain")
 	generated, err := con.Rpc.GenerateCpp(context.Background(), &clientpb.GenerateReq{
-		Name:   name,
-		Config: config,
+		Name:      name,
+		Config:    config,
+		Toolchain: toolchain,
 	})
 	ctrl <- true
 	<-ctrl
@@ -272,4 +280,38 @@ func resolveSavePath(save, remoteName string) (string, error) {
 		return save, nil
 	}
 	return "", errors.New("invalid save path: " + save)
+}
+
+// handleHostReport implements --doctor and --list-targets: ask the server, print the text it returns.
+//
+// The server owns the toolchains, so the question has to travel there; the answer comes back in
+// Generate.File, which is why nothing here saves it to disk.
+func handleHostReport(cmd *cobra.Command, con *console.SliverClient) bool {
+	wantDoctor, _ := cmd.Flags().GetBool("doctor")
+	wantTargets, _ := cmd.Flags().GetBool("list-targets")
+	if !wantDoctor && !wantTargets {
+		return false
+	}
+
+	ctrl := make(chan bool)
+	label := "Asking the server about its build environment ..."
+	con.SpinUntil(label, ctrl)
+	resp, err := con.Rpc.GenerateCpp(context.Background(), &clientpb.GenerateReq{
+		Doctor:      wantDoctor,
+		ListTargets: wantTargets,
+	})
+	ctrl <- true
+	<-ctrl
+
+	if err != nil {
+		con.PrintErrorf("%s\n", err)
+		return true
+	}
+	text := string(resp.GetFile().GetData())
+	if text == "" {
+		con.PrintErrorf("the server returned an empty report\n")
+		return true
+	}
+	con.PrintInfof("%s\n", text)
+	return true
 }

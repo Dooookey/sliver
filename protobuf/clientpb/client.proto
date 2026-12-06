@@ -541,6 +541,14 @@ message RenameReq {
 message GenerateReq { 
   ImplantConfig Config = 1; 
   string Name = 2;
+  // Doctor returns the build-environment report instead of a build. Nothing is compiled and no
+  // artifact is written; the answer arrives in Generate.File as text.
+  bool Doctor = 3;
+  // ListTargets returns the target table (target / buildable / toolchain / reason).
+  bool ListTargets = 4;
+  // Toolchain forces one toolchain by name (msvc, msvc-x86, msvc-arm64, clang-cl, zig, mingw,
+  // clang-cl-xwin, gcc, clang, aarch64-gcc). Empty means: pick the best available one.
+  string Toolchain = 5;
 }
 
 message GenerateStageReq {

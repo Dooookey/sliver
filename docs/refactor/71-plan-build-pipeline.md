@@ -86,7 +86,7 @@
 |---|---|---|
 | W0 CMake 基建 + 9 条通道 | ✅ 完成 | 3 个模块接线；5 个新工具链；9 条通道实测 |
 | W1a 环境检查（第一步） | ✅ 完成 | `host.go`：PASS/WARN/FAIL、目标支持表、`RequireTarget` 闸门 |
-| W1b `--doctor`/`--list-targets` | ⬜ 未做 | 需客户端 flag + protobuf 字段（评估见 `74` 篇 §2） |
+| W1b `--doctor`/`--list-targets` | ✅ 完成 | `GenerateReq` 增 `Doctor`/`ListTargets`/`Toolchain` 三个附加字段；报告以文本返回 |
 | W2 目标目录表 | ✅ 完成 | `target.go` 数据驱动；与探测表互相校验 |
 | W3 BUILD_ROOT + 清理 | ✅ 完成 | `<程序目录>/builds` 探测链；成功删 `build/`+`tmp/`，失败保留 |
 | W4 跨主机组合 | ✅ 完成 | 随 W0 一并完成并逐条实测 |
