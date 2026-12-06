@@ -17,8 +17,8 @@
 |---|---|
 | 路由总数 | 63 |
 | 验收表已列 | 63 |
-| 有 harness 断言 | 23 |
-| **无断言（验收时需人工看）** | **40** |
+| 有 harness 断言 | 25 |
+| **无断言（验收时需人工看）** | **38** |
 
 ## 文件与目录
 
@@ -86,8 +86,8 @@
 | 客户端命令 | RPC (type) | Windows 预期 | Linux 预期 | 断言 |
 |---|---|---|---|---|
 | `ifconfig` | `IFCONFIG` (42) | 网卡：名称/地址/掩码/MTU | 同左 | **无** |
-| `netstat` | `NETSTAT` (49) | TCP 连接表：本地/远端/状态/pid | 同左（/proc/net/tcp） | **无** |
-| `portfwd add -r host:port` | `PORTFWD` (80) | 按 Host/Port/TunnelID 拨号并 relay | 同左 | **无** |
+| `netstat` | `NETSTAT` (49) | TCP 连接表：本地/远端/状态/pid | 同左（/proc/net/tcp） | 有 |
+| `portfwd add -r host:port` | `PORTFWD` (80) | 按 Host/Port/TunnelID 拨号并 relay | 同左 | 有 |
 
 ## 服务
 
