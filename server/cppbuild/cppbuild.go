@@ -118,20 +118,33 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 		return "", err
 	}
 
-	// artifactDir is where the operator looks for the implant; workDir is where the build happens.
-	// They differ because MSBuild's children cannot create directories under %USERPROFILE% on some
-	// hosts (reproduced: MSB3191 with the build tree there, success with it on the source drive).
+	// artifactDir is where the operator looks for the implant; the build itself happens under the
+	// program's own directory (see buildroot.go for why it is not next to the sources and why the
+	// location has to be probed rather than assumed).
 	artifactDir := filepath.Join(sliversDir(), config.GOOS, config.GOARCH, name)
 	binDir := filepath.Join(artifactDir, "bin")
-	workDir := filepath.Join(opts.SourceDir, "build", "cppbuild",
-		fmt.Sprintf("%s-%s-%s", config.GOOS, config.GOARCH, name))
-	cmakeDir := filepath.Join(workDir, "build")
 	if err := os.MkdirAll(binDir, 0700); err != nil {
 		return "", fmt.Errorf("cppbuild: create bin dir: %w", err)
 	}
-	if err := os.MkdirAll(cmakeDir, 0700); err != nil {
-		return "", fmt.Errorf("cppbuild: create build dir: %w", err)
+
+	buildRoot, err := SelectBuildRoot()
+	if err != nil {
+		return "", err
 	}
+	if err := CheckDisk(buildRoot); err != nil {
+		return "", err
+	}
+	work, err := prepareWork(buildRoot, config.GOOS, config.GOARCH, tgt.toolchain, name)
+	if err != nil {
+		return "", err
+	}
+	cmakeDir := work.cmake
+	defer releaseLock(work.lock)
+
+	// Cleanup runs on the way out and needs to know whether the artifact was actually collected: a
+	// return in the middle of the build must keep the tree, a finished build must not.
+	buildSucceeded := false
+	defer func() { cleanupWork(work, buildSucceeded) }()
 
 	cfgJSON := filepath.Join(artifactDir, "config.json")
 	if err := WriteConfigJSON(cfgJSON, name, build, config, httpC2); err != nil {
@@ -151,14 +164,14 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 	}
 	configureArgs = append(configureArgs, tgt.configureArgs...)
 
-	if err := runCMake(opts.CMake, cmakeDir, opts.SourceDir, configureArgs); err != nil {
+	if err := runCMake(opts.CMake, cmakeDir, opts.SourceDir, work.tmp, configureArgs); err != nil {
 		return "", err
 	}
 	buildArgs := []string{"--build", cmakeDir, "--config", opts.BuildType}
 	if opts.Jobs > 0 {
 		buildArgs = append(buildArgs, "--parallel", fmt.Sprintf("%d", opts.Jobs))
 	}
-	if err := runCMake(opts.CMake, cmakeDir, opts.SourceDir, buildArgs); err != nil {
+	if err := runCMake(opts.CMake, cmakeDir, opts.SourceDir, work.tmp, buildArgs); err != nil {
 		return "", err
 	}
 
@@ -183,6 +196,7 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 		return "", fmt.Errorf("cppbuild: write placeholder bin: %w", err)
 	}
 	cppLog.Infof("C++ implant placeholder asset: %s", placeholder)
+	buildSucceeded = true
 	return fPath, nil
 }
 
@@ -298,11 +312,22 @@ func cmakeTempDir(sourceDir, buildDir string) string {
 }
 
 // runCMake executes cmake and streams combined output to the server log.
-func runCMake(cmakeBin, dir, sourceDir string, args []string) error {
+// runCMake runs cmake with TEMP/TMP pointed at the build tree's own tmp/.
+//
+// The preferred order matters: the build tree lives somewhere the caller proved writable (buildroot.go),
+// so it is the first choice. cmakeTempDir falls back to the source tree and then the system temp for
+// the case where dir is not one of our work trees.
+func runCMake(cmakeBin, dir, sourceDir, workTmp string, args []string) error {
 	cmd := exec.Command(cmakeBin, args...)
 	cmd.Dir = dir
-	if tmp := cmakeTempDir(sourceDir, filepath.Dir(dir)); tmp != "" {
-		cmd.Env = append(os.Environ(), "TEMP="+tmp, "TMP="+tmp)
+	tmp := workTmp
+	if tmp == "" {
+		tmp = cmakeTempDir(sourceDir, filepath.Dir(dir))
+	}
+	if tmp != "" {
+		if err := os.MkdirAll(tmp, 0o700); err == nil {
+			cmd.Env = append(os.Environ(), "TEMP="+tmp, "TMP="+tmp)
+		}
 	}
 	return runCMakeCmd(cmakeBin, dir, args, cmd)
 }
