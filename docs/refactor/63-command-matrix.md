@@ -7,10 +7,10 @@
 
 | 项 | 数值 |
 |---|---|
-| `dispatch.c` 总行数 | **2404**（非空 2225） |
-| 派发路由条目 | 83 |
-| 被路由到的 handler | 68 |
-| 文件内定义的 handler | 56 |
+| `dispatch.c` 总行数 | **2267**（非空 2093） |
+| 派发路由条目 | 81 |
+| 被路由到的 handler | 66 |
+| 文件内定义的 handler | 46 |
 | 有命令名标签的类型 | 20 |
 | 客户端 cobra 命令/子命令 | 39 |
 
@@ -21,6 +21,8 @@
 
 | 命令名 | 请求类型 | 响应类型 | handler | handler 行数 | 解析字段号 |
 |---|---|---|---|---|---|
+| `（无标签）` | SET_ENV_REQ | SET_ENV | `handle_setenv` | — | — |
+| `（无标签）` | UNSET_ENV_REQ | UNSET_ENV | `handle_unsetenv` | — | — |
 | `（无标签）` | PING | PING | `handle_ping_impl` | **154** | — |
 | `（无标签）` | LS_REQ | LS | `sliver_rpc_handle_ls` | **62** | — |
 | `（无标签）` | PWD_REQ | PWD | `sliver_rpc_handle_pwd` | **10** | — |
@@ -44,7 +46,7 @@
 | `（无标签）` | IFCONFIG_REQ | IFCONFIG | `handle_ifconfig` | **21** | — |
 | `（无标签）` | NETSTAT_REQ | NETSTAT | `handle_netstat` | **11** | — |
 | `mount` | MOUNT_REQ | MOUNT | `handle_mount` | **16** | — |
-| `（无标签）` | EXECUTE_CHILDREN_REQ | EXECUTE_CHILDREN_REQ | `handle_execute_children` | **17** | — |
+| `（无标签）` | EXECUTE_CHILDREN_REQ | EXECUTE_CHILDREN_REQ | `handle_execute_children` | **107** | — |
 | `（无标签）` | GREP_REQ | GREP_REQ | `handle_grep_v2` | **37** | — |
 | `make-token` | MAKE_TOKEN_REQ | MAKE_TOKEN | `handle_make_token` | — | — |
 | `（无标签）` | RUNAS_REQ | RUNAS | `handle_runas` | **31** | — |
@@ -55,15 +57,13 @@
 | `（无标签）` | REGISTER_EXTENSION_REQ | REGISTER_EXTENSION_REQ | `handle_register_extension` | — | — |
 | `（无标签）` | LIST_EXTENSIONS_REQ | LIST_EXTENSIONS_REQ | `handle_list_extensions` | — | — |
 | `（无标签）` | CALL_EXTENSION_REQ | CALL_EXTENSION_REQ | `handle_call_extension` | — | — |
-| `（无标签）` | SSH_COMMAND_REQ | SSH_COMMAND_REQ | `handle_ssh_command` | **320** | 3,6 |
+| `（无标签）` | SSH_COMMAND_REQ | SSH_COMMAND_REQ | `handle_ssh_command` | **318** | 3,6 |
 | `getsystem` | INVOKE_GETSYSTEM_REQ | GETSYSTEM | `handle_getsystem` | — | — |
 | `registry read-hive` | REGISTRY_READ_HIVE_REQ | REGISTRY_READ_HIVE_REQ | `handle_reg_read_hive` | **29** | — |
-| `services` | SERVICES_REQ | SERVICES_REQ | `handle_services` | **16** | — |
-| `services info` | SERVICE_DETAIL_REQ | SERVICE_DETAIL_REQ | `handle_service_detail` | **15** | — |
-| `（无标签）` | SET_ENV_REQ | SET_ENV | `handle_setenv` | **14** | — |
-| `（无标签）` | UNSET_ENV_REQ | UNSET_ENV | `handle_unsetenv` | **26** | — |
-| `services stop` | STOP_SERVICE_REQ | STOP_SERVICE | `handle_service_stop` | **17** | — |
-| `services remove` | REMOVE_SERVICE_REQ | REMOVE_SERVICE | `handle_service_remove` | **85** | — |
+| `services` | SERVICES_REQ | SERVICES_REQ | `handle_services` | — | — |
+| `services info` | SERVICE_DETAIL_REQ | SERVICE_DETAIL_REQ | `handle_service_detail` | — | — |
+| `services stop` | STOP_SERVICE_REQ | STOP_SERVICE | `handle_service_stop` | — | — |
+| `services remove` | REMOVE_SERVICE_REQ | REMOVE_SERVICE | `handle_service_remove` | — | — |
 | `（无标签）` | KILL_SESSION_REQ | 0 | `handle_kill_session` | **17** | — |
 | `（无标签）` | EXECUTE_WINDOWS_REQ | EXECUTE_WINDOWS | `handle_execute_windows_async_entry` | **29** | — |
 | `（无标签）` | CHOWN_REQ | CHOWN | `handle_chown` | **26** | — |
@@ -71,17 +71,15 @@
 | `（无标签）` | MEMFILES_ADD_REQ | MEMFILES_ADD | `handle_memfiles_unsupported` | **17** | — |
 | `（无标签）` | MEMFILES_RM_REQ | MEMFILES_RM | `handle_memfiles_unsupported` | **17** | — |
 | `（无标签）` | PROCESS_DUMP_REQ | PROCESS_DUMP | `handle_procdump` | **19** | — |
-| `（无标签）` | RECONFIGURE_REQ | RECONFIGURE | `handle_reconfigure` | **27** | — |
-| `services start` | START_SERVICE_BY_NAME_REQ | START_SERVICE_BY_NAME_REQ | `handle_service_start` | **91** | — |
+| `（无标签）` | RECONFIGURE_REQ | RECONFIGURE | `handle_reconfigure` | **108** | — |
+| `services start` | START_SERVICE_BY_NAME_REQ | START_SERVICE_BY_NAME_REQ | `handle_service_start` | — | — |
 | `rev2self` | REV_TO_SELF_REQ | REV_TO_SELF | `handle_rev2self` | — | — |
-| `（无标签）` | IMPERSONATE_REQ | IMPERSONATE | `handle_impersonate` | **5** | — |
-| `（无标签）` | START_SERVICE_REQ | START_SERVICE | `handle_start_service` | **68** | 6,7 |
-| `（无标签）` | KILL_SESSION_REQ | 0 | `handle_kill_session_posix` | **15** | — |
-| `（无标签）` | SET_ENV_REQ | SET_ENV | `handle_setenv_posix` | **15** | — |
-| `（无标签）` | UNSET_ENV_REQ | UNSET_ENV | `handle_unsetenv_posix` | **13** | — |
-| `（无标签）` | MEMFILES_LIST_REQ | LS | `handle_memfiles_unsupported_posix` | **13** | — |
-| `（无标签）` | MEMFILES_ADD_REQ | MEMFILES_ADD | `handle_memfiles_unsupported_posix` | **13** | — |
-| `（无标签）` | MEMFILES_RM_REQ | MEMFILES_RM | `handle_memfiles_unsupported_posix` | **13** | — |
+| `（无标签）` | IMPERSONATE_REQ | IMPERSONATE | `handle_impersonate` | — | — |
+| `（无标签）` | START_SERVICE_REQ | START_SERVICE | `handle_start_service` | **113** | 6,7 |
+| `（无标签）` | KILL_SESSION_REQ | 0 | `handle_kill_session_posix` | **17** | — |
+| `（无标签）` | MEMFILES_LIST_REQ | LS | `handle_memfiles_unsupported_posix` | **10** | — |
+| `（无标签）` | MEMFILES_ADD_REQ | MEMFILES_ADD | `handle_memfiles_unsupported_posix` | **10** | — |
+| `（无标签）` | MEMFILES_RM_REQ | MEMFILES_RM | `handle_memfiles_unsupported_posix` | **10** | — |
 | `registry read` | REGISTRY_READ_REQ | REGISTRY_READ_REQ | `handle_reg_read` | — | — |
 | `registry write` | REGISTRY_WRITE_REQ | REGISTRY_WRITE_REQ | `handle_reg_write` | — | — |
 | `registry create-key` | REGISTRY_CREATE_KEY_REQ | REGISTRY_CREATE_KEY_REQ | `handle_reg_create` | — | — |
@@ -98,17 +96,17 @@
 
 | handler | 起始行 | 行数 |
 |---|---|---|
-| `handle_ssh_command` | 1932 | 320 |
-| `handle_task` | 1548 | 161 |
-| `handle_ping_impl` | 2252 | 154 |
+| `handle_ssh_command` | 1797 | 318 |
+| `handle_task` | 1413 | 161 |
+| `handle_ping_impl` | 2115 | 154 |
 | `sliver_rpc_handle_upload` | 337 | 131 |
-| `handle_service_start` | 1152 | 91 |
-| `handle_sideload` | 1778 | 89 |
-| `handle_service_remove` | 917 | 85 |
+| `handle_start_service` | 1269 | 113 |
+| `handle_reconfigure` | 1042 | 108 |
+| `handle_execute_children` | 827 | 107 |
+| `handle_sideload` | 1643 | 89 |
 | `handle_chtimes_entry` | 658 | 72 |
-| `handle_execute_assembly` | 1709 | 69 |
-| `handle_start_service` | 1449 | 68 |
-| `handle_migrate` | 1867 | 65 |
+| `handle_execute_assembly` | 1574 | 69 |
+| `handle_migrate` | 1732 | 65 |
 | `sliver_rpc_handle_download` | 273 | 64 |
 
 ## 3. 客户端命令（含子命令）
@@ -269,6 +267,8 @@
 - `handle_chmod_entry`（20 行，第 595 行起）没有被 `g_handlers[]` 路由：确认它是否由别的 handler 间接调用
 - `handle_chtimes_entry`（72 行，第 658 行起）没有被 `g_handlers[]` 路由：确认它是否由别的 handler 间接调用
 - `start_file_job`（28 行，第 730 行起）没有被 `g_handlers[]` 路由：确认它是否由别的 handler 间接调用
+- 路由指向 `handle_setenv`，但文件里没有匹配签名的定义
+- 路由指向 `handle_unsetenv`，但文件里没有匹配签名的定义
 - 路由指向 `sliver_rpc_handle_shell`，但文件里没有匹配签名的定义
 - 路由指向 `sliver_rpc_handle_tunnel_data`，但文件里没有匹配签名的定义
 - 路由指向 `sliver_rpc_handle_tunnel_close`，但文件里没有匹配签名的定义
@@ -280,13 +280,21 @@
 - 路由指向 `handle_list_extensions`，但文件里没有匹配签名的定义
 - 路由指向 `handle_call_extension`，但文件里没有匹配签名的定义
 - 路由指向 `handle_getsystem`，但文件里没有匹配签名的定义
+- 路由指向 `handle_services`，但文件里没有匹配签名的定义
+- 路由指向 `handle_service_detail`，但文件里没有匹配签名的定义
+- 路由指向 `handle_service_stop`，但文件里没有匹配签名的定义
+- 路由指向 `handle_service_remove`，但文件里没有匹配签名的定义
+- 路由指向 `handle_service_start`，但文件里没有匹配签名的定义
 - 路由指向 `handle_rev2self`，但文件里没有匹配签名的定义
+- 路由指向 `handle_impersonate`，但文件里没有匹配签名的定义
 - 路由指向 `handle_reg_read`，但文件里没有匹配签名的定义
 - 路由指向 `handle_reg_write`，但文件里没有匹配签名的定义
 - 路由指向 `handle_reg_create`，但文件里没有匹配签名的定义
 - 路由指向 `handle_reg_subkeys`，但文件里没有匹配签名的定义
 - 路由指向 `handle_reg_values`，但文件里没有匹配签名的定义
 - 路由指向 `handle_reg_delete`，但文件里没有匹配签名的定义
+- SLIVER_MSG_SET_ENV_REQ 没有命令名标签（`g_commands` 表缺项）
+- SLIVER_MSG_UNSET_ENV_REQ 没有命令名标签（`g_commands` 表缺项）
 - SLIVER_MSG_PING 没有命令名标签（`g_commands` 表缺项）
 - SLIVER_MSG_LS_REQ 没有命令名标签（`g_commands` 表缺项）
 - SLIVER_MSG_PWD_REQ 没有命令名标签（`g_commands` 表缺项）
@@ -317,8 +325,6 @@
 - SLIVER_MSG_LIST_EXTENSIONS_REQ 没有命令名标签（`g_commands` 表缺项）
 - SLIVER_MSG_CALL_EXTENSION_REQ 没有命令名标签（`g_commands` 表缺项）
 - SLIVER_MSG_SSH_COMMAND_REQ 没有命令名标签（`g_commands` 表缺项）
-- SLIVER_MSG_SET_ENV_REQ 没有命令名标签（`g_commands` 表缺项）
-- SLIVER_MSG_UNSET_ENV_REQ 没有命令名标签（`g_commands` 表缺项）
 - SLIVER_MSG_KILL_SESSION_REQ 没有命令名标签（`g_commands` 表缺项）
 - SLIVER_MSG_EXECUTE_WINDOWS_REQ 没有命令名标签（`g_commands` 表缺项）
 - SLIVER_MSG_CHOWN_REQ 没有命令名标签（`g_commands` 表缺项）
@@ -330,8 +336,6 @@
 - SLIVER_MSG_IMPERSONATE_REQ 没有命令名标签（`g_commands` 表缺项）
 - SLIVER_MSG_START_SERVICE_REQ 没有命令名标签（`g_commands` 表缺项）
 - SLIVER_MSG_KILL_SESSION_REQ 没有命令名标签（`g_commands` 表缺项）
-- SLIVER_MSG_SET_ENV_REQ 没有命令名标签（`g_commands` 表缺项）
-- SLIVER_MSG_UNSET_ENV_REQ 没有命令名标签（`g_commands` 表缺项）
 - SLIVER_MSG_IMPERSONATE_REQ 没有命令名标签（`g_commands` 表缺项）
 - SLIVER_MSG_START_SERVICE_REQ 没有命令名标签（`g_commands` 表缺项）
 - SLIVER_MSG_RUNAS_REQ 没有命令名标签（`g_commands` 表缺项）
