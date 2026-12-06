@@ -86,7 +86,25 @@ cppbuild: cannot build linux/amd64 on this windows host.
 $env:SLIVER_TOOL_PATHS = "D:\dev\CMake\zig;D:\dev\CMake\llvm\bin"
 ```
 
-探测顺序：`PATH` → `SLIVER_TOOL_PATHS` → 常见安装位置；命中后仍要用工具自身的 `--version` 校验。
+探测顺序：`PATH` → `SLIVER_*` 变量 → **路径文件** → 常见安装位置；命中后仍要用工具自身的 `--version` 校验。
+
+**服务端从 IDE 启动时**（GoLand/VS），运行配置有自己的环境变量，改起来很烦。更省事的做法是写路径文件，
+一行一个目录（`#` 注释）：
+
+```
+<服务器 exe 同目录>\sliver-cpp-tools.txt
+<cwd>\sliver-cpp-tools.txt
+~/.sliver/cpp-tool-paths.txt
+```
+
+```
+# D:\dev\CMake\zig
+D:\dev\CMake\zig
+```
+
+**构建根同理**：IDE 启动时 `<exe目录>` 常落在 `AppData\Local\...`，那里**孙进程写不了**，
+会自动回落到源码树；想固定就设 `SLIVER_CPP_BUILD_ROOT=D:\sliver-builds`。
+可写性判定用的是 `cmake -E touch`——**由真正的子进程去写**，不是服务端自己写一下就算数。
 
 完整报告包含两段：
 

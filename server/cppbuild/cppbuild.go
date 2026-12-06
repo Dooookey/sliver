@@ -129,7 +129,7 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 		return "", fmt.Errorf("cppbuild: create bin dir: %w", err)
 	}
 
-	buildRoot, err := SelectBuildRoot()
+	buildRoot, err := SelectBuildRoot(opts.SourceDir)
 	if err != nil {
 		return "", err
 	}

@@ -3,6 +3,7 @@ package cppbuild
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -30,7 +31,12 @@ const (
 const minFreeBytes int64 = 2 << 30 // 2 GiB
 
 // buildRootCandidates returns the ordered locations to try, most preferred first.
-func buildRootCandidates() []string {
+//
+// sourceDir is included because an IDE-run server has its executable and its working directory both
+// inside the user profile (JetBrains keeps them under AppData\Local), and the profile is exactly where
+// grandchildren are denied. The source tree sits on a real drive in every working setup, so it is the
+// dependable last resort - it is also where builds lived before this feature existed.
+func buildRootCandidates(sourceDir string) []string {
 	var out []string
 	if v := os.Getenv(envBuildRoot); v != "" {
 		out = append(out, v)
@@ -42,6 +48,9 @@ func buildRootCandidates() []string {
 		out = append(out, filepath.Join(cwd, "builds"))
 	}
 	out = append(out, filepath.Join(os.TempDir(), "sliver-builds"))
+	if sourceDir != "" {
+		out = append(out, filepath.Join(sourceDir, "build", "cppbuild"))
+	}
 	return out
 }
 
@@ -61,11 +70,64 @@ func dirWritable(dir string) bool {
 	return werr == nil && cerr == nil
 }
 
+// dirWritableForChildren is the probe that actually matters.
+//
+// The failing component is never the server: it is MSBuild, cl.exe or the linker, running two process
+// levels down. On this class of host the server writes its own profile directory without complaint while
+// its grandchildren are denied, which is how a build root under AppData\Local turned into an unhandled
+// MSBuild exception (exit code -532462766, stack ending in FileUtilities.ClearCacheDirectory).
+//
+// The child used here is cmake itself: it is required anyway, it is the process that will create the
+// build tree, and `cmake -E touch <abs path>` needs no shell, so quoting and redirection cannot turn a
+// real failure into a false negative (which is what a "cmd /c echo x> path" probe did).
+func dirWritableForChildren(dir string) bool {
+	if !dirWritable(dir) {
+		return false
+	}
+	probe := filepath.Join(dir, ".child-write-probe")
+	_ = os.Remove(probe)
+
+	cmakeBin := "cmake"
+	if v := os.Getenv("SLIVER_CMAKE"); v != "" {
+		cmakeBin = v
+	}
+	if _, err := exec.LookPath(cmakeBin); err == nil {
+		if err := exec.Command(cmakeBin, "-E", "touch", probe).Run(); err == nil {
+			if info, statErr := os.Stat(probe); statErr == nil && info.Size() >= 0 {
+				_ = os.Remove(probe)
+				return true
+			}
+		}
+		_ = os.Remove(probe)
+		return false
+	}
+
+	// No cmake (a check run before anything is installed): fall back to a shell write.
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.Command("cmd", "/c", "type", "nul", ">", probe)
+	} else {
+		cmd = exec.Command("sh", "-c", "printf x > "+shQuote(probe))
+	}
+	if err := cmd.Run(); err != nil {
+		return false
+	}
+	info, err := os.Stat(probe)
+	ok := err == nil && info.Size() > 0
+	_ = os.Remove(probe)
+	return ok
+}
+
+// shQuote keeps a path with spaces usable in the POSIX probe.
+func shQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 // SelectBuildRoot returns the first candidate that accepts a write, and records which one it was so
 // the operator can see where their disk is going.
-func SelectBuildRoot() (string, error) {
+func SelectBuildRoot(sourceDir string) (string, error) {
 	var tried []string
-	for _, dir := range buildRootCandidates() {
+	for _, dir := range buildRootCandidates(sourceDir) {
 		if dir == "" {
 			continue
 		}
@@ -73,13 +135,15 @@ func SelectBuildRoot() (string, error) {
 		if err != nil {
 			continue
 		}
-		if dirWritable(abs) {
+		if dirWritable(abs) && dirWritableForChildren(abs) {
 			cppLog.Infof("build root: %s", abs)
 			return abs, nil
 		}
 		tried = append(tried, abs)
+		cppLog.Warnf("build root candidate rejected (children cannot write there): %s", abs)
 	}
-	return "", fmt.Errorf("cppbuild: no writable build root (tried %s); set %s to a writable directory",
+	return "", fmt.Errorf("cppbuild: no build root that child processes can write (tried %s).\n"+
+		"  set %s to a directory on a normal drive, e.g. D:\\sliver-builds",
 		strings.Join(tried, ", "), envBuildRoot)
 }
 

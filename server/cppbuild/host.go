@@ -74,6 +74,7 @@ func toolSearchDirs() []string {
 			dirs = append(dirs, e)
 		}
 	}
+	dirs = append(dirs, toolPathsFromFiles()...)
 	// Per-tool hints already exist; honour them here so one mechanism covers every tool.
 	for _, env := range []string{"SLIVER_ZIG_BIN", "SLIVER_LLVM_BIN", "SLIVER_CLANG_CL_BIN", "SLIVER_MINGW_BIN"} {
 		if v := strings.TrimSpace(os.Getenv(env)); v != "" {
@@ -96,6 +97,49 @@ func toolSearchDirs() []string {
 		}
 	} else {
 		dirs = append(dirs, "/usr/local/bin", "/usr/bin", "/opt/zig", "/opt/llvm/bin")
+	}
+	return dirs
+}
+
+// toolPathFiles lists where a directory list may be kept. Environment variables are the first choice, but
+// a server started from an IDE does not get the environment the operator used: the run configuration has
+// its own, and asking someone to edit it for every tool is how "I installed zig" and "the server cannot
+// see zig" coexist. A file travels with the machine instead.
+func toolPathFiles() []string {
+	var files []string
+	if exe, err := os.Executable(); err == nil {
+		files = append(files, filepath.Join(filepath.Dir(exe), "sliver-cpp-tools.txt"))
+	}
+	if cwd, err := os.Getwd(); err == nil {
+		files = append(files, filepath.Join(cwd, "sliver-cpp-tools.txt"))
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		files = append(files, filepath.Join(home, ".sliver", "cpp-tool-paths.txt"))
+	}
+	return files
+}
+
+// toolPathsFromFiles reads every existing path file. Format: one directory per line, '#' comments and
+// blank lines ignored. Unreadable files are skipped silently - a missing file is the normal case.
+func toolPathsFromFiles() []string {
+	var dirs []string
+	seen := map[string]bool{}
+	for _, file := range toolPathFiles() {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(raw), "\n") {
+			entry := strings.TrimSpace(line)
+			if entry == "" || strings.HasPrefix(entry, "#") {
+				continue
+			}
+			if seen[entry] {
+				continue
+			}
+			seen[entry] = true
+			dirs = append(dirs, entry)
+		}
 	}
 	return dirs
 }
