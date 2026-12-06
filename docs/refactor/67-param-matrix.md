@@ -12,8 +12,8 @@
 | 项 | 数值 |
 |---|---|
 | 路由到的请求类型 | 57 |
-| 字段全部读取 | 42 |
-| **存在未读字段** | **15** |
+| 字段全部读取 | 43 |
+| **存在未读字段** | **14** |
 
 ## 1. 未读字段（W2 的缺口清单）
 
@@ -31,7 +31,6 @@
 | `REGISTER_EXTENSION` | `handle_register_extension` | 1=Name, 2=Data, 3=OS, 4=Init, 9=Request | 1, 2 | **3=OS**, **4=Init** |
 | `SERVICES` | `handle_services` | 1=Hostname, 9=Request | — | **1=Hostname** |
 | `SIDELOAD` | `handle_sideload` | 1=Data, 2=ProcessName, 3=Args, 4=EntryPoint, 9=Request, 11=ProcessArgs | 1, 4 | **2=ProcessName**, **3=Args**, **11=ProcessArgs** |
-| `SPAWN_DLL` | `handle_spawn_dll` | 1=Data, 2=ProcessName, 4=Args, 9=Request, 11=ProcessArgs | — | **1=Data**, **2=ProcessName**, **4=Args**, **11=ProcessArgs** |
 | `START_SERVICE` | `handle_start_service` | 1=ServiceName, 2=ServiceDescription, 3=BinPath, 4=Hostname, 5=Arguments, 9=Request | 1, 2, 3, 5 | **4=Hostname** |
 | `UPLOAD` | `sliver_rpc_handle_upload` | 1=Path, 2=Encoder, 3=Data, 5=FileName, 9=Request | 1, 3, 5, 7 | **2=Encoder** |
 
@@ -76,6 +75,7 @@
 | `SET_ENV` | `handle_setenv` | 1=Variable, 9=Request |
 | `SHELL` | `sliver_rpc_handle_shell` | 1=Path, 9=Request |
 | `SHELL_RESIZE` | `sliver_rpc_handle_shell_resize` | 9=Request |
+| `SPAWN_DLL` | `handle_spawn_dll` | 1=Data, 2=ProcessName, 4=Args, 9=Request, 11=ProcessArgs |
 | `START_SERVICE_BY_NAME` | `handle_service_start` | 1=ServiceInfo, 9=Request |
 | `STOP_SERVICE` | `handle_service_stop` | 1=ServiceInfo, 9=Request |
 | `TASK` | `handle_task` | 1=Encoder, 4=Data, 9=Request |

@@ -333,3 +333,42 @@ include/sliver/<domain>.h       两侧共用的签名（中立接口）
 | **应显式拒绝** | `REGISTER_EXTENSION`（OS/Init） | WASI 模型无 OS/Init 概念 → 按 W3 原则拒绝而非静默忽略 |
 | **应显式拒绝** | `CALL_EXTENSION`（Export/BOFData） | 已在 v0.26 拒绝，矩阵确认 |
 | **无需读（写文档）** | `UPLOAD.Encoder`、`ENV.Name`、`SERVICES.Hostname`、`START_SERVICE.Hostname`、`CHMOD/CP/MV/CHTIMES` 的路径字段（由各自 `*_decode` 处理，待复核） | 协议由服务端/客户端承担，或已由解码器覆盖 |
+
+### 4.99 v0.28 W2 item 1：SpawnDllReq 不再被忽略（顺带修掉一个真缺陷）
+
+**改前**：`handle_spawn_dll` 完全忽略请求，写死自加载 `sliver_payload.dll` —— 4 个 proto 字段
+（Data/ProcessName/Args/ProcessArgs）全部未读。
+
+**改后**
+
+| 字段 | 行为 |
+|---|---|
+| `Data(1)` | **必填**，写入临时文件后加载；为空则明确报 `Data is required` |
+| `ProcessName(2)` | 非空表示"注入到该进程"——本植入体做不到，**显式拒绝**并说明原因，而不是静默自加载 |
+| `Args(4)` / `ProcessArgs(11)` | 只对远程注入有意义，由同一条拒绝覆盖 |
+
+拒绝而不是"假装成功"是有意的：静默自加载会让操作者以为 DLL 已在目标进程里运行。
+
+**过程中发现并修掉的真缺陷**
+
+第三条断言（"Data 是否真的被使用"）报 `cannot write the library to C:\Users\...\Temp (errno 13)`。
+`errno 13 = EACCES`：**植入体在 hatrness环境下无法写入 %TEMP%**。
+
+这意味着 `execute-assembly` / `sideload` / `spawn-dll` 的**正路径从来没被真正执行过**——
+它们的测试只覆盖了 "Data is required" 分支。
+
+修法不是绕过测试，而是让它在受限主机上本来就能工作：`sliver_temp_write` 现在按
+`平台临时目录 → 当前工作目录 → /tmp(POSIX)` 依次尝试，沿用 `ext_dir()` 已验证的"候选+探测"做法。
+
+**验证**
+
+```
+P2 SPAWN-DLL ok: empty request refused with "spawn-dll: Data is required"
+P2 SPAWN-DLL ok: remote injection refused with "...not implemented..."
+P2 SPAWN-DLL ok: Data is handed to the loader ("spawn-dll: cannot load the payload (193)")
+exit=0
+```
+
+193 = `ERROR_BAD_EXE_FORMAT`，正是假字节被真正交给加载器的证据。
+
+**矩阵**：57 路由中，字段全读取 42 → **43**，缺口 15 → **14**。
