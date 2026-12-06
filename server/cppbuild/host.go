@@ -60,6 +60,46 @@ func lookTool(names ...string) (string, bool) {
 	return "", false
 }
 
+// toolSearchDirs returns the extra directories to look in besides PATH.
+//
+// The server runs with whatever environment it was started from, which is rarely the shell the operator
+// used to verify the tools by hand: zig installed under D:\dev\CMake\zig is "configured" from the
+// operator's point of view and invisible to the server. SLIVER_TOOL_PATHS (semicolon separated) is the
+// supported way to bridge that gap; the conventional install locations below cover the common cases so
+// a fresh install usually works without any configuration.
+func toolSearchDirs() []string {
+	var dirs []string
+	for _, entry := range strings.Split(os.Getenv("SLIVER_TOOL_PATHS"), string(os.PathListSeparator)) {
+		if e := strings.TrimSpace(entry); e != "" {
+			dirs = append(dirs, e)
+		}
+	}
+	// Per-tool hints already exist; honour them here so one mechanism covers every tool.
+	for _, env := range []string{"SLIVER_ZIG_BIN", "SLIVER_LLVM_BIN", "SLIVER_CLANG_CL_BIN", "SLIVER_MINGW_BIN"} {
+		if v := strings.TrimSpace(os.Getenv(env)); v != "" {
+			dirs = append(dirs, v)
+		}
+	}
+	// Conventional locations. These are guesses, so they are only ever additive: a hit here still has to
+	// pass the tool's own --version check.
+	if runtime.GOOS == "windows" {
+		for _, root := range []string{os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)"), `C:\`} {
+			if root == "" {
+				continue
+			}
+			dirs = append(dirs,
+				filepath.Join(root, "zig"),
+				filepath.Join(root, "LLVM", "bin"),
+				filepath.Join(root, "msys64", "ucrt64", "bin"),
+				filepath.Join(root, "msys64", "mingw64", "bin"),
+			)
+		}
+	} else {
+		dirs = append(dirs, "/usr/local/bin", "/usr/bin", "/opt/zig", "/opt/llvm/bin")
+	}
+	return dirs
+}
+
 // findIn checks a list of directories for one of the given names. Tools like cl.exe are installed but
 // not on PATH (vcvars adds them per-shell), so a PATH-only probe reports a capable machine as unable
 // to build anything - which is exactly what the first version did.
@@ -177,7 +217,8 @@ func findClangCL() (string, bool) {
 	if p, ok := lookTool("clang-cl", "clang-cl.exe"); ok {
 		return p, true
 	}
-	return findIn(clangCLDirs(), "clang-cl.exe", "clang-cl")
+	dirs := append(clangCLDirs(), toolSearchDirs()...)
+	return findIn(dirs, "clang-cl.exe", "clang-cl")
 }
 
 func firstLine(s string) string {
@@ -235,7 +276,10 @@ func probeSimple(tool string, args ...string) func() (bool, string) {
 	return func() (bool, string) {
 		p, ok := lookTool(tool)
 		if !ok {
-			return false, "not found"
+			p, ok = findIn(toolSearchDirs(), tool, tool+".exe")
+		}
+		if !ok {
+			return false, "not found (PATH and " + strings.Join(toolSearchDirs(), ", ") + ")"
 		}
 		if len(args) == 0 {
 			return true, p
@@ -264,7 +308,9 @@ func probeZig() (bool, string) {
 	if p == "" {
 		var ok bool
 		if p, ok = lookTool("zig", "zig.exe"); !ok {
-			return false, "not found"
+			if p, ok = findIn(toolSearchDirs(), "zig.exe", "zig"); !ok {
+				return false, "not found (PATH, SLIVER_ZIG_BIN, SLIVER_TOOL_PATHS and the usual install dirs)"
+			}
 		}
 	}
 	out, err := exec.Command(p, "version").CombinedOutput()
@@ -336,7 +382,9 @@ func toolchainsFor(hostOS, goos, goarch string) []toolchainProbe {
 		}
 	case hostOS == "windows" && goos == "linux":
 		return []toolchainProbe{
-			{Name: "zig", Tool: "zig", Fix: "winget install zig.zig (needs >= 0.13)", check: probeZig},
+			{Name: "zig", Tool: "zig",
+				Fix:   "install zig >= 0.13, or set SLIVER_ZIG_BIN / SLIVER_TOOL_PATHS to its directory",
+				check: probeZig},
 		}
 	case hostOS == "linux" && goos == "windows":
 		prefix := "x86_64-w64-mingw32"
@@ -413,7 +461,8 @@ func ProbeHost() HostReport {
 		}
 		return false, "not found in PATH, LLVM install dir or VS Llvm dir"
 	}, "Windows: winget install LLVM.LLVM   Linux: apt install clang")
-	add("zig", false, probeZig, "winget install zig.zig (>= 0.13)")
+	add("zig", false, probeZig,
+		"winget install zig.zig (>= 0.13), or point SLIVER_ZIG_BIN / SLIVER_TOOL_PATHS at the directory that holds zig.exe")
 	add("mingw-w64 (x86_64)", false, probeSimple("x86_64-w64-mingw32-gcc"), "apt install mingw-w64")
 	add("aarch64 cross", false, probeSimple("aarch64-linux-gnu-gcc"), "apt install gcc-aarch64-linux-gnu")
 	add("musl-gcc", false, probeSimple("musl-gcc"), "apt install musl-tools")

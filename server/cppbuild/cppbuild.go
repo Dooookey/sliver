@@ -167,7 +167,9 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 	configureArgs = append(configureArgs, tgt.configureArgs...)
 
 	if err := runCMake(opts.CMake, cmakeDir, opts.SourceDir, work.tmp, configureArgs); err != nil {
-		return "", err
+		// Say where the wreckage is. The cmake tail alone tells the operator what failed but not where to
+		// look next, and the tree is kept on failure precisely so it can be read.
+		return "", fmt.Errorf("%w\nbuild tree kept for inspection: %s", err, work.root)
 	}
 	buildArgs := []string{"--build", cmakeDir, "--config", opts.BuildType}
 	if opts.Jobs > 0 {
@@ -330,7 +332,17 @@ func runCMake(cmakeBin, dir, sourceDir, workTmp string, args []string) error {
 	// environment of whoever started it - including TEMP. On a host where the user profile denies writes
 	// to child processes, a node started earlier then fails with "Failed to run MSBuild command to get
 	// the value of VCTargetsPath", which says nothing about the real cause.
-	extraEnv := []string{"MSBUILDDISABLENODEREUSE=1"}
+	// English messages from cmake/MSBuild/compilers. Their output is returned to the client as text, and
+	// a Chinese-locale toolchain writes GBK into that stream, which arrives as mojibake ("閫傜敤浜?.NET
+	// Framework MSBuild"). Forcing the locale keeps the diagnostics readable and ASCII-searchable; it
+	// changes no build behaviour.
+	extraEnv := []string{
+		"MSBUILDDISABLENODEREUSE=1",
+		"VSLANG=1033",
+		"DOTNET_CLI_UI_LANGUAGE=en",
+		"LANG=C",
+		"LC_ALL=C",
+	}
 	if tmp != "" {
 		if err := os.MkdirAll(tmp, 0o700); err == nil {
 			extraEnv = append(extraEnv, "TEMP="+tmp, "TMP="+tmp)

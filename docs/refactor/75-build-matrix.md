@@ -79,6 +79,15 @@ cppbuild: cannot build linux/amd64 on this windows host.
   see docs/refactor/73-build-env-guidance.md
 ```
 
+**工具找不到时**：服务端进程继承的是**启动它的环境**，而操作者验证工具时用的往往是另一个 shell。
+用 `SLIVER_TOOL_PATHS` 把目录告诉服务端（分号分隔），例如：
+
+```powershell
+$env:SLIVER_TOOL_PATHS = "D:\dev\CMake\zig;D:\dev\CMake\llvm\bin"
+```
+
+探测顺序：`PATH` → `SLIVER_TOOL_PATHS` → 常见安装位置；命中后仍要用工具自身的 `--version` 校验。
+
 完整报告包含两段：
 
 ```
