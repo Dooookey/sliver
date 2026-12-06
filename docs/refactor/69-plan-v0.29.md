@@ -320,3 +320,33 @@ P2 PS-FIELDS ok: 9/10 owners, 9/10 cmdlines, 10/10 archs
 
 `netstat` 在枚举为 0 或失败时会回报条目数（`no sockets found (0 entries)`），
 对操作者比"空列表"有用；POSIX 的 UDP 覆盖是实打实的补全。
+
+### 4.110 `netstat` "返回 0 套接字"的根因：**我的断言发错了消息类型**
+
+**结论：应用代码没有问题。**
+
+```
+SLIVER_MSG_NETSTAT_REQ = 49        SLIVER_MSG_SHELL_REQ = 20
+```
+
+我的断言写了 `rpcCall(..., 20, nil, 21)` —— **type 20 是 shell**，不是 netstat。
+所以 `handle_netstat` 从未被调用，那 13 字节响应是 shell handler 的回答，
+自然也看不到 `rpc: netstat -> N entries` 这行日志。
+
+改用 49 之后：
+
+```
+[debug] rpc: netstat -> 84 entries
+P2 NETSTAT ok: 84 sockets, 36 udp
+```
+
+**这条线索当时就该抓住**：日志里缺自己模块的 DEBUG 行，而同一模块的分类器 DEBUG 行却有——
+说明代码没被执行到，而不是执行了但结果为空。我当时把它列成疑点却没顺着走下去，多花了一轮。
+
+**这是同类错误的第三次**：之前 ping 用 type 1（应为 3）、ls 用 5 期望 5（应为 5→6）。
+三次都是**猜数字**而不是查 `proto.h`。
+
+**已修复**：断言改为 49/49，`P2 NETSTAT ok` 恢复为必需标记。
+
+**顺带确认**：Windows 的 `netstat` **确实包含 UDP**（36 条），与 §4.109 的更正一致。
+POSIX 侧本次补齐了 `/proc/net/udp{,6}`，两端现在都覆盖 TCP + UDP。
