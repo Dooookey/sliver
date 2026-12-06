@@ -3466,3 +3466,35 @@ RECONNECT round 1/2/3: dropping the link so the implant reconnects
 "等监听器 accept 计数达到 N+1"，而不是继续调时间参数。
 
 **状态**：`-ReconnectRounds` 仍默认关闭、不进门禁；已记入 `64-known-debts.md`。
+
+### 4.97 C3 收尾：改成事件驱动后通过
+
+**改动**：等待方式从"固定时间窗口"改为**事件**。
+
+对端每接受一条连接就打印 `ACCEPT n`，harness 等到 `RECONNECT ok: round N after M drop(s)` 出现才收工
+（该标记只在**第 N 轮完整检查跑完**后才打印，所以它才是真正的完成条件）。
+
+**实测（3 轮断开）**
+
+```
+reconnect complete after 4 accepted connection(s)
+RECONNECT ok: round 4 after 3 drop(s), full checks re-ran
+reconnect verified: the same process came back and answered ping+ls
+SOAK ok: no growth beyond the thresholds          rss +3.3%  handles +11
+==> injected-config selftest passed
+exit=0
+```
+
+**连带修掉的两个判定错误（都是我写的）**
+
+1. `$proc.HasExited` 在 harness **自己停掉植入体之后**才判 → 永远为真。
+   现在在停止**之前**采样 `$procAliveAfterRun`。
+2. `P2 CONCURRENCY ok` 在重连模式下不可能出现（它需要第二轮会话的尾巴），但只在 soak 模式被排除。
+   两种模式现在都排除，并打印说明。
+
+**根因仍在植入体里，且是正确行为**：只有会话活过 60 s 或干净结束才重置失败计数
+（`implant.c`），所以测试的短会话会被计为失败、退避翻倍 60→120→240。测试改为按事件等待后，
+成本从"赌窗口"变成"实际耗时为 60+120+240 s"，可预测。
+
+**接入**：`nightly.ps1 -ImplantReconnectRounds 3`（默认 3，约 5 分钟），与长跑 soak 同一次运行。
+门禁不加此步骤（时间成本留给夜里）。
