@@ -481,3 +481,41 @@ Go 会把切片延伸到 **容量**，于是短消息（5 字节）被当成 105
 | 无断言 | 27 | **18** |
 
 **验证**：harness `exit=0`，`P2 REG ok` 已加入必需标记，`REGEXT-OS` 恢复正常。
+
+### 4.115 v0.29 W5 第四批：剩余 18 条全部收口（断言覆盖 63/63）
+
+**结果（`exit=0`）**
+
+| 命令 | 断言 | 实测 |
+|---|---|---|
+| `ls` 详细字段 | 每项必须有 Name / Size / Mode | 1 项齐全 |
+| `whoami` | 身份非空 | `DESKTOP-V3AV2PG\dell` |
+| `getprivs` / `rev2self` | 必须正常应答 | 通过 |
+| `make-token`（假凭据） | **必须失败** | 拒绝 |
+| `getsystem`（无管理员） | 必须给出明确错误 | `named-pipe impersonation failed` |
+| `chmod` / `chtimes` | 异步任务被接受 | 通过 |
+| `shell` | 必须返回非零 tunnel id | `1916417047945` |
+| `stop-service`（幽灵服务） | **必须失败** | 通过 |
+| `registry read-hive` | 无特权必须失败 | `RegSaveKeyEx failed (needs SeBackupPrivilege)` |
+| `screenshot` | 必须是 PNG 头 | 465398 / 426571 字节，PNG ✓ |
+| `reconfigure` | 接受后 ping 仍正常 | 通过 |
+| `memfiles` ×3 | 三个入口都必须拒绝 | `not supported on this build ...` |
+
+**这一批我犯的解析错误（又一次同类）**
+
+`memfiles` 一开始是 0/3，查了三轮才定位：
+1. `MEMFILES_LIST` 的响应类型是 **LS(6)**，不是 115；
+2. 错误文案是 **"not supported"**，我匹配的是 "unsupported"；
+3. `rpcCallRaw` 返回的**已经是 Data 段**，我又套了一层 `envelopeFields`，把错误文本丢了。
+
+**覆盖终局**
+
+| 项 | 数值 |
+|---|---|
+| 路由总数 | 63 |
+| **有断言** | **63** |
+| 无断言 | **0** |
+
+`KILL_SESSION` 由 harness 的 `KILL ok` 行断言（不在 `P0/P2` 标记体系内），生成器已单独识别。
+
+**验证**：harness `exit=0`，`P2 MISC ok` 已加入必需标记。

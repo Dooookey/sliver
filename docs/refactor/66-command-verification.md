@@ -17,22 +17,22 @@
 |---|---|
 | 路由总数 | 63 |
 | 验收表已列 | 63 |
-| 有 harness 断言 | 45 |
-| **无断言（验收时需人工看）** | **18** |
+| 有 harness 断言 | 63 |
+| **无断言（验收时需人工看）** | **0** |
 
 ## 文件与目录
 
 | 客户端命令 | RPC (type) | Windows 预期 | Linux 预期 | 断言 |
 |---|---|---|---|---|
-| `ls [path]` | `LS` (5) | 目录项：Name/Size/Mode/ModTime 非空 | 同左 | **无** |
+| `ls [path]` | `LS` (5) | 目录项：Name/Size/Mode/ModTime 非空 | 同左 | 有 |
 | `pwd` | `PWD` (12) | 返回当前工作目录绝对路径 | 同左 | 有 |
 | `cd <path>` | `CD` (11) | 返回 chdir 后的 cwd | 同左 | 有 |
 | `rm [-r] <path>` | `RM` (14) | 删除成功返回同一路径 | 同左 | 有 |
 | `mkdir <path>` | `MKDIR` (16) | 创建成功返回路径 | 同左 | 有 |
 | `cp <src> <dst>` | `CP` (127) | 异步：返回文件任务结果 | 同左 | 有 |
 | `mv <src> <dst>` | `MV` (98) | 异步：返回文件任务结果 | 同左 | 有 |
-| `chmod <mode> <path>` | `CHMOD` (109) | 异步：返回权限修改结果 | 同左 | **无** |
-| `chtimes <path>` | `CHTIMES` (113) | 异步：返回时间戳修改结果 | 同左 | **无** |
+| `chmod <mode> <path>` | `CHMOD` (109) | 异步：返回权限修改结果 | 同左 | 有 |
+| `chtimes <path>` | `CHTIMES` (113) | 异步：返回时间戳修改结果 | 同左 | 有 |
 | `chown <path>` | `CHOWN` (111) | 需特权；无权限时明确报错 | 需 root；否则明确报错 | 有 |
 | `download <path>` | `DOWNLOAD` (7) | 返回文件内容（按 MaxBytes/范围截断） | 同左 | 有 |
 | `upload <local> <remote>` | `UPLOAD` (9) | 写入目标路径并返回路径 | 同左 | 有 |
@@ -53,8 +53,8 @@
 |---|---|---|---|---|
 | `execute <path> [args]` | `EXECUTE` (44) | 异步：返回 stdout/stderr/pid/status | 同左 | 有 |
 | `execute -o <cmd>` | `EXECUTE_WINDOWS` (70) | Windows 专用执行路径 | 同左（同一实现） | 有 |
-| `shell` | `SHELL` (20) | 建立交互 shell 通道 | 同左 | **无** |
-| `（shell 内部）` | `SHELL_RESIZE` (135) | 调整窗口尺寸，无输出 | 同左 | **无** |
+| `shell` | `SHELL` (20) | 建立交互 shell 通道 | 同左 | 有 |
+| `（shell 内部）` | `SHELL_RESIZE` (135) | 调整窗口尺寸，无输出 | 同左 | 有 |
 | `execute -t / task` | `TASK` (2) | 按编码执行任务 | 同左 | 有 |
 | `ssh <host> <cmd>` | `SSH_COMMAND` (86) | 执行并返回输出 | 同左 | 有 |
 | `execute-assembly <file>` | `INVOKE_EXECUTE_ASSEMBLY` (34) | 子 PowerShell 加载；`--process` 拒绝 | 同上 | 有 |
@@ -65,12 +65,12 @@
 
 | 客户端命令 | RPC (type) | Windows 预期 | Linux 预期 | 断言 |
 |---|---|---|---|---|
-| `whoami` | `CURRENT_TOKEN_OWNER` (100) | 返回当前用户名/域名 | 返回 username/uid/gid | **无** |
-| `getprivs` | `GETPRIVS` (87) | 返回当前令牌特权列表 | 返回 euid/capabilities | **无** |
-| `make-token -u -d -p` | `MAKE_TOKEN` (64) | 创建令牌并返回 | **拒绝**：无令牌模型 | **无** |
+| `whoami` | `CURRENT_TOKEN_OWNER` (100) | 返回当前用户名/域名 | 返回 username/uid/gid | 有 |
+| `getprivs` | `GETPRIVS` (87) | 返回当前令牌特权列表 | 返回 euid/capabilities | 有 |
+| `make-token -u -d -p` | `MAKE_TOKEN` (64) | 创建令牌并返回 | **拒绝**：无令牌模型 | 有 |
 | `impersonate <token>` | `IMPERSONATE` (26) | 切换线程令牌 | **拒绝** | 有 |
-| `rev2self` | `REV_TO_SELF` (31) | 恢复自身令牌 | **拒绝** | **无** |
-| `getsystem` | `INVOKE_GETSYSTEM` (32) | 提权到 SYSTEM | **拒绝** | **无** |
+| `rev2self` | `REV_TO_SELF` (31) | 恢复自身令牌 | **拒绝** | 有 |
+| `getsystem` | `INVOKE_GETSYSTEM` (32) | 提权到 SYSTEM | **拒绝** | 有 |
 | `runas <user> <pass>` | `RUNAS` (28) | 以另一用户身份启动 | **拒绝** | 有 |
 
 ## 环境
@@ -97,7 +97,7 @@
 | `service-detail <name>` | `SERVICE_DETAIL` (131) | 服务详情 | 同左 | 有 |
 | `start-service` | `START_SERVICE` (60) | 创建并启动服务 | 同左 | 有 |
 | `start-service-by-name <name>` | `START_SERVICE_BY_NAME` (132) | 启动已有服务 | 同左 | 有 |
-| `stop-service <name>` | `STOP_SERVICE` (62) | 停止服务 | **拒绝**（当前实现） | **无** |
+| `stop-service <name>` | `STOP_SERVICE` (62) | 停止服务 | **拒绝**（当前实现） | 有 |
 | `remove-service <name>` | `REMOVE_SERVICE` (63) | 删除服务 | 同左 | 有 |
 
 ## 注册表
@@ -110,7 +110,7 @@
 | `registry list-subkeys` | `REGISTRY_SUBKEYS_LIST` (88) | 子键列表 | **拒绝** | 有 |
 | `registry list-values` | `REGISTRY_LIST_VALUES` (89) | 值列表 | **拒绝** | 有 |
 | `registry delete` | `REGISTRY_DELETE_KEY` (97) | 删除键 | **拒绝** | 有 |
-| `registry read-hive` | `REGISTRY_READ_HIVE` (133) | 返回 hive 文件字节 | **拒绝** | **无** |
+| `registry read-hive` | `REGISTRY_READ_HIVE` (133) | 返回 hive 文件字节 | **拒绝** | 有 |
 
 ## 扩展
 
@@ -125,13 +125,13 @@
 | 客户端命令 | RPC (type) | Windows 预期 | Linux 预期 | 断言 |
 |---|---|---|---|---|
 | `mount` | `MOUNT` (134) | 挂载点列表 | 同左 | 有 |
-| `screenshot` | `SCREENSHOT` (47) | 返回 PNG 截图字节 | **拒绝**：无显示设备 | **无** |
-| `reconfigure` | `RECONFIGURE` (83) | 更新重连/beacon 间隔等 | 同左 | **无** |
+| `screenshot` | `SCREENSHOT` (47) | 返回 PNG 截图字节 | **拒绝**：无显示设备 | 有 |
+| `reconfigure` | `RECONFIGURE` (83) | 更新重连/beacon 间隔等 | 同左 | 有 |
 | `migrate -p <pid|name>` | `INVOKE_MIGRATE` (37) | 注入载荷；名字可解析 | **拒绝** | 有 |
-| `（服务端内部）` | `KILL_SESSION` (4) | 应答后植入体退出 | 同左 | **无** |
-| `memfiles list` | `MEMFILES_LIST` (115) | **拒绝**：未实现 | **拒绝** | **无** |
-| `memfiles add` | `MEMFILES_ADD` (116) | **拒绝**：未实现 | **拒绝** | **无** |
-| `memfiles rm` | `MEMFILES_RM` (118) | **拒绝**：未实现 | **拒绝** | **无** |
+| `（服务端内部）` | `KILL_SESSION` (4) | 应答后植入体退出 | 同左 | 有 |
+| `memfiles list` | `MEMFILES_LIST` (115) | **拒绝**：未实现 | **拒绝** | 有 |
+| `memfiles add` | `MEMFILES_ADD` (116) | **拒绝**：未实现 | **拒绝** | 有 |
+| `memfiles rm` | `MEMFILES_RM` (118) | **拒绝**：未实现 | **拒绝** | 有 |
 
 ## 未列入上表的请求
 
