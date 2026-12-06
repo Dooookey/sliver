@@ -3430,3 +3430,39 @@ ok   time budget: a normal module still runs inside the bound
 | `declared and not used` | flag 在 `main()`、循环在 `handle()` |
 | 判定块打印 MISSING 却 exit=0 | 我把 verdict 插到了脚本第 76 行（第一个 `if ($Beacon)`），`$rc` 随后被重置 |
 | `unexpected keyword return` | 脚本拼接把两行粘成一行（两次） |
+
+### 4.96 C3 重连时序：根因已查清，测试时序仍未完全稳定
+
+**根因（在植入体里，`implant.c` 的重连循环）**
+
+```c
+if (rc == 0 || ran_ms >= 60000) { consecutive = 0; }   /* 只有“会话活过 60 s”或“干净结束”才算成功连接 */
+else { consecutive++; }
+delay = sliver_runtime_reconnect_delay_ms(base, consecutive);   /* consecutive<=1 → base，之后翻倍 */
+```
+
+所以：**测试脚本 20–40 s 就断开一次会话，会被计为“连接失败”**，退避按 60 → 120 → 240 → 480 s 翻倍。
+这是**正确的植入体行为**（防止被反复短连接打爆），错的是测试对默认间隔的假设。
+
+**两条已落地的修正**
+
+1. `sess.Close()` 只关 yamux，底层 TCP 仍半开——植入体在死连接上等待而不重拨。
+   现在同时 `conn.Close()`，是真正的链路断开。
+2. 断开前尝试用 `ReconfigureReq`（type 83）把间隔调到 1 s：植入体确认生效
+   （`runtime: reconnect interval -> 1000000000 ns`），但对端读响应时连接被关闭（竞态）。
+   该尝试已回退，不改测试通过性。
+
+**观察到的实际行为**（3 轮断开）
+
+```
+reconnect in 60000/120000/240000/480000 ms (consecutive failures 1..4)   ← 出现在第一个断开之前
+RECONNECT round 1/2/3: dropping the link so the implant reconnects
+```
+
+退避日志**先于**第一次断开，说明这些失败尝试来自**启动阶段**（对端尚未就绪），不是断开后的重连。
+断开后植入体确实回到第 2、3 轮。
+
+**结论**：机制成立（进程存活、无泄漏、多轮重连），**测试时序未稳定**。下一步应当把"等固定窗口"换成
+"等监听器 accept 计数达到 N+1"，而不是继续调时间参数。
+
+**状态**：`-ReconnectRounds` 仍默认关闭、不进门禁；已记入 `64-known-debts.md`。
