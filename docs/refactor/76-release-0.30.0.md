@@ -121,7 +121,7 @@ summary: 2 passed, 0 skipped, 0 failed
 
 | 限制 | 说明 |
 |---|---|
-| `--doctor` / `--list-targets` 未提供命令入口 | 需要客户端 flag + protobuf 字段回传（W1b，未做）；目前报告出现在拒绝信息与测试输出 |
+| `--doctor` / `--list-targets` 未提供命令入口 | **已由 v0.30.1 补齐**（见 `77` 篇）；v0.30.0 时报告只出现在拒绝信息与测试输出 |
 | `msvc-wine` 通道未验证 | 本机与 WSL 都未安装 wine |
 | Windows 主机 → PE arm64 交叉 | 物理不可行，只提供拒绝理由 |
 | 交叉产物不在构建机执行 | 只校验形态；执行放目标机（WSL 内有 qemu 时可跑 arm64 测试） |
