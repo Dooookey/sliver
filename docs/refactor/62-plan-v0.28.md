@@ -301,3 +301,35 @@ include/sliver/<domain>.h       两侧共用的签名（中立接口）
 已完成的"ext/token 迁出"**不回滚**：它把 470 行协议胶水从 2985 行的大文件里分离出来，
 本身是净收益；但它**不被当作分层重构的成果**，只是 W1b（协议域拆分）的一部分。
 真正体现"命令逻辑在 platform 层"的是 11.5 的七步迁移。
+
+### 4.98 v0.28 W2：参数矩阵（proto 字段 vs 实际读取）
+
+**一个关键纠正**：命令行的 flag **不是契约**。`ls --recursive` / `--filter` 这类由**客户端**处理，
+根本不落到 wire 上（`LsReq` 只有 `Path(1)` 与 `Request(9)`）。所以 W2 对齐的是 **RPC 字段**，
+不是命令行参数。
+
+**产出**：`67-param-matrix.md`（生成式，`implant-cpp/tests/scripts/param_matrix.py`）
+
+| 项 | 数值 |
+|---|---|
+| 路由到的请求类型 | 57 |
+| 字段全部读取 | **42** |
+| 存在未读字段 | **15** |
+
+**三点工具上的坑（都导致过错误结论）**
+
+1. 只匹配 `type (\w+)(?:Req|Res)?` 会把**响应**结构体当请求（`CALL_EXTENSION` 显示 `1=Output`）→ 改为只匹配 `*Req`；
+2. 函数识别用"行尾必须是 `{`"，导致**参数跨行**的解码函数（chown/chmod/chtimes）全部不可见 →
+   改为整文件正则匹配多行签名；
+3. `9=Request` 是共享信封（pid/trace 元数据），植入体执行命令不需要 → 单列，不计缺口。
+
+**15 个缺口的初判**
+
+| 类别 | 请求 | 说明 |
+|---|---|---|
+| **应实现** | `SPAWN_DLL`（Data/ProcessName/Args/ProcessArgs 全未读） | 现在写死自加载 `sliver_payload.dll`，与参考实现差距最大 |
+| **应实现** | `SIDELOAD`（ProcessName/Args/ProcessArgs） | 现在只认 Data/EntryPoint |
+| **应实现** | `INVOKE_EXECUTE_ASSEMBLY`（Process/ProcessArgs） | 现在只读 Data |
+| **应显式拒绝** | `REGISTER_EXTENSION`（OS/Init） | WASI 模型无 OS/Init 概念 → 按 W3 原则拒绝而非静默忽略 |
+| **应显式拒绝** | `CALL_EXTENSION`（Export/BOFData） | 已在 v0.26 拒绝，矩阵确认 |
+| **无需读（写文档）** | `UPLOAD.Encoder`、`ENV.Name`、`SERVICES.Hostname`、`START_SERVICE.Hostname`、`CHMOD/CP/MV/CHTIMES` 的路径字段（由各自 `*_decode` 处理，待复核） | 协议由服务端/客户端承担，或已由解码器覆盖 |
