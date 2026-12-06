@@ -36,16 +36,16 @@ func testImplantConfig(t *testing.T, format clientpb.OutputFormat) (*clientpb.Im
 		Exports: []string{"StartW"},
 	}
 	build := &clientpb.ImplantBuild{
-		ID:                     "test-build",
-		Name:                   "cppbuild-test",
-		PeerPublicKey:          "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
-		PeerPrivateKey:         "AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ",
-		PeerPublicKeySignature: "untrusted comment: test\nAAAA",
-		AgeServerPublicKey:     "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+		ID:                      "test-build",
+		Name:                    "cppbuild-test",
+		PeerPublicKey:           "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+		PeerPrivateKey:          "AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ",
+		PeerPublicKeySignature:  "untrusted comment: test\nAAAA",
+		AgeServerPublicKey:      "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
 		MinisignServerPublicKey: "untrusted comment: test\nAAAA",
-		MtlsCACert:             "-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n",
-		MtlsCert:               "-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n",
-		MtlsKey:                "-----BEGIN EC PRIVATE KEY-----\nAA==\n-----END EC PRIVATE KEY-----\n",
+		MtlsCACert:              "-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n",
+		MtlsCert:                "-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n",
+		MtlsKey:                 "-----BEGIN EC PRIVATE KEY-----\nAA==\n-----END EC PRIVATE KEY-----\n",
 	}
 	return config, build
 }

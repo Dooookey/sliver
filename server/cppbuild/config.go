@@ -16,15 +16,15 @@ import (
 // stable: they are part of the generator<->template contract, exactly like the
 // Go text/template placeholders were.
 type buildConfig struct {
-	Name              string       `json:"name"`
-	BuildID           string       `json:"build_id"`
-	Strategy          string       `json:"strategy"`
-	Beacon            bool         `json:"beacon"`
-	ReconnectInterval int64        `json:"reconnect_interval_ns"`
-	BeaconInterval    int64        `json:"beacon_interval_ns"`
-	BeaconJitter      int64        `json:"beacon_jitter_ns"`
-	MaxConnectionErrs int          `json:"max_connection_errors"`
-	PollTimeout       int64        `json:"poll_timeout"`
+	Name              string `json:"name"`
+	BuildID           string `json:"build_id"`
+	Strategy          string `json:"strategy"`
+	Beacon            bool   `json:"beacon"`
+	ReconnectInterval int64  `json:"reconnect_interval_ns"`
+	BeaconInterval    int64  `json:"beacon_interval_ns"`
+	BeaconJitter      int64  `json:"beacon_jitter_ns"`
+	MaxConnectionErrs int    `json:"max_connection_errors"`
+	PollTimeout       int64  `json:"poll_timeout"`
 	// HeartbeatInterval is the session ping cadence (ns). 0 keeps the implant's
 	// built-in default. There is no clientpb.ImplantConfig field for it yet, so the
 	// server-wide SLIVER_CPP_HEARTBEAT duration is the operator knob (see
