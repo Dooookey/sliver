@@ -258,9 +258,27 @@ func isGUI(config *clientpb.ImplantConfig) bool {
 }
 
 // runCMake executes cmake and streams combined output to the server log.
+// runCMake runs cmake with a temp directory that is guaranteed to be writable.
+//
+// MSBuild writes a temporary batch file for every PostBuildEvent and puts it in %TEMP%\MSBuildTemp. On
+// a host where that directory denies child processes the configure step dies with MSB6003 ("cmd.exe
+// could not be run") and the operator only sees "cmake -S: exit status 1". Pointing TEMP/TMP at the
+// build directory keeps generation self-contained: the files land beside the build, and a restricted
+// %TEMP% stops mattering.
 func runCMake(cmakeBin, dir string, args []string) error {
+	tmpDir := filepath.Join(dir, "tmp")
+	if err := os.MkdirAll(tmpDir, 0700); err == nil {
+		cmd := exec.Command(cmakeBin, args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "TEMP="+tmpDir, "TMP="+tmpDir)
+		return runCMakeCmd(cmakeBin, dir, args, cmd)
+	}
 	cmd := exec.Command(cmakeBin, args...)
 	cmd.Dir = dir
+	return runCMakeCmd(cmakeBin, dir, args, cmd)
+}
+
+func runCMakeCmd(cmakeBin, dir string, args []string, cmd *exec.Cmd) error {
 	out, err := cmd.CombinedOutput()
 	if os.Getenv("SLIVER_CPP_VERBOSE") == "1" {
 		// Debug aid: mirror cmake output to stderr (tests, CI, local debugging).

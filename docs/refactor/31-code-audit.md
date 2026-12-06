@@ -3498,3 +3498,35 @@ exit=0
 
 **接入**：`nightly.ps1 -ImplantReconnectRounds 3`（默认 3，约 5 分钟），与长跑 soak 同一次运行。
 门禁不加此步骤（时间成本留给夜里）。
+
+### 4.116 `generate-cpp` 失败排查：环境限制，非代码缺陷
+
+**现象**：`generate-cpp --mtls ...` 报 `cppbuild: cmake -S: exit status 1`。
+
+**排查过程**
+
+1. 找到服务端调用的实际命令（`server/cppbuild/cppbuild.go`：`cmake -S <src> -B <build> ... -G "Visual Studio 17 2022" -A x64`）；
+2. 用现成的 `config.json` 手工复现 → 拿到真实报错：
+
+```
+error MSB6003: the specified task executable "cmd.exe" could not be run.
+System.UnauthorizedAccessException: Access to the path
+'C:\Users\dell\AppData\Local\Temp\MSBuildTemp\tmp....exec.cmd' is denied.
+```
+
+3. **关键对照**：用一个全新的空 build 目录跑最小 configure（不涉及本次任何改动）——**同样失败**。
+   证明与本项目代码无关，是 `%TEMP%` 对该主机子进程**拒绝写入**。
+
+**根因**：MSBuild 为每个 PostBuildEvent 在 `%TEMP%\MSBuildTemp` 写临时批处理，被拒 → `cmd.exe` 无法运行 →
+configure 失败。与我们之前在植入体里遇到的 `%TEMP%` EACCES 是同一环境问题。
+
+**修复（两处）**
+
+| 位置 | 改动 |
+|---|---|
+| `server/cppbuild/cppbuild.go` | cmake/msbuild 子进程的 `TEMP`/`TMP` 指向 **build 目录下的 `tmp/`**，生成过程不再依赖系统临时目录 |
+| `implant-cpp/tests/scripts/check-all.ps1` | 门禁同样把 `TEMP`/`TMP` 指向工作区，避免自身构建在受限主机上崩溃 |
+
+**验证**：用工作区 `TEMP` 重新 configure + 完整构建 → `Configuring done` → 产出 `implant.exe`（exit=0）。
+
+**对操作者的影响**：服务端需要**重新构建并重启**才能生效；重启后 `generate-cpp` 不再受 `%TEMP%` 限制。
