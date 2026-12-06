@@ -372,3 +372,23 @@ exit=0
 193 = `ERROR_BAD_EXE_FORMAT`，正是假字节被真正交给加载器的证据。
 
 **矩阵**：57 路由中，字段全读取 42 → **43**，缺口 15 → **14**。
+
+### 4.100 v0.28 W2 item 2：SideloadReq 的 ProcessName/Args/ProcessArgs
+
+| 字段 | 处理 |
+|---|---|
+| `ProcessName(2)` | 非空=注入到该进程 → **显式拒绝**（与 SpawnDll 同一契约） |
+| `Args(3)` | **透传给加载器**：Windows 侧作为 rundll32 的第二个参数，不再丢弃 |
+| `ProcessArgs(11)` | 只对远程注入有意义，由同一拒绝覆盖 |
+
+拒绝的理由同 item 1：硬启 rundll32 会让操作者以为 DLL 已落进目标进程。
+
+**验证**：`exit=0`
+
+```
+P2 SIDELOAD ok: empty request refused with "sideload: Data is required"
+P2 SIDELOAD-REMOTE ok: refused with "sideload: injecting into another process is not implemented
+                       (ProcessName must be empty)"
+```
+
+**矩阵**：字段全对齐 43 → **44**，缺口 14 → **13**。
