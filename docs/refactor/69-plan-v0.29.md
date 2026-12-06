@@ -1,0 +1,173 @@
+# 69 · v0.29 规划：命令实现的平台完备性与可验收性
+
+> 起因：v0.28.0 之后的三点质疑——
+> ① 命令测试示例文档没见到；② 端口转发像没实现；③ `ps` 只列了部分进程；④ `netstat` 等参数是否真对齐。
+> 本文先给**核实结论**（都已读代码确认），再给**排期**。
+
+---
+
+## 0. 核实结论（先说事实）
+
+### 0.1 命令测试示例文档：**确实没有**
+
+计划中 W2 的交付物 `66-command-verification.md` **从未产出**。当前只有：
+- `63-command-matrix.md`（路由→handler 映射）
+- `67-param-matrix.md`（proto 字段 vs 读取）
+- harness 里的断言（代码形式，不是文档）
+
+→ 缺口成立，v0.29 第一项就是补它。
+
+### 0.2 端口转发：**有实现，但没有端到端验证**
+
+`src/modes/portfwd.c` 是真实实现，不是桩：
+
+| 证据 | 位置 |
+|---|---|
+| 拨号并双向 relay | `portfwd.c:3`「we dial the target and relay」 |
+| 独立 relay 线程 + 模块锁 | `portfwd.c:8-12` |
+| 并发上限 8 条 | `portfwd.c:24` `SLIVER_MAX_PORTFWDS 8` |
+| 分块与轮询参数 | `CHUNK 8192` / `POLL 200ms` / `SEND_TIMEOUT 5000ms` |
+| beacon 模式明确拒绝 | `portfwd.c:251` |
+
+**但**：harness 里**没有** portfwd 的端到端断言（stub 里只有一个 echo 服务器，
+未见 `P2 PORTFWD ok` 标记）。所以"看起来没实现"是可以理解的——**没人验证过它能真的转发**。
+
+### 0.3 `ps`：**确实有缺陷，且已定位**
+
+`sliver_rpc_handle_ps` 本身只是把 `sliver_proc_list` 的结果逐字段拷贝。问题在平台层：
+
+| 平台 | 现状 | 缺陷 |
+|---|---|---|
+| Windows `platform/win32/proc.c` | `CreateToolhelp32Snapshot` 枚举**全部进程**（不是只当前窗口），上限 4096 | **`owner` 从未填充**、**`cmdline` 从未填充**、`arch` 对所有进程都写成本进程的架构 |
+
+对照证据：`win32/proc.c` 全文没有出现 `owner` 或 `cmdline` 字样（grep 为空）。
+
+所以服务端 `ps` 表格里用户、命令行两列为空——看上去"只有很少的进程"，实际是**字段没填**。
+
+### 0.4 `netstat` / `ifconfig`：**参数没有缺口，但取值范围待确认**
+
+- `NetstatReq` 只有 `Request(9)`，没有任何业务字段 → **不存在参数对齐问题**。
+- 两端都有真实取数：Windows `GetExtendedTcpTable`（`net.c:305/319`），POSIX `/proc/net/tcp` + `/proc/net/tcp6`（`net.c:446-447`）。
+- `ifconfig`：POSIX `getifaddrs`（`net.c:327`），Windows `GetAdaptersAddresses`（`dns.c:27` 同一 API 族）。
+- **待确认**：当前只取 TCP，UDP 未取。参考实现的 `netstat` 是否含 UDP 需对照，再决定补不补。
+
+---
+
+## 1. 排期
+
+| 阶段 | 内容 | 估时 | 依赖 |
+|---|---|---|---|
+| **W0** | 全量命令审计：66 条路由 × 平台覆盖矩阵 | 1.0 d | — |
+| **W1** | `66-command-verification.md`：每条命令的测试命令 + 预期结果 | 1.5 d | W0 |
+| **W2** | `ps` / `netstat` / `ifconfig` 平台取值补全 | 1.5 d | W0 |
+| **W3** | `portfwd` 端到端验证 + 补全 | 1.5 d | W1 |
+| **W4** | 按 W0 缺口逐条补全 Windows/Linux 执行逻辑 | 3.0 d | W0 |
+| **W5** | 新增断言接线（harness + 门禁） | 1.0 d | W2/W3/W4 |
+| **W6** | 发版 v0.29.0 | 0.5 d | 全部 |
+
+合计 **10 人日**（按当前节奏约 6–8 个会话轮次）。
+
+---
+
+## 2. 各阶段验收标准
+
+### W0 · 全量命令审计
+
+产出 `69-platform-coverage.md`，每行一条路由：
+
+| 列 | 含义 |
+|---|---|
+| 命令 / RPC | 服务端命令名与消息类型 |
+| Windows | `impl` / `stub` / `refuse` / `missing` |
+| Linux | 同上 |
+| 参数 | 引用 `67-param-matrix.md` 的状态 |
+| 断言 | harness 里是否有对应标记 |
+| 结论 | 需补 / 可接受 / 应拒绝 |
+
+判定方式：读 handler + 平台实现 + 现有 harness 标记，**不靠猜**。
+
+**验收**：66 条路由每一条都有明确结论；"需补"项形成 W4 的输入清单。
+
+### W1 · 命令测试示例文档
+
+对每条命令给出三段：
+
+```text
+命令: ps
+请求: MsgPsReq(4)  → 响应 MsgPs(5)
+测试: sliver > ps
+预期: 列出系统全部进程；PID/PPID/用户/命令行非空（Windows 亦非空）
+失败样例: 用户或命令行为空 = 缺陷（见 0.3）
+```
+
+**验收**：文档中每条的"预期"都能在 harness 里找到对应断言或明确标注"未断言"；
+不允许出现"看起来成功"这种描述。
+
+### W2 · `ps` / `netstat` / `ifconfig` 补全
+
+| 项 | 目标 |
+|---|---|
+| Windows `ps` | `owner` 用 `OpenProcessToken` + `GetTokenInformation` 取用户名；`cmdline` 用 PEB 读 `ProcessParameters`（或 `NtQueryInformationProcess` + 远程读取）；`arch` 按目标进程 `IsWow64Process` 判定 |
+| POSIX `ps` | 复核 `owner`/`cmdline` 已填；补 `arch`（`/proc/<pid>/exe` + ELF 头或 `uname`） |
+| `netstat` | 明确 TCP-only 是否可接受；若需 UDP，Windows 加 `UDP_TABLE_OWNER_PID`，POSIX 加 `/proc/net/udp` + `udp6` |
+| `ifconfig` | 复核 IPv6 与 MTU 字段是否随响应发出 |
+
+**验收**：Windows 上 `ps` 的用户与命令行**非空**；`netstat` 的 TCP/UDP 结论写进文档。
+
+### W3 · `portfwd` 端到端
+
+| 步骤 | 内容 |
+|---|---|
+| 1 | stub 起一个回环 echo 服务器 |
+| 2 | 通过 `PortfwdReq{Host,Port,TunnelID}` 建立转发 |
+| 3 | 经隧道写入→读回，**字节一致** |
+| 4 | 关闭转发，确认 relay 线程退出、socket 释放 |
+| 5 | 超过 8 条时报明确错误 |
+| 6 | beacon 模式下报"不支持" |
+
+**验收**：harness 出现 `P2 PORTFWD ok` 系列标记，`check-all` 变绿。
+
+### W4 · 平台执行逻辑补全（按 W0 清单）
+
+预计涉及的类别（待 W0 确认，不预先承诺范围）：
+
+- Windows 专有命令的 Linux 侧行为（拒绝 vs 近似实现）
+- Linux 侧 `owner`/`cmdline`/`arch` 的完整度
+- 服务的启动/停止在非 systemd 环境的处理
+- 注册表命令在 Linux 的拒绝文案一致性
+
+**验收**：W0 清单中每一项状态从 `missing`/`stub` 变为 `impl` 或 `refuse`（带明确文案），
+且都有 harness 断言。
+
+### W5 · 断言接线
+
+- 新标记加入 `inject-config-selftest.ps1` 的必需清单
+- 每条新断言都要能**失败**（做一次故意破坏验证，证明它抓得住）
+
+**验收**：`check-all` 步数增加且全绿；故意破坏一处能被抓到。
+
+### W6 · 发版 v0.29.0
+
+- `check-all` 全绿
+- 发行说明写清"哪些命令在哪个平台是拒绝而非实现"
+- 双仓库 tag + 远端核对
+
+---
+
+## 3. 风险与取舍
+
+| 风险 | 影响 | 应对 |
+|---|---|---|
+| Windows `cmdline` 需要读目标进程 PEB | 需要 `NtQueryInformationProcess`，可能被 EDR 关注 | 先做 `owner`（低风险、用户直接可见），`cmdline` 单独评估 |
+| `portfwd` 端到端需要 stub 支持隧道 | 增加 stub 复杂度 | 复用现有 yamux 会话，隧道 id 用固定值 |
+| W4 范围可能膨胀 | 拖期 | W0 先出清单，按"影响操作者判断"排序，**不追求全平台 100% 等价** |
+| 断言做不出来 | 变成"文档说支持、实际没验证" | 每条新功能必须同时有能失败的断言，否则不算完成 |
+
+---
+
+## 4. 与 v0.28 的边界
+
+v0.28 交付的是：**结构正确**（分层零平台条件）、**参数对齐**（57/57 字段）、**隐蔽性规则**、**长跑护栏**。
+
+v0.29 要补的是：**功能在平台上的真实完备度**，以及**可被你逐条验收的文档**。
+判断标准从"字段读了吗"升级为"这条命令在目标系统上真的做了什么、返回了什么"。
