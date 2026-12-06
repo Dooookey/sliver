@@ -52,6 +52,9 @@ import (
 func (rpc *Server) GenerateCpp(ctx context.Context, req *clientpb.GenerateReq) (*clientpb.Generate, error) {
 	// --doctor / --list-targets answer questions about the build host; they must not compile anything or
 	// touch the DB, so they return before any of the normal generate plumbing runs.
+	if req.SetToolPath != "" {
+		return setToolPathReport(req.SetToolPath)
+	}
 	if req.Doctor || req.ListTargets {
 		return buildHostReport(req)
 	}
@@ -171,4 +174,18 @@ func buildHostReport(req *clientpb.GenerateReq) (*clientpb.Generate, error) {
 	}
 	rcpGenLog.Infof("%s report requested (%d bytes)", name, len(text))
 	return &clientpb.Generate{File: &commonpb.File{Name: name, Data: []byte(text)}}, nil
+}
+
+// setToolPathReport stores an operator-supplied tool root and answers with the environment report, so one
+// command shows both the effect and the current state: "set this directory" then immediately "here is what
+// that found".
+func setToolPathReport(dir string) (*clientpb.Generate, error) {
+	file, err := cppbuild.AddToolPath(dir)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	rcpGenLog.Infof("tool path added (%s), stored in %s", dir, file)
+
+	text := "tool path added: " + dir + "\nstored in: " + file + "\n\n" + cppbuild.DoctorText()
+	return &clientpb.Generate{File: &commonpb.File{Name: "doctor.txt", Data: []byte(text)}}, nil
 }

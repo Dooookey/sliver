@@ -289,7 +289,8 @@ func resolveSavePath(save, remoteName string) (string, error) {
 func handleHostReport(cmd *cobra.Command, con *console.SliverClient) bool {
 	wantDoctor, _ := cmd.Flags().GetBool("doctor")
 	wantTargets, _ := cmd.Flags().GetBool("list-targets")
-	if !wantDoctor && !wantTargets {
+	toolPath, _ := cmd.Flags().GetString("tool-path")
+	if !wantDoctor && !wantTargets && toolPath == "" {
 		return false
 	}
 
@@ -299,6 +300,7 @@ func handleHostReport(cmd *cobra.Command, con *console.SliverClient) bool {
 	resp, err := con.Rpc.GenerateCpp(context.Background(), &clientpb.GenerateReq{
 		Doctor:      wantDoctor,
 		ListTargets: wantTargets,
+		SetToolPath: toolPath,
 	})
 	ctrl <- true
 	<-ctrl

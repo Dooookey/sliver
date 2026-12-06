@@ -549,6 +549,9 @@ message GenerateReq {
   // Toolchain forces one toolchain by name (msvc, msvc-x86, msvc-arm64, clang-cl, zig, mingw,
   // clang-cl-xwin, gcc, clang, aarch64-gcc). Empty means: pick the best available one.
   string Toolchain = 5;
+  // SetToolPath persists a directory to search for build tools and answers with the resulting
+  // environment report. The directory is the root: tools are found inside its subdirectories too.
+  string SetToolPath = 6;
 }
 
 message GenerateStageReq {

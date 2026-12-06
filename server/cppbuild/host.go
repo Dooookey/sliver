@@ -144,6 +144,72 @@ func toolPathsFromFiles() []string {
 	return dirs
 }
 
+// findInTree looks for a tool inside a configured root, including its subdirectories.
+//
+// "Set the build directory once, then find the tools inside it" is how an operator thinks about it: they
+// have D:\dev\CMake with zig, llvm, mingw and ninja side by side, and naming every leaf directory in a
+// config file is busywork. The walk is bounded: depth 3 and a skip list, so pointing at C:\ cannot turn a
+// doctor call into a filesystem scan.
+func findInTree(root string, names ...string) (string, bool) {
+	const maxDepth = 3
+	skip := map[string]bool{
+		".git": true, "node_modules": true, ".cache": true, "cache": true,
+		"Windows": true, "System32": true, "$Recycle.Bin": true, "AppData": true,
+		"ProgramData": true, "packages": true, "tmp": true, "Temp": true,
+	}
+	root = filepath.Clean(root)
+	info, err := os.Stat(root)
+	if err != nil || !info.IsDir() {
+		return "", false
+	}
+
+	type entry struct {
+		dir   string
+		depth int
+	}
+	queue := []entry{{root, 0}}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+
+		if p, ok := findIn([]string{cur.dir}, names...); ok {
+			return p, true
+		}
+		if cur.depth >= maxDepth {
+			continue
+		}
+		children, err := os.ReadDir(cur.dir)
+		if err != nil {
+			continue
+		}
+		for _, child := range children {
+			if !child.IsDir() || skip[child.Name()] {
+				continue
+			}
+			queue = append(queue, entry{filepath.Join(cur.dir, child.Name()), cur.depth + 1})
+		}
+	}
+	return "", false
+}
+
+// findTool looks on PATH first, then directly in each configured root, then inside those roots.
+// The three steps are reported separately so the doctor output can say which one hit.
+func findTool(names ...string) (path string, ok bool, where string) {
+	if p, found := lookTool(names...); found {
+		return p, true, "PATH"
+	}
+	roots := toolSearchDirs()
+	if p, found := findIn(roots, names...); found {
+		return p, true, "configured root"
+	}
+	for _, root := range roots {
+		if p, found := findInTree(root, names...); found {
+			return p, true, "under " + root
+		}
+	}
+	return "", false, ""
+}
+
 // findIn checks a list of directories for one of the given names. Tools like cl.exe are installed but
 // not on PATH (vcvars adds them per-shell), so a PATH-only probe reports a capable machine as unable
 // to build anything - which is exactly what the first version did.
@@ -261,8 +327,11 @@ func findClangCL() (string, bool) {
 	if p, ok := lookTool("clang-cl", "clang-cl.exe"); ok {
 		return p, true
 	}
-	dirs := append(clangCLDirs(), toolSearchDirs()...)
-	return findIn(dirs, "clang-cl.exe", "clang-cl")
+	if p, ok := findIn(clangCLDirs(), "clang-cl.exe", "clang-cl"); ok {
+		return p, true
+	}
+	p, ok, _ := findTool("clang-cl", "clang-cl.exe")
+	return p, ok
 }
 
 func firstLine(s string) string {
@@ -318,13 +387,11 @@ func probeNinja() (bool, string) {
 
 func probeSimple(tool string, args ...string) func() (bool, string) {
 	return func() (bool, string) {
-		p, ok := lookTool(tool)
+		p, ok, where := findTool(tool, tool+".exe")
 		if !ok {
-			p, ok = findIn(toolSearchDirs(), tool, tool+".exe")
+			return false, "not found (PATH, then roots: " + strings.Join(toolSearchDirs(), ", ") + ")"
 		}
-		if !ok {
-			return false, "not found (PATH and " + strings.Join(toolSearchDirs(), ", ") + ")"
-		}
+		_ = where
 		if len(args) == 0 {
 			return true, p
 		}
@@ -350,12 +417,12 @@ func probeZig() (bool, string) {
 		}
 	}
 	if p == "" {
-		var ok bool
-		if p, ok = lookTool("zig", "zig.exe"); !ok {
-			if p, ok = findIn(toolSearchDirs(), "zig.exe", "zig"); !ok {
-				return false, "not found (PATH, SLIVER_ZIG_BIN, SLIVER_TOOL_PATHS and the usual install dirs)"
-			}
+		found, ok, where := findTool("zig", "zig.exe")
+		if !ok {
+			return false, "not found (PATH, then roots: " + strings.Join(toolSearchDirs(), ", ") + ")"
 		}
+		p = found
+		_ = where
 	}
 	out, err := exec.Command(p, "version").CombinedOutput()
 	if err != nil {
@@ -593,4 +660,70 @@ func FormatReport(rep HostReport) string {
 		fmt.Fprintf(&b, "%-18s %-9s %-12s %s\n", t.GOOS+"/"+t.GOARCH, avail, t.Toolchain, t.Detail)
 	}
 	return b.String()
+}
+
+// AddToolPath persists a directory to the operator's tool path file and reports which file was written.
+//
+// This exists because the natural first-run experience is "generate-cpp says a tool is missing, here is
+// the directory it lives in" - and the answer has to survive a restart and work regardless of how the
+// server was launched. Environment variables do not (an IDE run configuration has its own), so the
+// setting is written to ~/.sliver/cpp-tool-paths.txt.
+func AddToolPath(dir string) (string, error) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return "", fmt.Errorf("cppbuild: empty tool path")
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", fmt.Errorf("cppbuild: invalid tool path %q: %w", dir, err)
+	}
+	info, statErr := os.Stat(abs)
+	if statErr != nil || !info.IsDir() {
+		return "", fmt.Errorf("cppbuild: %s is not a directory", abs)
+	}
+
+	// Home first (survives wherever the server is launched from), then next to the executable, then the
+	// working directory. A host that denies writes under the user profile - which this product has run
+	// into repeatedly - would otherwise make the setting impossible to persist at all.
+	var tried []string
+	for _, file := range toolPathFiles() {
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			tried = append(tried, file+": "+err.Error())
+			continue
+		}
+		existing, _ := os.ReadFile(file)
+		lines := []string{}
+		found := false
+		for _, line := range strings.Split(string(existing), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" {
+				continue
+			}
+			if strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			if strings.EqualFold(trimmed, abs) {
+				found = true
+			}
+			lines = append(lines, trimmed)
+		}
+		if found {
+			return file, nil // already configured here
+		}
+		lines = append(lines, abs)
+		body := "# directories searched for build tools (zig, clang-cl, mingw, ...)\n" +
+			"# one per line; subdirectories are searched too\n" + strings.Join(lines, "\n") + "\n"
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			tried = append(tried, file+": "+err.Error())
+			continue
+		}
+		return file, nil
+	}
+	return "", fmt.Errorf("cppbuild: cannot persist the tool path (tried %s); set SLIVER_TOOL_PATHS instead",
+		strings.Join(tried, "; "))
+}
+
+// ToolPathRoots returns the roots currently configured, for the report.
+func ToolPathRoots() []string {
+	return toolSearchDirs()
 }

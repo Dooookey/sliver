@@ -79,6 +79,20 @@ cppbuild: cannot build linux/amd64 on this windows host.
   see docs/refactor/73-build-env-guidance.md
 ```
 
+**推荐做法：一条命令设置工具根目录**（只需一次，重启后仍有效）：
+
+```text
+sliver > generate-cpp --tool-path D:\dev\CMake
+tool path added: D:\dev\CMake
+stored in: C:\Users\<你>\.sliver\cpp-tool-paths.txt
+<随后直接打印完整环境报告>
+```
+
+配置的是**根**，服务端会在其**子目录**里继续找（最多 3 层），所以 `D:\dev\CMake` 足以覆盖
+`D:\dev\CMake\zig\zig.exe` 这种布局。查找顺序：`PATH` → 根（直接）→ 根（子目录）。
+
+也可用环境变量临时覆盖：`SLIVER_TOOL_PATHS`（分号分隔）。
+
 **工具找不到时**：服务端进程继承的是**启动它的环境**，而操作者验证工具时用的往往是另一个 shell。
 用 `SLIVER_TOOL_PATHS` 把目录告诉服务端（分号分隔），例如：
 

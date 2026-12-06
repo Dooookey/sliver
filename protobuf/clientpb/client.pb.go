@@ -7411,7 +7411,10 @@ type GenerateReq struct {
 	ListTargets bool `protobuf:"varint,4,opt,name=ListTargets,proto3" json:"ListTargets,omitempty"`
 	// Toolchain forces one toolchain by name (msvc, msvc-x86, msvc-arm64, clang-cl, zig, mingw,
 	// clang-cl-xwin, gcc, clang, aarch64-gcc). Empty means: pick the best available one.
-	Toolchain     string `protobuf:"bytes,5,opt,name=Toolchain,proto3" json:"Toolchain,omitempty"`
+	Toolchain string `protobuf:"bytes,5,opt,name=Toolchain,proto3" json:"Toolchain,omitempty"`
+	// SetToolPath persists a directory to search for build tools and answers with the resulting
+	// environment report. The directory is the root: tools are found inside its subdirectories too.
+	SetToolPath   string `protobuf:"bytes,6,opt,name=SetToolPath,proto3" json:"SetToolPath,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7477,6 +7480,13 @@ func (x *GenerateReq) GetListTargets() bool {
 func (x *GenerateReq) GetToolchain() string {
 	if x != nil {
 		return x.Toolchain
+	}
+	return ""
+}
+
+func (x *GenerateReq) GetSetToolPath() string {
+	if x != nil {
+		return x.SetToolPath
 	}
 	return ""
 }
@@ -17218,13 +17228,14 @@ const file_clientpb_client_proto_rawDesc = "" +
 	"\tRenameReq\x12\x1c\n" +
 	"\tSessionID\x18\x01 \x01(\tR\tSessionID\x12\x1a\n" +
 	"\bBeaconID\x18\x02 \x01(\tR\bBeaconID\x12\x12\n" +
-	"\x04Name\x18\x03 \x01(\tR\x04Name\"\xaa\x01\n" +
+	"\x04Name\x18\x03 \x01(\tR\x04Name\"\xcc\x01\n" +
 	"\vGenerateReq\x12/\n" +
 	"\x06Config\x18\x01 \x01(\v2\x17.clientpb.ImplantConfigR\x06Config\x12\x12\n" +
 	"\x04Name\x18\x02 \x01(\tR\x04Name\x12\x16\n" +
 	"\x06Doctor\x18\x03 \x01(\bR\x06Doctor\x12 \n" +
 	"\vListTargets\x18\x04 \x01(\bR\vListTargets\x12\x1c\n" +
-	"\tToolchain\x18\x05 \x01(\tR\tToolchain\"\x8c\x02\n" +
+	"\tToolchain\x18\x05 \x01(\tR\tToolchain\x12 \n" +
+	"\vSetToolPath\x18\x06 \x01(\tR\vSetToolPath\"\x8c\x02\n" +
 	"\x10GenerateStageReq\x12\x18\n" +
 	"\aProfile\x18\x01 \x01(\tR\aProfile\x12\x12\n" +
 	"\x04Name\x18\x02 \x01(\tR\x04Name\x12$\n" +
