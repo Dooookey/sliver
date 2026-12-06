@@ -113,3 +113,44 @@ func contains(haystack, needle string) bool {
 		return false
 	})()
 }
+
+// TestCompileExecutableLinuxCross builds a Linux ELF through the same code path the server uses, with the
+// toolchain located by the probe rather than by PATH.
+//
+// This is the regression test for the field failure: the doctor reported "zig PASS" while the toolchain
+// file refused to configure with "zig not found", because nothing passed the discovered directory on. The
+// test does not add zig or ninja to PATH, so it only passes if the build receives what the probe found.
+func TestCompileExecutableLinuxCross(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping cmake build in -short mode")
+	}
+	if _, _, ok := DiscoveredTool("zig"); !ok {
+		t.Skip("zig is not installed on this host; the cross channel cannot be exercised")
+	}
+	requireCmake(t)
+
+	dir := repoScratchDir(t, "linux-cross")
+	t.Setenv(envSliversDir, dir)
+
+	config, build := testImplantConfig(t, clientpb.OutputFormat_EXECUTABLE)
+	config.GOOS = "linux"
+	config.GOARCH = "amd64"
+	config.Extension = ""
+
+	path, err := CompileExecutable("cppbuild-linux-cross", build, config, nil)
+	if err != nil {
+		t.Fatalf("CompileExecutable(linux/amd64): %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read artifact: %v", err)
+	}
+	if len(raw) < 4 || raw[0] != 0x7F || raw[1] != 'E' || raw[2] != 'L' || raw[3] != 'F' {
+		t.Fatalf("artifact is not an ELF (first bytes %x)", raw[:min(4, len(raw))])
+	}
+	// ELF class 2 = 64-bit; machine 0x3E = x86-64.
+	if len(raw) > 20 && (raw[4] != 2 || raw[18] != 0x3E || raw[19] != 0x00) {
+		t.Fatalf("unexpected ELF header: class=%d machine=%02x%02x", raw[4], raw[19], raw[18])
+	}
+	t.Logf("linux/amd64 artifact: %d bytes, ELF x86-64", len(raw))
+}

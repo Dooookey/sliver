@@ -727,3 +727,89 @@ func AddToolPath(dir string) (string, error) {
 func ToolPathRoots() []string {
 	return toolSearchDirs()
 }
+
+// DiscoveredTool returns the path of the binary a toolchain name resolves to, and its directory.
+//
+// The probe and the build have to share one source of truth. They did not: the doctor reported
+// "zig PASS 0.13.0 (D:\\dev\\CMake\\zig\\zig.exe)" while the toolchain file refused to configure with
+// "zig not found", because the toolchain only looks at PATH and -DSLIVER_ZIG_BIN and nothing passed the
+// discovered directory on. Same for ninja: `-G Ninja` needs ninja on PATH, which a server started from an
+// IDE does not have.
+func DiscoveredTool(toolchain string) (path string, dir string, ok bool) {
+	names := map[string][]string{
+		"zig":         {"zig.exe", "zig"},
+		"mingw":       {"x86_64-w64-mingw32-gcc.exe", "x86_64-w64-mingw32-gcc"},
+		"aarch64-gcc": {"aarch64-linux-gnu-gcc"},
+		"musl-gcc":    {"musl-gcc"},
+		"gcc":         {"gcc"},
+		"clang":       {"clang"},
+		"ninja":       {"ninja.exe", "ninja"},
+		"cmake":       {"cmake.exe", "cmake"},
+	}[toolchain]
+	if len(names) == 0 {
+		return "", "", false
+	}
+	p, found, _ := findTool(names...)
+	if !found {
+		return "", "", false
+	}
+	return p, filepath.Dir(p), true
+}
+
+// BuildEnvironment is everything the build needs to know about where the tools are.
+type BuildEnvironment struct {
+	// ToolchainPath is the binary the chosen toolchain resolves to (for diagnostics).
+	ToolchainPath string
+	// ToolchainDir is the directory to hand to the toolchain file.
+	ToolchainDir string
+	// ExtraArgs are cmake -D arguments the toolchain file needs to find its compiler.
+	ExtraArgs []string
+	// PathDirs are directories to prepend to the child's PATH so cmake can find generators and helpers.
+	PathDirs []string
+}
+
+// EnvironmentFor builds the environment for one target: where its compiler is, where ninja is, and which
+// directories the child process needs on PATH.
+//
+// generator matters for CMAKE_MAKE_PROGRAM: handing ninja's path to the Visual Studio generator makes
+// CMake build its own compiler-check project *with ninja* ("Run Build Command(s): ninja ... .vcxproj") and
+// the check fails with "cl.exe is not able to compile a simple test program". Only single-config
+// generators take a make program.
+func EnvironmentFor(toolchain, generator string) BuildEnvironment {
+	env := BuildEnvironment{}
+
+	if p, dir, ok := DiscoveredTool(toolchain); ok {
+		env.ToolchainPath = p
+		env.ToolchainDir = dir
+		env.PathDirs = append(env.PathDirs, dir)
+		switch toolchain {
+		case "zig":
+			// windows-zig-linux.cmake takes the directory, not the binary.
+			env.ExtraArgs = append(env.ExtraArgs, "-DSLIVER_ZIG_BIN="+dir)
+		}
+	}
+
+	// Ninja: the generator needs it on PATH unless the cache is told where it is. Passing the path is
+	// sturdier than relying on PATH, and it also covers a ninja that lives somewhere unusual - but only for
+	// generators that use a make program at all.
+	if singleConfig(generator) {
+		if ninjaPath, _, ok := DiscoveredTool("ninja"); ok {
+			env.PathDirs = append(env.PathDirs, filepath.Dir(ninjaPath))
+			env.ExtraArgs = append(env.ExtraArgs, "-DCMAKE_MAKE_PROGRAM="+ninjaPath)
+		}
+	}
+
+	return env
+}
+
+// singleConfig reports whether a generator uses one build type per build tree. Visual Studio and Xcode do
+// not, and both reject a make program.
+func singleConfig(generator string) bool {
+	switch {
+	case generator == "":
+		return true
+	case strings.Contains(generator, "Visual Studio"), strings.Contains(generator, "Xcode"):
+		return false
+	}
+	return true
+}

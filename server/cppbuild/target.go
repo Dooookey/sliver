@@ -21,6 +21,10 @@ type target struct {
 	// toolchain is the name the capability probe uses for the chosen path; it is reported back so the
 	// operator can see which of several possible toolchains actually built the artifact.
 	toolchain string
+	// toolchainPath is the binary the probe resolved for that toolchain. The build passes its directory to
+	// the toolchain file and to the child's PATH, so "the doctor found it" and "the build can use it" cannot
+	// disagree again.
+	toolchainPath string
 }
 
 func (t target) extension(config *clientpb.ImplantConfig) string {
@@ -180,11 +184,13 @@ func resolveTarget(goos, goarch string, format Format, opts Options) (target, er
 			continue
 		}
 		ext := e.artifactExt(format)
+		toolPath, _, _ := DiscoveredTool(e.toolchain)
 		return target{
 			configureArgs: e.args,
 			names:         []string{artifact + ext},
 			ext:           ext,
 			toolchain:     e.toolchain,
+			toolchainPath: toolPath,
 		}, nil
 	}
 
@@ -283,4 +289,17 @@ func TargetsText() string {
 // DoctorText renders the full environment report for the client (--doctor).
 func DoctorText() string {
 	return FormatReport(ProbeHost())
+}
+
+// generatorOf extracts the -G value from a row's cmake arguments.
+func generatorOf(args []string) string {
+	for i, arg := range args {
+		if arg == "-G" && i+1 < len(args) {
+			return args[i+1]
+		}
+		if strings.HasPrefix(arg, "-G") && len(arg) > 2 {
+			return strings.TrimPrefix(arg, "-G")
+		}
+	}
+	return ""
 }

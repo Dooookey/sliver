@@ -1,4 +1,4 @@
-package cppbuild
+﻿package cppbuild
 
 import (
 	"runtime"
@@ -66,6 +66,8 @@ func TestResolveTargetNativeWorks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("native target %s/%s did not resolve: %v", runtime.GOOS, runtime.GOARCH, err)
 	}
+	t.Logf("resolved %s/%s -> toolchain=%q args=%v env=%+v",
+		runtime.GOOS, runtime.GOARCH, tgt.toolchain, tgt.configureArgs, EnvironmentFor(tgt.toolchain, generatorOf(tgt.configureArgs)))
 	if tgt.toolchain == "" {
 		t.Error("resolved target does not record which toolchain it will use")
 	}

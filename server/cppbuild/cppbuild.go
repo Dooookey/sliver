@@ -52,7 +52,7 @@ const (
 	// MaxImplantSizeBytes is a hard failure threshold. Anything above this means
 	// a build configuration mistake (debug build, dynamic runtime, LTO off).
 	MaxImplantSizeBytes = 5 << 20
-	// TargetImplantSizeBytes is the "KB 级" goal: builds above it are logged as
+	// TargetImplantSizeBytes is the "KB 绾? goal: builds above it are logged as
 	// warnings so size regressions are visible in the server console and in CI.
 	TargetImplantSizeBytes = 512 << 10
 
@@ -120,6 +120,13 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 		return "", err
 	}
 
+	// Feed the probe's findings into the build: the toolchain directory and ninja's location. Without
+	// this the doctor can report a tool as PASS while the toolchain file refuses to configure with
+	// "zig not found" - which is exactly what happened in the field.
+	toolEnv := EnvironmentFor(tgt.toolchain, generatorOf(tgt.configureArgs))
+	cppLog.Debugf("toolchain %s resolved to %q (dirs %v, args %v)",
+		tgt.toolchain, toolEnv.ToolchainPath, toolEnv.PathDirs, toolEnv.ExtraArgs)
+
 	// artifactDir is where the operator looks for the implant; the build itself happens under the
 	// program's own directory (see buildroot.go for why it is not next to the sources and why the
 	// location has to be probed rather than assumed).
@@ -155,6 +162,11 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 	cppLog.Infof("C++ implant config: %s", cfgJSON)
 
 	configureArgs := []string{
+		// --fresh: a failed build keeps its tree (deliberate), but reusing its cache made a later run ignore
+		// changed toolchain defaults - observed when the zig channel moved from a gnu to a musl target and the
+		// artifact stayed dynamically linked because CMakeCache still held the old triple. Builds here are
+		// one-shot, so wiping the cache costs nothing and removes a class of stale state.
+		"--fresh",
 		"-S", opts.SourceDir,
 		"-B", cmakeDir,
 		"-DCMAKE_BUILD_TYPE=" + opts.BuildType,
@@ -166,7 +178,8 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 	}
 	configureArgs = append(configureArgs, tgt.configureArgs...)
 
-	if err := runCMake(opts.CMake, cmakeDir, opts.SourceDir, work.tmp, configureArgs); err != nil {
+	configureArgs = append(configureArgs, toolEnv.ExtraArgs...)
+	if err := runCMake(opts.CMake, cmakeDir, opts.SourceDir, work.tmp, toolEnv.PathDirs, configureArgs); err != nil {
 		// Say where the wreckage is. The cmake tail alone tells the operator what failed but not where to
 		// look next, and the tree is kept on failure precisely so it can be read.
 		return "", fmt.Errorf("%w\nbuild tree kept for inspection: %s", err, work.root)
@@ -175,7 +188,7 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 	if opts.Jobs > 0 {
 		buildArgs = append(buildArgs, "--parallel", fmt.Sprintf("%d", opts.Jobs))
 	}
-	if err := runCMake(opts.CMake, cmakeDir, opts.SourceDir, work.tmp, buildArgs); err != nil {
+	if err := runCMake(opts.CMake, cmakeDir, opts.SourceDir, work.tmp, toolEnv.PathDirs, buildArgs); err != nil {
 		return "", err
 	}
 
@@ -321,7 +334,7 @@ func cmakeTempDir(sourceDir, buildDir string) string {
 // The preferred order matters: the build tree lives somewhere the caller proved writable (buildroot.go),
 // so it is the first choice. cmakeTempDir falls back to the source tree and then the system temp for
 // the case where dir is not one of our work trees.
-func runCMake(cmakeBin, dir, sourceDir, workTmp string, args []string) error {
+func runCMake(cmakeBin, dir, sourceDir, workTmp string, extraPath []string, args []string) error {
 	cmd := exec.Command(cmakeBin, args...)
 	cmd.Dir = dir
 	tmp := workTmp
@@ -333,7 +346,7 @@ func runCMake(cmakeBin, dir, sourceDir, workTmp string, args []string) error {
 	// to child processes, a node started earlier then fails with "Failed to run MSBuild command to get
 	// the value of VCTargetsPath", which says nothing about the real cause.
 	// English messages from cmake/MSBuild/compilers. Their output is returned to the client as text, and
-	// a Chinese-locale toolchain writes GBK into that stream, which arrives as mojibake ("閫傜敤浜?.NET
+	// a Chinese-locale toolchain writes GBK into that stream, which arrives as mojibake ("闁倻鏁ゆ禍?.NET
 	// Framework MSBuild"). Forcing the locale keeps the diagnostics readable and ASCII-searchable; it
 	// changes no build behaviour.
 	extraEnv := []string{
@@ -347,6 +360,10 @@ func runCMake(cmakeBin, dir, sourceDir, workTmp string, args []string) error {
 		if err := os.MkdirAll(tmp, 0o700); err == nil {
 			extraEnv = append(extraEnv, "TEMP="+tmp, "TMP="+tmp)
 		}
+	}
+	if len(extraPath) > 0 {
+		// Prepend, do not replace: the compiler driver and cmake itself may still need the inherited PATH.
+		extraEnv = append(extraEnv, "PATH="+strings.Join(append(extraPath, os.Getenv("PATH")), string(os.PathListSeparator)))
 	}
 	cmd.Env = append(os.Environ(), extraEnv...)
 	return runCMakeCmd(cmakeBin, dir, args, cmd)

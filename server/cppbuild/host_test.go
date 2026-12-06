@@ -99,3 +99,30 @@ func TestFormatReportIsReadable(t *testing.T) {
 	}
 	t.Logf("environment report:\n%s", out)
 }
+
+// TestDiscoveredToolMatchesProbe: the two answers must agree. A doctor line saying "zig PASS" while the
+// build path cannot resolve the same tool is precisely the field failure this guards against.
+func TestDiscoveredToolMatchesProbe(t *testing.T) {
+	t.Logf("roots: %v", toolSearchDirs())
+	for _, tc := range []struct{ name, probeName string }{
+		{"zig", "zig"},
+		{"ninja", "ninja"},
+	} {
+		path, dir, ok := DiscoveredTool(tc.name)
+		t.Logf("%s: path=%q dir=%q ok=%v", tc.name, path, dir, ok)
+
+		rep := ProbeHost()
+		var state CheckStatus
+		for _, c := range rep.Checks {
+			if c.Name == tc.probeName {
+				state = c.Status
+			}
+		}
+		if ok && state != StatusPass {
+			t.Errorf("%s resolved through DiscoveredTool but the report says %s", tc.name, state)
+		}
+		if !ok && state == StatusPass {
+			t.Errorf("%s is PASS in the report but DiscoveredTool cannot resolve it", tc.name)
+		}
+	}
+}
