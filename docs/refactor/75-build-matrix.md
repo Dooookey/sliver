@@ -186,6 +186,23 @@ bash tests/scripts/verify-linux-channels.sh --only=mingw-x64,aarch64
 
 ---
 
+## 5.5 可复现构建
+
+同配置两次构建应当产出**字节相同**的产物。已验证的五条通道见 `78` 篇；自行验证：
+
+```powershell
+pwsh -File tests/scripts/verify-reproducible.ps1                       # Windows 主机
+pwsh -File tests/scripts/verify-reproducible.ps1 -Toolchain cmake/toolchains/windows-zig-linux.cmake ``
+     -Extra "-DSLIVER_TARGET_ARCH=amd64;-DSLIVER_ZIG_BIN=D:/dev/CMake/zig"
+```
+
+```bash
+bash tests/scripts/verify-reproducible.sh                              # Linux 主机三条通道
+```
+
+不一致时会打印**首个差异偏移**：落在文件头部通常是时间戳，落在中段通常是嵌入的绝对路径或 build-id。
+注意 `-Extra` 用**分号**分隔——`[string[]]` 参数不会通过 `powershell -File` 传进来，会被逗号拼成一个串。
+
 ## 6. 排错
 
 | 现象 | 真正的原因 | 处理 |
