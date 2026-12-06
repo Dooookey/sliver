@@ -324,11 +324,17 @@ func runCMake(cmakeBin, dir, sourceDir, workTmp string, args []string) error {
 	if tmp == "" {
 		tmp = cmakeTempDir(sourceDir, filepath.Dir(dir))
 	}
+	// MSBuild reuses worker nodes between invocations, and a reused node keeps the
+	// environment of whoever started it - including TEMP. On a host where the user profile denies writes
+	// to child processes, a node started earlier then fails with "Failed to run MSBuild command to get
+	// the value of VCTargetsPath", which says nothing about the real cause.
+	extraEnv := []string{"MSBUILDDISABLENODEREUSE=1"}
 	if tmp != "" {
 		if err := os.MkdirAll(tmp, 0o700); err == nil {
-			cmd.Env = append(os.Environ(), "TEMP="+tmp, "TMP="+tmp)
+			extraEnv = append(extraEnv, "TEMP="+tmp, "TMP="+tmp)
 		}
 	}
+	cmd.Env = append(os.Environ(), extraEnv...)
 	return runCMakeCmd(cmakeBin, dir, args, cmd)
 }
 
