@@ -473,3 +473,30 @@ P2 REGEXT-INIT ok: refused with "register-extension: Init entry points are not s
 
 **验证**：Windows ctest 15/15、POSIX `-Werror` + ctest 14/14、harness `exit=0`，
 新增标记 `P2 MIGRATE-NAME ok`。
+
+### 4.104 v0.28 W3：隐蔽性规则与落地
+
+**产出**：`65-stealth-guidelines.md`（规则 / 仍存暴露面 / 新代码检查单）
+
+**落地的三项改动**
+
+| 项 | 改前 | 改后 |
+|---|---|---|
+| 临时文件名 | `sl-<tick/pid>-<长度>.<后缀>` | `<16 位随机 hex>.<后缀>`（8 字节 CSPRNG） |
+| POSIX 权限 | `fopen` → `0666 & ~umask`（通常 0644，**同机其他用户可读**） | `open(..., O_CREAT\|O_EXCL, 0600)` |
+| 命名唯一性 | 可推算 | 8 次随机重试 + `O_EXCL` 原子创建 |
+
+`sl-` 前缀本身就是 Sliver 特征——一个固定前缀等于给对方一条 grep 规则。
+
+**如实记录的未消除暴露面**
+
+| 暴露面 | 现状 |
+|---|---|
+| 命令行 | `powershell -Command "...LoadFile('<随机名>.dll')..."`、`rundll32 <随机名>.dll,<entry>` 在进程列表/Sysmon EventID 1 可见。参考实现用自身 CLR 所以无子进程，本植入体没有 CLR host；改用 base64 `-EncodedCommand` 反而**更可疑**，因此选择"可读但短命" |
+| 扩展注册表目录 | 默认 `<temp>/sliver-ext` 可预测，但随机化会让重启后找不到已注册模块；不用扩展的部署不产生该目录 |
+| Windows 临时文件权限 | 继承 `%TEMP%` 的 DACL（通常仅当前用户与 SYSTEM）；不额外改 ACL |
+| 日志 | 路径只在 DEBUG 级别出现；**不得**记录载荷内容（列为规则） |
+| 内存载荷 | 不擦除、无 `mlock`（已知限制） |
+
+**验证**：Windows ctest 15/15、POSIX `-Werror` + ctest 14/14、harness `exit=0`，
+临时目录**无残留**。
