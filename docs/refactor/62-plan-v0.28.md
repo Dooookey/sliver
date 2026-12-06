@@ -392,3 +392,25 @@ P2 SIDELOAD-REMOTE ok: refused with "sideload: injecting into another process is
 ```
 
 **矩阵**：字段全对齐 43 → **44**，缺口 14 → **13**。
+
+### 4.101 v0.28 W2 item 3：InvokeExecuteAssemblyReq 的 Process/ProcessArgs
+
+| 字段 | 处理 |
+|---|---|
+| `Process(2)` | 非空=在目标进程内运行 → **显式拒绝**（本植入体用子 PowerShell 跑，没有 CLR host） |
+| `ProcessArgs(11)` | 作为**单个字符串参数**传给入口点，单引号按 PowerShell 规则双写转义 |
+
+**为什么不做"按空格切分"**：切分会悄悄改变操作者的意图，引号规则该由操作者负责。传一个字符串是定义明确的行为。
+
+**验证**：`exit=0`
+
+```
+P2 EXECASSEMBLY-PROC ok: refused with "...running inside another process is not implemented
+                         (Process must be empty)"
+P2 EXECASSEMBLY-ARGS ok: ProcessArgs reached the host ("")
+```
+
+**顺带修掉**：POSIX `-Werror` 报 `format-truncation`——`script` 缓冲 1600 字节装不下
+`path(512) + escaped(1024) + 包装串`，扩到 2600。这类问题只有开 `-Werror` 的 POSIX 构建会抓。
+
+**矩阵**：字段全对齐 44 → **45**，缺口 13 → **12**。

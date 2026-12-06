@@ -12,8 +12,8 @@
 | 项 | 数值 |
 |---|---|
 | 路由到的请求类型 | 57 |
-| 字段全部读取 | 44 |
-| **存在未读字段** | **13** |
+| 字段全部读取 | 45 |
+| **存在未读字段** | **12** |
 
 ## 1. 未读字段（W2 的缺口清单）
 
@@ -25,7 +25,6 @@
 | `ENV` | `sliver_rpc_handle_env` | 1=Name, 9=Request | — | **1=Name** |
 | `EXECUTE` | `sliver_rpc_handle_execute_async_entry` | 1=Path, 2=Args, 4=Stdout, 5=Stderr, 7=Env, 9=Request | — | **1=Path**, **2=Args**, **4=Stdout**, **5=Stderr**, **7=Env** |
 | `EXECUTE_WINDOWS` | `handle_execute_windows_async_entry` | 1=Path, 2=Args, 4=Stdout, 5=Stderr, 9=Request | — | **1=Path**, **2=Args**, **4=Stdout**, **5=Stderr** |
-| `INVOKE_EXECUTE_ASSEMBLY` | `handle_execute_assembly` | 1=Data, 2=Process, 9=Request, 11=ProcessArgs | 1 | **2=Process**, **11=ProcessArgs** |
 | `INVOKE_MIGRATE` | `handle_migrate` | 2=Data, 3=ProcName, 9=Request | 1, 2 | **3=ProcName** |
 | `MV` | `handle_mv_async` | 1=Src, 2=Dst, 9=Request | — | **1=Src**, **2=Dst** |
 | `REGISTER_EXTENSION` | `handle_register_extension` | 1=Name, 2=Data, 3=OS, 4=Init, 9=Request | 1, 2 | **3=OS**, **4=Init** |
@@ -46,6 +45,7 @@
 | `GREP` | `handle_grep_v2` | 1=SearchPattern, 2=Path, 9=Request |
 | `IFCONFIG` | `handle_ifconfig` | 9=Request |
 | `IMPERSONATE` | `handle_impersonate` | 1=Username, 9=Request |
+| `INVOKE_EXECUTE_ASSEMBLY` | `handle_execute_assembly` | 1=Data, 2=Process, 9=Request, 11=ProcessArgs |
 | `LIST_EXTENSIONS` | `handle_list_extensions` | 9=Request |
 | `LS` | `sliver_rpc_handle_ls` | 1=Path, 9=Request |
 | `MAKE_TOKEN` | `handle_make_token` | 1=Username, 2=Password, 3=Domain, 9=Request |
