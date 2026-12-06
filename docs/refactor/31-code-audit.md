@@ -3570,3 +3570,37 @@ UnauthorizedAccessException: Access to the path
 2. 一次复现里 `$cfg` 没有展开，cmake 收到字面量 `$cfg`，报 `config json not found`。
 
 两次都说明：**复现命令本身也要当成代码一样检查**。
+
+### 4.118 `generate-cpp` 第三次修正：真正的原因是**产物目录位于用户目录**
+
+**我前两轮都判断错在"临时目录"，实际卡点在"构建目录本身"。**
+
+**用服务端相同布局复现，错误与你的日志完全一致**
+
+| 构建目录位置 | 结果 |
+|---|---|
+| `D:\...\implant-cpp\build\...`（源码盘） | **configure OK → build OK → 产出 implant.exe** |
+| `C:\Users\dell\.sliver\slivers\...\build` | **失败**：`MSB3191: 无法创建目录 VCTargetsPath\x64\Debug\...` |
+
+也就是说：这台主机**不允许 MSBuild 的子进程在 `C:\Users\dell\...` 下创建目录**。
+上一轮把 TEMP 移到可写位置是**必要但不充分**——构建树本身也必须在可写盘上。
+
+**为什么两轮才查到**
+
+1. 第一次看到的 `UnauthorizedAccessException` 指向 `%TEMP%\MSBuildTemp`，我据此只修了 TEMP；
+2. 服务端错误只返回 `cmake -S: exit status 1`，**细节只写在服务端日志里**，你控制台看不到，
+   所以我拿不到"下一步"的信号，只能再猜一次；
+3. 直到您贴出日志片段（`LOOSE_TROUT` 那次），错误已经变成 `MSB3191`，才定位到构建目录。
+
+**修正（`server/cppbuild/cppbuild.go`）**
+
+| 改动 | 作用 |
+|---|---|
+| 构建树改到 `<源码树>/build/cppbuild/<goos>-<goarch>-<name>/build` | 在可写盘上构建 |
+| 产物仍拷贝到 `~/.sliver/slivers/.../bin/`（`copyFile` 由服务端执行） | 操作者看到的位置不变 |
+| `config.json` 仍在产物目录 | 便于排查 |
+| **返回错误里带上 cmake 输出的最后 1200 字符** | 控制台即可看到真实原因，不必翻日志 |
+
+最后一条是这次排查最重要的教训：**错误信息只写进日志、不给到调用者，等于没有**。
+
+**验证**：按新布局 `configure OK` → `build OK`（`...\build\cppbuild\windows-amd64-PROBE\build\bin\implant.exe`）。

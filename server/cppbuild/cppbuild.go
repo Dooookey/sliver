@@ -111,9 +111,14 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 		return "", err
 	}
 
-	buildDir := filepath.Join(sliversDir(), config.GOOS, config.GOARCH, name)
-	binDir := filepath.Join(buildDir, "bin")
-	cmakeDir := filepath.Join(buildDir, "build")
+	// artifactDir is where the operator looks for the implant; workDir is where the build happens.
+	// They differ because MSBuild's children cannot create directories under %USERPROFILE% on some
+	// hosts (reproduced: MSB3191 with the build tree there, success with it on the source drive).
+	artifactDir := filepath.Join(sliversDir(), config.GOOS, config.GOARCH, name)
+	binDir := filepath.Join(artifactDir, "bin")
+	workDir := filepath.Join(opts.SourceDir, "build", "cppbuild",
+		fmt.Sprintf("%s-%s-%s", config.GOOS, config.GOARCH, name))
+	cmakeDir := filepath.Join(workDir, "build")
 	if err := os.MkdirAll(binDir, 0700); err != nil {
 		return "", fmt.Errorf("cppbuild: create bin dir: %w", err)
 	}
@@ -121,7 +126,7 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 		return "", fmt.Errorf("cppbuild: create build dir: %w", err)
 	}
 
-	cfgJSON := filepath.Join(buildDir, "config.json")
+	cfgJSON := filepath.Join(artifactDir, "config.json")
 	if err := WriteConfigJSON(cfgJSON, name, build, config, httpC2); err != nil {
 		return "", fmt.Errorf("cppbuild: write config: %w", err)
 	}
@@ -307,7 +312,13 @@ func runCMakeCmd(cmakeBin, dir string, args []string, cmd *exec.Cmd) error {
 			tail = tail[len(tail)-4096:]
 		}
 		cppLog.Errorf("cmake %s failed: %s\n%s", strings.Join(args, " "), err, tail)
-		return fmt.Errorf("cppbuild: cmake %s: %w", args[0], err)
+		// The operator only ever saw "cmake -S: exit status 1" while the reason sat in the server log.
+		// Carry a readable slice of it back to the client.
+		short := tail
+		if len(short) > 1200 {
+			short = short[len(short)-1200:]
+		}
+		return fmt.Errorf("cppbuild: cmake %s: %w\n%s", args[0], err, strings.TrimSpace(short))
 	}
 	cppLog.Debugf("cmake %s ok", strings.Join(args, " "))
 	return nil
