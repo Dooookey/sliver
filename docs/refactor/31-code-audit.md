@@ -3530,3 +3530,43 @@ configure 失败。与我们之前在植入体里遇到的 `%TEMP%` EACCES 是�
 **验证**：用工作区 `TEMP` 重新 configure + 完整构建 → `Configuring done` → 产出 `implant.exe`（exit=0）。
 
 **对操作者的影响**：服务端需要**重新构建并重启**才能生效；重启后 `generate-cpp` 不再受 `%TEMP%` 限制。
+
+### 4.117 `generate-cpp` 仍然失败的真正原因（第二次修正）
+
+**上一轮修复只解决了一半**。加上可写 TEMP 之后，服务端日志给出了新的、更具体的位置：
+
+```
+UnauthorizedAccessException: Access to the path
+'C:\Users\dell\.sliver\slivers\windows\amd64\SOLE_BEAUTIFUL\build\tmp\MSBuildTemp' is denied
+```
+
+即：**临时目录虽然在 build 目录下，但仍在 `C:\Users\dell\...` 用户目录里，MSBuild 子进程依然被拒。**
+
+**实测对照（决定性）**
+
+| TEMP 位置 | configure |
+|---|---|
+| `D:\...\implant-cpp\build\cppbuild-tmp`（源码所在盘） | **OK**（24.3 s，随后跑完整 build 产出 `implant.exe`） |
+| `C:\Users\dell\.sliver\...\build\tmp` | **失败**（`Failed to run MSBuild command`） |
+
+**结论**：该主机对**子进程**写入用户目录是拒绝的，源码所在盘可以写。
+这不是项目代码问题，也不是上一轮修错——是同一个限制的下一个位置。
+
+**最终修法**（`server/cppbuild/cppbuild.go`）
+
+`cmakeTempDir(sourceDir, buildDir)` 按顺序选第一个真正可写的目录：
+
+1. `<源码树>/build/cppbuild-tmp` —— 与手工构建时 cmake 写的位置一致；
+2. `<产物 build 目录>/tmp`；
+3. 系统临时目录（兜底）。
+
+候选目录通过**实际创建并写入探针文件**验证，不是只看路径存在。
+
+**排查过程中我自己的两个错误**
+
+1. 手工复现时把 `-DIMPLANT_FORMAT` 写成了 `EXECUTABLE`（服务端实际发的是 `exe`），
+   于是撞上 `CMakeLists.txt:366` 的 `FATAL_ERROR`——**那是我的复现参数错误，不是产品缺陷**，
+   一度让我以为发现了第二个 bug；
+2. 一次复现里 `$cfg` 没有展开，cmake 收到字面量 `$cfg`，报 `config json not found`。
+
+两次都说明：**复现命令本身也要当成代码一样检查**。

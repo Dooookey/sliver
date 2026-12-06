@@ -139,14 +139,14 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 	}
 	configureArgs = append(configureArgs, tgt.configureArgs...)
 
-	if err := runCMake(opts.CMake, cmakeDir, configureArgs); err != nil {
+	if err := runCMake(opts.CMake, cmakeDir, opts.SourceDir, configureArgs); err != nil {
 		return "", err
 	}
 	buildArgs := []string{"--build", cmakeDir, "--config", opts.BuildType}
 	if opts.Jobs > 0 {
 		buildArgs = append(buildArgs, "--parallel", fmt.Sprintf("%d", opts.Jobs))
 	}
-	if err := runCMake(opts.CMake, cmakeDir, buildArgs); err != nil {
+	if err := runCMake(opts.CMake, cmakeDir, opts.SourceDir, buildArgs); err != nil {
 		return "", err
 	}
 
@@ -257,24 +257,41 @@ func isGUI(config *clientpb.ImplantConfig) bool {
 	return config.GOOS == "windows" && !config.Debug
 }
 
-// runCMake executes cmake and streams combined output to the server log.
-// runCMake runs cmake with a temp directory that is guaranteed to be writable.
+// cmakeTempDir picks a temp directory the build's child processes can actually write to.
 //
-// MSBuild writes a temporary batch file for every PostBuildEvent and puts it in %TEMP%\MSBuildTemp. On
-// a host where that directory denies child processes the configure step dies with MSB6003 ("cmd.exe
-// could not be run") and the operator only sees "cmake -S: exit status 1". Pointing TEMP/TMP at the
-// build directory keeps generation self-contained: the files land beside the build, and a restricted
-// %TEMP% stops mattering.
-func runCMake(cmakeBin, dir string, args []string) error {
-	tmpDir := filepath.Join(dir, "tmp")
-	if err := os.MkdirAll(tmpDir, 0700); err == nil {
-		cmd := exec.Command(cmakeBin, args...)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "TEMP="+tmpDir, "TMP="+tmpDir)
-		return runCMakeCmd(cmakeBin, dir, args, cmd)
+// MSBuild writes a temporary batch file for every PostBuildEvent under %TEMP%\MSBuildTemp. On a host
+// where the user profile denies writes to child processes, configure dies with "Failed to run MSBuild
+// command" and the operator only sees "cmake -S: exit status 1". Measured on such a host: the source
+// drive works, %USERPROFILE% does not. So the first candidate is next to the sources - which is where
+// cmake already writes when the tree is built by hand - then the artifact directory, then the system
+// temp as a last resort.
+func cmakeTempDir(sourceDir, buildDir string) string {
+	candidates := make([]string, 0, 3)
+	if sourceDir != "" {
+		candidates = append(candidates, filepath.Join(sourceDir, "build", "cppbuild-tmp"))
 	}
+	candidates = append(candidates, filepath.Join(buildDir, "tmp"))
+	for _, dir := range candidates {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			continue
+		}
+		probe := filepath.Join(dir, "probe.tmp")
+		if err := os.WriteFile(probe, []byte("x"), 0600); err != nil {
+			continue
+		}
+		_ = os.Remove(probe)
+		return dir
+	}
+	return os.TempDir()
+}
+
+// runCMake executes cmake and streams combined output to the server log.
+func runCMake(cmakeBin, dir, sourceDir string, args []string) error {
 	cmd := exec.Command(cmakeBin, args...)
 	cmd.Dir = dir
+	if tmp := cmakeTempDir(sourceDir, filepath.Dir(dir)); tmp != "" {
+		cmd.Env = append(os.Environ(), "TEMP="+tmp, "TMP="+tmp)
+	}
 	return runCMakeCmd(cmakeBin, dir, args, cmd)
 }
 
