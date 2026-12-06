@@ -1,0 +1,207 @@
+# 75 · 构建矩阵操作手册（v0.30）
+
+> 面向使用 `generate-cpp` 的操作者与维护者。
+> 规划背景见 `71-plan-build-pipeline.md`，设计细节见 `72-build-pipeline-design.md`，
+> 环境检查评估见 `74-build-env-check-eval.md`，安装命令见 `73-build-env-guidance.md`。
+
+---
+
+## 1. 一句话说明
+
+`generate-cpp --os X --arch Y` 会根据**当前服务器所在主机**自动挑选可用的工具链；
+没有可用工具链时**立刻拒绝并告诉你缺什么、怎么装**，而不是让 cmake 跑五分钟再报 `exit status 1`。
+
+---
+
+## 2. 能产出哪些组合
+
+| 主机 | 目标 | 工具链（按优先级） | 产物 |
+|---|---|---|---|
+| Windows | windows/amd64 | MSVC（VS 生成器）→ clang-cl | PE32+ |
+| Windows | windows/386 | MSVC + x86 工具集 | PE32 |
+| Windows | windows/arm64 | MSVC + ARM64 组件 | PE32+ |
+| Windows | **linux/amd64** | zig | ELF x86-64 |
+| Windows | **linux/arm64** | zig | ELF aarch64 |
+| Linux | windows/amd64 | MinGW → clang-cl + xwin | PE32+（MinGW / MSVC ABI） |
+| Linux | linux/amd64 | gcc → clang（可选 musl） | ELF x86-64 |
+| Linux | linux/arm64 | aarch64-gcc → zig | ELF aarch64 |
+| 任意 | windows/arm64（**交叉**） | — | **不可行**：微软不发布 arm64 MSVC 库，xwin 也不分发 → 用 Windows 主机 |
+
+实测产物大小（供判断是否拿到预期二进制）：
+
+| 通道 | 字节 |
+|---|---|
+| linux/gcc-x64 | 1,899,656 |
+| linux/clang-x64 | 1,912,064 |
+| linux/musl-x64 | 853,440 |
+| linux/aarch64 | 1,712,104 |
+| linux→windows/mingw | 1,772,544 |
+| linux→windows/clang-cl+xwin | 927,232 |
+| windows/msvc-ninja | 1,183,744 |
+| windows/clang-cl | 943,104 |
+| windows→linux/zig | 2,510,744 |
+
+---
+
+## 3. 环境检查（命令的第一步）
+
+失败时返回的就是这张表的子集，只是附上你请求的目标：
+
+```
+cppbuild: cannot build linux/amd64 on this windows host.
+  zig: not found
+  see docs/refactor/73-build-env-guidance.md
+```
+
+完整报告包含两段：
+
+```
+host: windows/amd64
+component              state detail
+cmake                  PASS  cmake version 3.31.6 (...)
+ninja                  PASS  1.12.1 (...)
+msvc (cl.exe)          PASS  ...\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64\cl.exe
+clang-cl               WARN  not found in PATH, LLVM install dir or VS Llvm dir
+zig                    WARN  not found
+
+target             buildable toolchain    detail
+windows/amd64      yes       msvc         ...\Hostx64\x64\cl.exe
+windows/arm64      no                     msvc-arm64: no arm64 libraries (install the ARM64 component)
+linux/amd64        no                     zig: not found
+```
+
+判定规则：
+
+| 状态 | 含义 | 后果 |
+|---|---|---|
+| `PASS` | 可用 | 会走这条通道 |
+| `WARN` | 缺失但只影响部分目标 | 只拒绝相关目标 |
+| `FAIL` | 必需项缺失（如 cmake） | 拒绝一切构建 |
+
+**探测方式对齐构建方式**，这点很重要：
+
+- MSVC 通过 **vswhere** 找，不是只看 PATH（`cl.exe` 要 vcvars 才进 PATH，只看 PATH 会把能编的机器判成不能编）；
+- arm64/x86 目标检查 `lib/<arch>` **库是否安装**，不是看 `cl.exe` 是否存在（编译器是所有目标共用的同一个二进制）；
+- zig 检版本 ≥ 0.13（更早版本 glibc 支持不全，会在构建中途报 `unable to find libc`）。
+
+---
+
+## 4. 构建发生在哪、什么时候清理
+
+### 4.1 构建根目录选择链
+
+```
+$SLIVER_CPP_BUILD_ROOT  →  <程序目录>/builds  →  <当前目录>/builds  →  系统临时目录/sliver-builds
+```
+
+判定方式是**真的创建一个文件再删掉**。原因：在某类主机上用户目录接受服务端写入、却拒绝 MSBuild 子进程，
+只在 configure 中途暴露成 `MSB6003`/`MSB3191`。选中路径会写日志，全部失败时会列出尝试过的每个路径。
+
+### 4.2 每次构建的目录
+
+```
+<root>/<goos>-<goarch>-<toolchain>-<name>/
+    build/        cmake 二进制目录      ← 成功后删除
+    tmp/          子进程的 TEMP/TMP     ← 成功后删除
+    logs/         configure/build 日志  ← 保留
+    config.json                          ← 保留
+    .lock                                ← 退出时释放
+```
+
+目录名带**工具链**：`msvc` 与 `clang-cl` 的 os/arch 相同，不带就会互相污染缓存。
+
+### 4.3 清理策略
+
+| 场景 | `build/` `tmp/` | `logs/` `config.json` |
+|---|---|---|
+| 成功 | 删除 | 保留 |
+| 失败 | **保留**（唯一现场证据） | 保留 |
+| `SLIVER_CPP_KEEP_BUILD=1` | 保留 | 保留 |
+
+清理失败**不算构建失败**，但会写警告——否则 GB 级垃圾会在无人知晓的情况下增长。
+
+### 4.4 保护
+
+- **磁盘**：configure 前要求 ≥ 2 GiB 空闲；文件系统不报空闲空间时**跳过检查**而不是拒绝构建；
+- **并发**：同名目标加锁拒绝并发构建；**超过 3 小时的锁视为陈旧**并接管（崩溃的构建不该永久挡住目标）。
+
+---
+
+## 5. 验证
+
+### 5.1 门禁（每次改动的必过项）
+
+```powershell
+pwsh -File tests/scripts/check-all.ps1
+```
+
+其中与构建流水线相关的步骤：
+
+```
+=== build-channel matrix (quick) ===
+win->linux (zig)       PASS  ELF x86-64, 2,510,744 bytes
+lin->win (mingw-x64)   PASS  PE32, 1,772,544 bytes
+```
+
+判定看**产物形态**（ELF/PE 魔数），不是退出码——悄悄产出宿主格式的工具链同样退出 0。
+**工具缺失是 SKIP 不是 FAIL**：缺 zig 的机器不该让门禁变红。
+
+### 5.2 本机全通道
+
+```powershell
+# Windows 主机
+pwsh -File tests/scripts/verify-windows-channels.cmd   # 需要 vcvars 环境
+pwsh -File tests/scripts/verify-build-matrix.ps1 -Profile full
+
+# Linux 主机 / WSL
+bash tests/scripts/verify-linux-channels.sh              # 全部
+bash tests/scripts/verify-linux-channels.sh --only=mingw-x64,aarch64
+```
+
+---
+
+## 6. 排错
+
+| 现象 | 真正的原因 | 处理 |
+|---|---|---|
+| `cmake -S: exit status 1` | 老版本才有；现在错误会带 cmake 输出尾部 | 若仍出现，设 `SLIVER_CPP_VERBOSE=1` 看完整输出 |
+| `Failed to run MSBuild command to get the value of VCTargetsPath` | `TEMP` 指向子进程不可写的位置，**或** MSBuild 复用了带旧 TEMP 的常驻节点 | 把 TEMP 指向可写目录；`MSBUILDDISABLENODEREUSE=1` |
+| `MSB3191` / `MSB6003` | 构建树位于用户目录，子进程无写权限 | 构建根会被自动探测降级；确认日志里的 `build root:` 行 |
+| `zig: error: unable to create compilation: AccessDenied` | zig 缓存在 `%LOCALAPPDATA%`，被同样的限制挡住 | 工具链已自动把缓存指到构建树 |
+| `zig: error: unable to make temporary file: Permission denied` | 链接阶段要用系统临时目录 | 工具链已在包装器内强制 TEMP 到构建树 |
+| `'zig' is not recognized` | 包装器通过环境变量找 zig，而环境不跨进程 | 工具链在构建目录生成包装器并写死绝对路径 |
+| `ar: error: expected [relpos] for a/b/i modifier` | CMake 归档收尾调用 `ar <lib>`，zig ar 不接受无命令字 | 已置空 `CMAKE_C_ARCHIVE_FINISH` |
+| `clang-cl: error: no such file or directory: '/pathmap:...'` | clang-cl 也置 `MSVC=1`，吃到了只有真 MSVC 认的参数 | 已按 `CMAKE_C_COMPILER_ID` 分流 |
+| 中文路径 / OneDrive 下 `version.rc.in does not exist` | 路径非 ASCII | 源码、构建、安装目录都用 ASCII |
+| 构建报磁盘不足 | 失败现场被保留 | 清理 `builds/` 下旧树；`SLIVER_CPP_KEEP_BUILD` 默认未开 |
+
+**看日志的顺序**：错误信息里的 cmake 尾部 → `<build root>/<tree>/logs/configure.log` → `logs/build.log` → 服务端日志。
+
+---
+
+## 7. 维护者须知
+
+### 7.1 新增一条通道要改哪里
+
+| 位置 | 改什么 |
+|---|---|
+| `server/cppbuild/target.go` | `catalog()` 加一行：host/goos/goarch/toolchain/cmake 参数/扩展名 |
+| `server/cppbuild/host.go` | `toolchainsFor()` 加探测；`ProbeHost()` 加报告行 |
+| `implant-cpp/cmake/toolchains/` | 需要时新增工具链文件（带前置预检与可读错误） |
+| `tests/scripts/verify-*.{ps1,sh,cmd}` | 加验证步骤 |
+
+**两条测试会拦住漏改**：`TestCatalogCoversProbeTargets`（目录表与探测表必须互相覆盖）、
+`TestCatalogToolchainsAreProbed`（目录里的工具链名必须是探测认识的）。
+
+### 7.2 三条铁律（都来自真实事故）
+
+1. **目标三元组不能用 `set(ENV{...})` 传**——只在 configure 进程内有效，`cmake --build` 是新进程，
+   结果是 configure 正常、build 出来的是宿主格式；
+2. **包装器要生成在构建目录里并把绝对路径写死**——靠环境变量找工具会报 "not recognized"；
+3. **判定成功要看产物形态**，退出码 0 不代表产物对。
+
+### 7.3 单测与门禁
+
+- Go 单测按仓库约定走 `./go-tests.sh`；`server/cppbuild` 包单独跑需要 `-tags "go_sqlite,server"`；
+- 测试二进制不能在受限 `%TEMP%` 下执行，`GOTMPDIR` 要指到可写目录；
+- `TestCompileExecutable` 用 `../../implant-cpp` 解析源码树，**必须从 `server/cppbuild` 目录运行**。
