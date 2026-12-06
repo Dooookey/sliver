@@ -7,10 +7,10 @@
 
 | 项 | 数值 |
 |---|---|
-| `dispatch.c` 总行数 | **1889**（非空 1742） |
-| 派发路由条目 | 77 |
+| `dispatch.c` 总行数 | **1826**（非空 1679） |
+| 派发路由条目 | 66 |
 | 被路由到的 handler | 64 |
-| 文件内定义的 handler | 38 |
+| 文件内定义的 handler | 37 |
 | 有命令名标签的类型 | 0 |
 | 客户端 cobra 命令/子命令 | 39 |
 
@@ -47,13 +47,13 @@
 | `（无标签）` | SHELL_RESIZE_REQ | 0 | `sliver_rpc_handle_shell_resize` | — | — |
 | `（无标签）` | PORTFWD_REQ | PORTFWD | `sliver_rpc_handle_portfwd` | — | — |
 | `（无标签）` | SCREENSHOT_REQ | SCREENSHOT | `handle_screenshot` | **18** | — |
-| `（无标签）` | SPAWN_DLL_REQ | SPAWN_DLL | `handle_spawn_dll` | **17** | — |
+| `（无标签）` | SPAWN_DLL_REQ | SPAWN_DLL | `handle_spawn_dll` | **133** | — |
 | `（无标签）` | GETPRIVS_REQ | GETPRIVS_REQ | `handle_getprivs` | — | — |
 | `（无标签）` | IFCONFIG_REQ | IFCONFIG | `handle_ifconfig` | **21** | — |
 | `（无标签）` | NETSTAT_REQ | NETSTAT | `handle_netstat` | **11** | — |
 | `（无标签）` | MOUNT_REQ | MOUNT | `handle_mount` | **16** | — |
 | `（无标签）` | EXECUTE_CHILDREN_REQ | EXECUTE_CHILDREN_REQ | `handle_execute_children` | **90** | — |
-| `（无标签）` | GREP_REQ | GREP_REQ | `handle_grep_v2` | **37** | — |
+| `（无标签）` | GREP_REQ | GREP_REQ | `handle_grep_v2` | **43** | — |
 | `（无标签）` | MAKE_TOKEN_REQ | MAKE_TOKEN | `handle_make_token` | — | — |
 | `（无标签）` | RUNAS_REQ | RUNAS | `handle_runas` | **31** | — |
 | `（无标签）` | TASK_REQ | TASK_REQ | `handle_task` | **92** | 1,2,3,4 |
@@ -63,9 +63,9 @@
 | `（无标签）` | REGISTER_EXTENSION_REQ | REGISTER_EXTENSION_REQ | `handle_register_extension` | — | — |
 | `（无标签）` | LIST_EXTENSIONS_REQ | LIST_EXTENSIONS_REQ | `handle_list_extensions` | — | — |
 | `（无标签）` | CALL_EXTENSION_REQ | CALL_EXTENSION_REQ | `handle_call_extension` | — | — |
-| `（无标签）` | SSH_COMMAND_REQ | SSH_COMMAND_REQ | `handle_ssh_command` | **311** | 3,6 |
+| `（无标签）` | SSH_COMMAND_REQ | SSH_COMMAND_REQ | `handle_ssh_command` | **155** | 3,6 |
 | `（无标签）` | INVOKE_GETSYSTEM_REQ | GETSYSTEM | `handle_getsystem` | — | — |
-| `（无标签）` | REGISTRY_READ_HIVE_REQ | REGISTRY_READ_HIVE_REQ | `handle_reg_read_hive` | **29** | — |
+| `（无标签）` | REGISTRY_READ_HIVE_REQ | REGISTRY_READ_HIVE_REQ | `handle_reg_read_hive` | — | — |
 | `（无标签）` | SERVICES_REQ | SERVICES_REQ | `handle_services` | — | — |
 | `（无标签）` | SERVICE_DETAIL_REQ | SERVICE_DETAIL_REQ | `handle_service_detail` | — | — |
 | `（无标签）` | STOP_SERVICE_REQ | STOP_SERVICE | `handle_service_stop` | — | — |
@@ -92,18 +92,18 @@
 
 | handler | 起始行 | 行数 |
 |---|---|---|
-| `handle_ssh_command` | 1469 | 311 |
+| `handle_ssh_command` | 1429 | 155 |
 | `sliver_rpc_handle_upload` | 340 | 140 |
-| `handle_start_service` | 1010 | 113 |
-| `handle_ping_impl` | 1780 | 111 |
-| `handle_task` | 1154 | 92 |
+| `handle_spawn_dll` | 1584 | 133 |
+| `handle_start_service` | 970 | 113 |
+| `handle_ping_impl` | 1717 | 111 |
+| `handle_task` | 1114 | 92 |
 | `handle_execute_children` | 837 | 90 |
-| `handle_sideload` | 1315 | 89 |
+| `handle_sideload` | 1275 | 89 |
 | `handle_chtimes_entry` | 670 | 72 |
-| `handle_execute_assembly` | 1246 | 69 |
-| `handle_migrate` | 1404 | 65 |
+| `handle_execute_assembly` | 1206 | 69 |
+| `handle_migrate` | 1364 | 65 |
 | `sliver_rpc_handle_download` | 276 | 64 |
-| `sliver_rpc_handle_ls` | 79 | 62 |
 
 ## 3. 客户端命令（含子命令）
 
@@ -280,6 +280,7 @@
 - 路由指向 `handle_list_extensions`，但文件里没有匹配签名的定义
 - 路由指向 `handle_call_extension`，但文件里没有匹配签名的定义
 - 路由指向 `handle_getsystem`，但文件里没有匹配签名的定义
+- 路由指向 `handle_reg_read_hive`，但文件里没有匹配签名的定义
 - 路由指向 `handle_services`，但文件里没有匹配签名的定义
 - 路由指向 `handle_service_detail`，但文件里没有匹配签名的定义
 - 路由指向 `handle_service_stop`，但文件里没有匹配签名的定义
@@ -350,17 +351,6 @@
 - SLIVER_MSG_REV_TO_SELF_REQ 没有命令名标签（`g_commands` 表缺项）
 - SLIVER_MSG_IMPERSONATE_REQ 没有命令名标签（`g_commands` 表缺项）
 - SLIVER_MSG_START_SERVICE_REQ 没有命令名标签（`g_commands` 表缺项）
-- SLIVER_MSG_IMPERSONATE_REQ 没有命令名标签（`g_commands` 表缺项）
-- SLIVER_MSG_START_SERVICE_REQ 没有命令名标签（`g_commands` 表缺项）
-- SLIVER_MSG_RUNAS_REQ 没有命令名标签（`g_commands` 表缺项）
-- SLIVER_MSG_TASK_REQ 没有命令名标签（`g_commands` 表缺项）
-- SLIVER_MSG_INVOKE_EXECUTE_ASSEMBLY_REQ 没有命令名标签（`g_commands` 表缺项）
-- SLIVER_MSG_SIDELOAD_REQ 没有命令名标签（`g_commands` 表缺项）
-- SLIVER_MSG_INVOKE_MIGRATE_REQ 没有命令名标签（`g_commands` 表缺项）
-- SLIVER_MSG_REGISTER_EXTENSION_REQ 没有命令名标签（`g_commands` 表缺项）
-- SLIVER_MSG_LIST_EXTENSIONS_REQ 没有命令名标签（`g_commands` 表缺项）
-- SLIVER_MSG_CALL_EXTENSION_REQ 没有命令名标签（`g_commands` 表缺项）
-- SLIVER_MSG_SSH_COMMAND_REQ 没有命令名标签（`g_commands` 表缺项）
 - SLIVER_MSG_REGISTRY_READ_REQ 没有命令名标签（`g_commands` 表缺项）
 - SLIVER_MSG_REGISTRY_WRITE_REQ 没有命令名标签（`g_commands` 表缺项）
 - SLIVER_MSG_REGISTRY_CREATE_KEY_REQ 没有命令名标签（`g_commands` 表缺项）
