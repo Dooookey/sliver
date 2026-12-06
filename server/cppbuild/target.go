@@ -2,6 +2,7 @@ package cppbuild
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 
@@ -16,6 +17,9 @@ type target struct {
 	names []string
 	// ext is the extension appended to the collected artifact name.
 	ext string
+	// toolchain is the name the capability probe uses for the chosen path; it is reported back so the
+	// operator can see which of several possible toolchains actually built the artifact.
+	toolchain string
 }
 
 func (t target) extension(config *clientpb.ImplantConfig) string {
@@ -25,11 +29,104 @@ func (t target) extension(config *clientpb.ImplantConfig) string {
 	return t.ext
 }
 
-// resolveTarget maps the Go-side GOOS/GOARCH/Format onto a CMake toolchain.
+// targetEntry is one row of the catalog: "on <host>, goos/goarch is built with <toolchain> using
+// <these cmake arguments>".
 //
-// Host constraints are explicit on purpose: cross-compiling linux binaries from
-// a Windows host needs WSL, and pretending otherwise produces confusing cmake
-// failures. Mingw (windows target from a linux host) is fully supported.
+// This replaces a nested switch on (goos, host, goarch). The switch made adding a channel a matter of
+// editing control flow in three places, and the set of reachable combinations was impossible to list
+// without reading it. As a table it can be printed, tested, and kept in step with host.go's probe.
+type targetEntry struct {
+	goos      string
+	goarch    string
+	hostOS    string
+	toolchain string   // matches the Name in toolchainProbe
+	args      []string // cmake arguments, toolchain file included
+	ext       string   // artifact extension for this target (exe/shared both covered by format)
+	note      string   // why this channel exists, shown in --list-targets style output
+}
+
+// artifactExt returns the extension for the requested format on this target.
+func (e targetEntry) artifactExt(format Format) string {
+	if format == FormatShared {
+		switch e.goos {
+		case "windows":
+			return ".dll"
+		case "linux":
+			return ".so"
+		}
+	}
+	return e.ext
+}
+
+func toolchainFile(opts Options, name string) string {
+	return "-DCMAKE_TOOLCHAIN_FILE=" + filepath.Join(opts.SourceDir, "cmake", "toolchains", name)
+}
+
+// catalog lists every reachable channel. Adding a toolchain means adding rows here, not editing a
+// control-flow tree; host.go's toolchainsFor() decides which row is actually usable on this machine.
+func catalog(opts Options) []targetEntry {
+	return []targetEntry{
+		// --- Windows host -------------------------------------------------
+		{goos: "windows", goarch: "amd64", hostOS: "windows", toolchain: "msvc",
+			args: []string{"-G", "Visual Studio 17 2022", "-A", "x64"}, ext: ".exe",
+			note: "native MSVC, multi-config generator"},
+		{goos: "windows", goarch: "386", hostOS: "windows", toolchain: "msvc-x86",
+			args: []string{"-G", "Visual Studio 17 2022", "-A", "Win32"}, ext: ".exe",
+			note: "native MSVC, 32-bit toolset required"},
+		{goos: "windows", goarch: "arm64", hostOS: "windows", toolchain: "msvc-arm64",
+			args: []string{"-G", "Visual Studio 17 2022", "-A", "ARM64"}, ext: ".exe",
+			note: "native MSVC, ARM64 component required"},
+		{goos: "windows", goarch: "amd64", hostOS: "windows", toolchain: "clang-cl",
+			args: []string{"-G", "Ninja", toolchainFile(opts, "windows-clang-cl.cmake")}, ext: ".exe",
+			note: "MSVC ABI with the clang front end; needs LLVM and the MSVC headers"},
+		{goos: "linux", goarch: "amd64", hostOS: "windows", toolchain: "zig",
+			args: []string{"-G", "Ninja", toolchainFile(opts, "windows-zig-linux.cmake"),
+				"-DSLIVER_TARGET_ARCH=amd64"}, ext: "",
+			note: "zig cc; the only Windows-host path to an ELF"},
+		{goos: "linux", goarch: "arm64", hostOS: "windows", toolchain: "zig",
+			args: []string{"-G", "Ninja", toolchainFile(opts, "windows-zig-linux.cmake"),
+				"-DSLIVER_TARGET_ARCH=arm64"}, ext: "",
+			note: "zig cc; aarch64 ELF from a Windows host"},
+
+		// --- Linux host ---------------------------------------------------
+		{goos: "windows", goarch: "amd64", hostOS: "linux", toolchain: "mingw",
+			args: []string{"-G", "Ninja", toolchainFile(opts, "linux-mingw-w64.cmake"),
+				"-DSLIVER_TARGET_ARCH=amd64"}, ext: ".exe",
+			note: "minimal dependency (apt install mingw-w64), MinGW ABI"},
+		{goos: "windows", goarch: "amd64", hostOS: "linux", toolchain: "clang-cl-xwin",
+			args: []string{"-G", "Ninja", toolchainFile(opts, "linux-clang-cl-xwin.cmake"),
+				"-DSLIVER_TARGET_ARCH=amd64"}, ext: ".exe",
+			note: "MSVC ABI without wine or a Windows machine; needs xwin"},
+		{goos: "linux", goarch: "amd64", hostOS: "linux", toolchain: "gcc",
+			args: []string{"-G", "Ninja"}, ext: "",
+			note: "native build"},
+		{goos: "linux", goarch: "amd64", hostOS: "linux", toolchain: "clang",
+			args: []string{"-G", "Ninja", "-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++"}, ext: "",
+			note: "native build with clang"},
+		{goos: "linux", goarch: "arm64", hostOS: "linux", toolchain: "aarch64-gcc",
+			args: []string{"-G", "Ninja", toolchainFile(opts, "linux-aarch64-cross.cmake")}, ext: "",
+			note: "aarch64 cross; run tests under qemu if installed"},
+	}
+}
+
+// toolchainCandidates reports the toolchain names the catalog offers for a target on a host, in
+// preference order. host.go probes the same names, so "reachable" and "buildable" cannot drift apart.
+func toolchainCandidates(hostOS, goos, goarch string) []string {
+	var names []string
+	for _, e := range catalog(Options{}) {
+		if e.hostOS == hostOS && e.goos == goos && e.goarch == goarch {
+			names = append(names, e.toolchain)
+		}
+	}
+	return names
+}
+
+// resolveTarget maps the Go-side GOOS/GOARCH/Format onto a CMake invocation.
+//
+// It walks the catalog in order and returns the first row whose toolchain this host can actually use.
+// RequireTarget() has already refused the call when nothing is usable, so reaching the fall-through
+// here means the catalog and the probe disagree - which is worth an explicit error rather than a
+// silently wrong build.
 func resolveTarget(goos, goarch string, format Format, opts Options) (target, error) {
 	if goos == "" {
 		goos = runtime.GOOS
@@ -38,85 +135,56 @@ func resolveTarget(goos, goarch string, format Format, opts Options) (target, er
 		goarch = runtime.GOARCH
 	}
 
-	artifact := artifactName(format)
 	switch goos {
-	case "windows":
-		ext := ".exe"
-		if format == FormatShared {
-			ext = ".dll"
-		}
-		switch runtime.GOOS {
-		case "windows":
-			arch := map[string]string{
-				"amd64": "x64",
-				"386":   "Win32",
-				"arm64": "ARM64",
-			}[goarch]
-			if arch == "" {
-				return target{}, fmt.Errorf("cppbuild: unsupported windows arch %q", goarch)
-			}
-			return target{
-				configureArgs: []string{"-G", "Visual Studio 17 2022", "-A", arch},
-				names:         []string{artifact + ext},
-				ext:           ext,
-			}, nil
-		case "linux":
-			toolchain, err := mingwToolchain(goarch)
-			if err != nil {
-				return target{}, err
-			}
-			return target{
-				configureArgs: []string{"-G", "Ninja", "-DCMAKE_TOOLCHAIN_FILE=" + filepath.Join(opts.SourceDir, "cmake", "toolchains", toolchain)},
-				names:         []string{artifact + ext},
-				ext:           ext,
-			}, nil
-		default:
-			return target{}, fmt.Errorf("cppbuild: windows target from %s host is not supported", runtime.GOOS)
-		}
-
-	case "linux":
-		if runtime.GOOS != "linux" {
-			return target{}, fmt.Errorf("cppbuild: linux target requires a linux host (run the server inside WSL): host=%s", runtime.GOOS)
-		}
-		if goarch != "amd64" && goarch != "arm64" {
-			return target{}, fmt.Errorf("cppbuild: unsupported linux arch %q", goarch)
-		}
-		if goarch != runtime.GOARCH {
-			return target{}, fmt.Errorf("cppbuild: cross-arch linux builds need a dedicated toolchain (host=%s target=%s)", runtime.GOARCH, goarch)
-		}
-		ext := ""
-		if format == FormatShared {
-			ext = ".so"
-		}
-		return target{
-			configureArgs: []string{"-G", "Ninja"},
-			names:         []string{artifact + ext},
-			ext:           ext,
-		}, nil
-
+	case "windows", "linux":
 	case "darwin":
 		return target{}, fmt.Errorf("cppbuild: darwin targets are not supported yet")
 	default:
 		return target{}, fmt.Errorf("cppbuild: unsupported GOOS %q", goos)
 	}
+
+	artifact := artifactName(format)
+	var tried []string
+	for _, e := range catalog(opts) {
+		if e.hostOS != runtime.GOOS || e.goos != goos || e.goarch != goarch {
+			continue
+		}
+		if !toolchainUsable(runtime.GOOS, goos, goarch, e.toolchain) {
+			tried = append(tried, e.toolchain)
+			continue
+		}
+		ext := e.artifactExt(format)
+		return target{
+			configureArgs: e.args,
+			names:         []string{artifact + ext},
+			ext:           ext,
+			toolchain:     e.toolchain,
+		}, nil
+	}
+
+	if len(tried) == 0 {
+		return target{}, fmt.Errorf("cppbuild: no toolchain path from %s to %s/%s (see docs/refactor/71-plan-build-pipeline.md)",
+			runtime.GOOS, goos, goarch)
+	}
+	return target{}, fmt.Errorf("cppbuild: %s/%s not buildable here; none of %v is installed (see docs/refactor/73-build-env-guidance.md)",
+		goos, goarch, tried)
+}
+
+// toolchainUsable asks the capability probe about one specific toolchain.
+func toolchainUsable(hostOS, goos, goarch, want string) bool {
+	for _, tc := range toolchainsFor(hostOS, goos, goarch) {
+		if tc.Name != want {
+			continue
+		}
+		ok, _ := tc.check()
+		return ok
+	}
+	return false
 }
 
 func artifactName(format Format) string {
 	// CMake target name is "implant" for both formats.
 	return "implant"
-}
-
-func mingwToolchain(goarch string) (string, error) {
-	switch goarch {
-	case "amd64":
-		return "windows-mingw.cmake", nil
-	case "386":
-		return "windows-mingw-386.cmake", nil
-	case "arm64":
-		return "windows-mingw-arm64.cmake", nil
-	default:
-		return "", fmt.Errorf("cppbuild: unsupported mingw arch %q", goarch)
-	}
 }
 
 // locateArtifact finds the freshly built binary inside the CMake build tree.
@@ -147,3 +215,21 @@ func locateArtifact(cmakeDir string, tgt target) (string, error) {
 	}
 	return "", fmt.Errorf("cppbuild: artifact not found under %s", cmakeDir)
 }
+
+// describeCatalog renders the table for logs and for the --list-targets output that W1b will expose.
+func describeCatalog(opts Options) string {
+	out := ""
+	for _, e := range catalog(opts) {
+		ok := "no"
+		if toolchainUsable(runtime.GOOS, e.goos, e.goarch, e.toolchain) {
+			ok = "yes"
+		}
+		out += fmt.Sprintf("%-8s %-8s %-8s %-14s %-4s %s\n",
+			e.hostOS, e.goos, e.goarch, e.toolchain, ok, e.note)
+	}
+	return out
+}
+
+// ensure os is used even when the build tags strip the probe helpers (keeps gofmt/vet honest about
+// imports during refactors of this file).
+var _ = os.Stat
