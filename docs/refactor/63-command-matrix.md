@@ -7,10 +7,10 @@
 
 | 项 | 数值 |
 |---|---|
-| `dispatch.c` 总行数 | **2027**（非空 1856） |
+| `dispatch.c` 总行数 | **1931**（非空 1783） |
 | 派发路由条目 | 77 |
 | 被路由到的 handler | 64 |
-| 文件内定义的 handler | 40 |
+| 文件内定义的 handler | 38 |
 | 有命令名标签的类型 | 20 |
 | 客户端 cobra 命令/子命令 | 39 |
 
@@ -46,13 +46,13 @@
 | `（无标签）` | TUNNEL_CLOSE | 0 | `sliver_rpc_handle_tunnel_close` | — | — |
 | `（无标签）` | SHELL_RESIZE_REQ | 0 | `sliver_rpc_handle_shell_resize` | — | — |
 | `（无标签）` | PORTFWD_REQ | PORTFWD | `sliver_rpc_handle_portfwd` | — | — |
-| `screenshot` | SCREENSHOT_REQ | SCREENSHOT | `handle_screenshot` | **20** | — |
-| `spawn-dll` | SPAWN_DLL_REQ | SPAWN_DLL | `handle_spawn_dll` | **28** | — |
+| `screenshot` | SCREENSHOT_REQ | SCREENSHOT | `handle_screenshot` | **18** | — |
+| `spawn-dll` | SPAWN_DLL_REQ | SPAWN_DLL | `handle_spawn_dll` | **17** | — |
 | `getprivs` | GETPRIVS_REQ | GETPRIVS_REQ | `handle_getprivs` | — | — |
 | `（无标签）` | IFCONFIG_REQ | IFCONFIG | `handle_ifconfig` | **21** | — |
 | `（无标签）` | NETSTAT_REQ | NETSTAT | `handle_netstat` | **11** | — |
 | `mount` | MOUNT_REQ | MOUNT | `handle_mount` | **16** | — |
-| `（无标签）` | EXECUTE_CHILDREN_REQ | EXECUTE_CHILDREN_REQ | `handle_execute_children` | **46** | — |
+| `（无标签）` | EXECUTE_CHILDREN_REQ | EXECUTE_CHILDREN_REQ | `handle_execute_children` | **90** | — |
 | `（无标签）` | GREP_REQ | GREP_REQ | `handle_grep_v2` | **37** | — |
 | `make-token` | MAKE_TOKEN_REQ | MAKE_TOKEN | `handle_make_token` | — | — |
 | `（无标签）` | RUNAS_REQ | RUNAS | `handle_runas` | **31** | — |
@@ -70,8 +70,8 @@
 | `services info` | SERVICE_DETAIL_REQ | SERVICE_DETAIL_REQ | `handle_service_detail` | — | — |
 | `services stop` | STOP_SERVICE_REQ | STOP_SERVICE | `handle_service_stop` | — | — |
 | `services remove` | REMOVE_SERVICE_REQ | REMOVE_SERVICE | `handle_service_remove` | — | — |
-| `（无标签）` | PROCESS_DUMP_REQ | PROCESS_DUMP | `handle_procdump` | **19** | — |
-| `（无标签）` | RECONFIGURE_REQ | RECONFIGURE | `handle_reconfigure` | **108** | — |
+| `（无标签）` | PROCESS_DUMP_REQ | PROCESS_DUMP | `handle_procdump` | — | — |
+| `（无标签）` | RECONFIGURE_REQ | RECONFIGURE | `handle_reconfigure` | — | — |
 | `services start` | START_SERVICE_BY_NAME_REQ | START_SERVICE_BY_NAME_REQ | `handle_service_start` | — | — |
 | `rev2self` | REV_TO_SELF_REQ | REV_TO_SELF | `handle_rev2self` | — | — |
 | `（无标签）` | IMPERSONATE_REQ | IMPERSONATE | `handle_impersonate` | — | — |
@@ -92,16 +92,16 @@
 
 | handler | 起始行 | 行数 |
 |---|---|---|
-| `handle_ssh_command` | 1564 | 311 |
-| `handle_ping_impl` | 1875 | 154 |
+| `handle_ssh_command` | 1468 | 311 |
+| `handle_ping_impl` | 1779 | 154 |
 | `sliver_rpc_handle_upload` | 339 | 140 |
-| `handle_start_service` | 1105 | 113 |
-| `handle_reconfigure` | 903 | 108 |
-| `handle_task` | 1249 | 92 |
-| `handle_sideload` | 1410 | 89 |
+| `handle_start_service` | 1009 | 113 |
+| `handle_task` | 1153 | 92 |
+| `handle_execute_children` | 836 | 90 |
+| `handle_sideload` | 1314 | 89 |
 | `handle_chtimes_entry` | 669 | 72 |
-| `handle_execute_assembly` | 1341 | 69 |
-| `handle_migrate` | 1499 | 65 |
+| `handle_execute_assembly` | 1245 | 69 |
+| `handle_migrate` | 1403 | 65 |
 | `sliver_rpc_handle_download` | 275 | 64 |
 | `sliver_rpc_handle_ls` | 78 | 62 |
 
@@ -284,6 +284,8 @@
 - 路由指向 `handle_service_detail`，但文件里没有匹配签名的定义
 - 路由指向 `handle_service_stop`，但文件里没有匹配签名的定义
 - 路由指向 `handle_service_remove`，但文件里没有匹配签名的定义
+- 路由指向 `handle_procdump`，但文件里没有匹配签名的定义
+- 路由指向 `handle_reconfigure`，但文件里没有匹配签名的定义
 - 路由指向 `handle_service_start`，但文件里没有匹配签名的定义
 - 路由指向 `handle_rev2self`，但文件里没有匹配签名的定义
 - 路由指向 `handle_impersonate`，但文件里没有匹配签名的定义
