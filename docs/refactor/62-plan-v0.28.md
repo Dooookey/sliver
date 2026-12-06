@@ -500,3 +500,27 @@ P2 REGEXT-INIT ok: refused with "register-extension: Init entry points are not s
 
 **验证**：Windows ctest 15/15、POSIX `-Werror` + ctest 14/14、harness `exit=0`，
 临时目录**无残留**。
+
+### 4.105 v0.28.0 发布完成
+
+**门禁**：`check-all` **23 步 PASSED**（`exit=0`），含新增的 `rpc layering (no platform forks)`。
+
+**发行说明**：`68-release-0.28.0.md`
+
+**tag**（两个仓库都已推送，远端核对通过）
+
+| 仓库 | 远端 tag | 指向 |
+|---|---|---|
+| sliver | `refs/tags/v0.28.0` → `70f2456…` | 与分支 HEAD 一致 |
+| implant-cpp | `refs/tags/v0.28.0` → `fe49d39…` | contains `1507982…`（子模块提交） |
+
+**收尾清理**：删除了仓库根目录一个早先重定向失误留下的乱码文件；两个仓库工作区现在干净。
+
+**v0.28 四项工作对应你最初的四条需求**
+
+| 需求 | 落地 |
+|---|---|
+| 全量检索并对齐命令功能点（含参数） | `param_matrix.py` + `67-param-matrix.md`，**57/57 字段全对齐** |
+| 保持隐蔽性 | 随机临时文件名 + POSIX 0600 + `65-stealth-guidelines.md`（含未消除暴露面） |
+| `dispatch.c` 行数过高 | 2985 → **~1900**，`src/rpc` 平台条件 **31 → 0**，门禁强制 |
+| 在长期稳定运行基础之上 | soak + 重连 harness，实测稳态（rss +1.9% / handles −1） |
