@@ -152,6 +152,27 @@ go test ./server/generate/ -run Canary     -> ok
 这是同一类限制的**第六种表现**（前五种：MSBuild 临时目录、构建树、zig 缓存、zig 链接临时文件、状态数据库），
 它们都值得写进新机器接入清单。
 
+## 4.6 一次失败的尝试：启动自证日志（已回退）
+
+为了让"日志有没有编进去"在启动时就能看到，我加了两版启动输出，**两版都让真实植入体 harness 失败**：
+
+| 尝试 | 结果 |
+|---|---|
+| 在 `starting from injected config` 之后加一条 `LOG_DEBUG` | 会话在 TLS 握手后立刻断开，peer 只 ACCEPT 1 次，后续 P0/P2 标记全缺 |
+| 把信息并入原行：`... [debug build: logging enabled]` | 同样断开 |
+
+**二分确认**：移除这段后 harness `exit 0` 通过；加回任一版本即失败。结论：**harness 会解析那一行**，
+它的格式是一份没写进任何文档的契约。
+
+处置：**回退**（`revert(implant): drop the startup debug-log self-report`）。
+用户实际需求（`--build-type=debug` 有调试输出）已由服务端改动满足；自证只是锦上添花。
+
+新增待办（不计入 v0.31.0）：**查清 harness 到底期望这行是什么**，再把自证做进合适的位置
+（例如 stderr，或改由 `--doctor` 回报）。
+
+**教训**：一行"无害的日志"可以改变运行时行为——因为它可能是测试的解析目标。
+改动植入体的任何启动输出前，先确认没有人解析它。
+
 ## 5. 风险
 
 | 风险 | 对策 |
