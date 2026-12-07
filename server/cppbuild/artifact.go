@@ -25,7 +25,7 @@ func statFile(path string) (int64, error) {
 //  1. it is a PE/ELF image of the requested shape;
 //  2. it is statically linked (no dynamic loader, no VC runtime dependency);
 //  3. it fits the size budget (<= 5 MiB hard limit, target <= 512 KiB).
-func ValidateArtifact(path string, format Format) error {
+func ValidateArtifact(path string, format Format, debugBuild bool) error {
 	size, err := statFile(path)
 	if err != nil {
 		return fmt.Errorf("cppbuild: artifact %s: %w", path, err)
@@ -42,9 +42,16 @@ func ValidateArtifact(path string, format Format) error {
 		return err
 	}
 
-	if size > MaxImplantSizeBytes {
-		return fmt.Errorf("cppbuild: artifact %s is %d bytes, exceeds hard limit of %d bytes",
-			path, size, MaxImplantSizeBytes)
+	// A Debug build is not sized like a release build: it keeps symbols on purpose, and with -O0 it carries
+	// debug info for every object. Applying the release ceiling to it rejects exactly the artifact somebody
+	// asked for - measured: 5,705,824 bytes against a 5 MiB limit.
+	limit := int64(MaxImplantSizeBytes)
+	if debugBuild {
+		limit = MaxDebugImplantSizeBytes
+	}
+	if size > limit {
+		return fmt.Errorf("cppbuild: artifact %s is %d bytes, exceeds the %s limit of %d bytes",
+			path, size, map[bool]string{true: "debug", false: "release"}[debugBuild], limit)
 	}
 	if size > TargetImplantSizeBytes {
 		cppLog.Warnf("artifact %s is %d bytes (target: <= %d bytes); check IMPLANT_LTO/IMPLANT_STRIP",

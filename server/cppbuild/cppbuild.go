@@ -57,6 +57,9 @@ const (
 	// MaxImplantSizeBytes is a hard failure threshold. Anything above this means
 	// a build configuration mistake (debug build, dynamic runtime, LTO off).
 	MaxImplantSizeBytes = 5 << 20
+	// MaxDebugImplantSizeBytes is the ceiling for a build that keeps symbols; the release ceiling would
+	// reject the artifact the operator explicitly asked for.
+	MaxDebugImplantSizeBytes = 32 << 20
 	// TargetImplantSizeBytes is the "KB 缁? goal: builds above it are logged as
 	// warnings so size regressions are visible in the server console and in CI.
 	TargetImplantSizeBytes = 512 << 10
@@ -252,6 +255,10 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 		"-DSLIVER_CONFIG_JSON=" + cfgJSON,
 		"-DIMPLANT_FORMAT=" + string(format),
 		"-DIMPLANT_DEBUG_LOG=" + boolFlag(config.Debug),
+		// A Debug configuration that strips its symbols is a contradiction, and it is what the field artifact
+		// was: 2.4 MiB, "Debug (runtime log OFF)", yet `file` reported it stripped, so a SIGILL gave a
+		// backtrace of addresses and nothing else.
+		"-DIMPLANT_STRIP=" + boolFlag(opts.BuildType != "Debug"),
 		"-DSLIVER_BUILD_SEED=" + seed,
 		"-DIMPLANT_GUI=" + boolFlag(isGUI(config)),
 		"-DBUILD_TESTING=OFF",
@@ -283,7 +290,7 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 	if err := copyFile(src, fPath); err != nil {
 		return Artifact{}, fmt.Errorf("cppbuild: collect artifact: %w", err)
 	}
-	if err := ValidateArtifact(fPath, format); err != nil {
+	if err := ValidateArtifact(fPath, format, opts.BuildType == "Debug"); err != nil {
 		return Artifact{}, err
 	}
 	// The client reads bin/<name>.bin before sending some Windows RPCs (getsystem

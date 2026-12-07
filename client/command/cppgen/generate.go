@@ -114,14 +114,14 @@ func GenerateCppCmd(cmd *cobra.Command, con *console.SliverClient, args []string
 	case "env":
 		selected = "default from SLIVER_CPP_DEFAULT_TOOLCHAIN"
 	}
-	con.PrintInfof("  toolchain : %s (%s) 鈥?%s\n",
+	con.PrintInfof("  toolchain : %s (%s) - %s\n",
 		generated.GetBuildToolchain(), generated.GetBuildToolchainPath(), selected)
 	if generated.GetBuildSizeBytes() > 0 {
 		hash := generated.GetBuildSHA256()
 		if len(hash) > 16 {
 			hash = hash[:16]
 		}
-		con.PrintInfof("  artifact  : %s, sha256 %s鈥? %dms\n",
+		con.PrintInfof("  artifact  : %s, sha256 %s.., %dms\n",
 			formatBytes(generated.GetBuildSizeBytes()), hash, generated.GetBuildDurationMs())
 	}
 	if stages := generated.GetBuildStages(); stages != "" {
