@@ -132,6 +132,26 @@ musl 静态产物约 600 KiB，Debug 约 3.6 MiB。
 
 ---
 
+## 4.5 新发现：门禁需要可写的状态根（P6）
+
+跑 T4 的门禁时，`Go implant templates (generate)` 步骤失败：
+
+```
+canary_state_test.go:52: create canary: attempt to write a readonly database (8)
+```
+
+**不是代码回归**：sliver 把状态（含 sqlite）放在用户目录下，而本机（以及这类受限主机）**拒绝子进程写用户目录**，
+sqlite 于是报只读。同一个包单独跑、把状态根指到工作区内，立刻通过：
+
+```
+$env:SLIVER_ROOT_DIR = "<repo>/build/sliver-root"
+go test ./server/generate/ -run Canary     -> ok
+```
+
+已把这一步加进门禁的环境准备（与 `TEMP`、`MSBUILDDISABLENODEREUSE` 放在一起）。
+这是同一类限制的**第六种表现**（前五种：MSBuild 临时目录、构建树、zig 缓存、zig 链接临时文件、状态数据库），
+它们都值得写进新机器接入清单。
+
 ## 5. 风险
 
 | 风险 | 对策 |
