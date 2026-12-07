@@ -254,3 +254,37 @@ go test ./server/generate/ -run Canary     -> ok
 
 **同时补的一处**：WSL 侧脚本原本只输出大小与 `file(1)` 一行，没有路径与摘要，导致 Windows 侧无从比对；
 现在每个通道都会打印 `path:` 与 `sha256:`。
+
+### T1 实测结果与一个真实发现
+
+完整矩阵（`-Profile full`）跑出 **8 条通道，逐条上报大小与摘要**：
+
+| 通道 | 字节 | 形态 |
+|---|---|---|
+| win->linux (zig) | 886,184 | ELF x86-64 |
+| lin->gcc-x64 | 1,899,656 | ELF x86-64 |
+| lin->clang-x64 | 1,912,064 | ELF x86-64 |
+| lin->musl-x64 | 853,440 | ELF x86-64（静态，无 glibc） |
+| lin->mingw-x64 | 1,772,544 | PE32+ |
+| lin->mingw-x86 | 1,747,456 | PE32（32 位） |
+| lin->aarch64 | 1,712,104 | ELF ARM aarch64 |
+| lin->xwin-x64 | 927,744 | PE32+（MSVC ABI） |
+
+连续两次运行：**7 条 SAME，1 条 CHANGED**。
+
+**发现：`xwin-x64` 不可复现。** 同一配置两次构建大小相同（927,744）但字节不同：
+
+```
+run 1: 6c01d5b6765b4aca...
+run 2: 09da327a0a15a00b...
+first diffs: offset 0x80: 211 vs 210
+```
+
+此前只验证过 5 条通道的字节级复现（msvc / zig / gcc / mingw / aarch64），**恰好没包含 clang-cl + xwin**。
+这是 nightly 的第一份真实产出：不是"又一次通过"，而是"发现一条通道一直在悄悄变化"。
+
+**待查（v0.32）**：`offsets 0x80` 附近是 PE 头（COFF 头紧随其后），字节只差 1，像是某个计数/布局字段，
+而非时间戳（时间戳会差很多）。triage 方向：lld-link 的 deterministic 模式、`/Brepro` 是否被 lld-link 接受、
+以及资源段由 `llvm-rc` 生成时是否带时间戳。
+
+**在修好之前**，nightly 会每天把这条标成 `CHANGED`——这是正确行为，不是噪音：它说明这条通道的产物不可复现。
