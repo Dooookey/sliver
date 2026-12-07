@@ -34,6 +34,7 @@ package cppbuild
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -84,6 +85,10 @@ type Options struct {
 	Jobs      int    // parallel build jobs, 0 = cmake default
 	// Toolchain, when set, forces one toolchain by name instead of picking the best available.
 	Toolchain string
+	// ToolchainSource records where Toolchain came from: "flag", "env" or "" (automatic). It exists so the
+	// console can say *why* a toolchain was used, not just which one - "default" and "I asked for this" are
+	// different answers to the same question.
+	ToolchainSource string
 }
 
 // Artifact is what a successful build produces, described in the terms an operator cares about.
@@ -94,11 +99,13 @@ type Artifact struct {
 	Path          string
 	Toolchain     string
 	ToolchainPath string
-	Forced        bool // true when the operator named the toolchain instead of the server picking one
-	Size          int64
-	SHA256        string
-	Duration      time.Duration
-	Stages        []Stage
+	Forced        bool // true when the toolchain was named rather than picked automatically
+	// Selection is "flag", "env" or "auto" - the console prints it verbatim.
+	Selection string
+	Size      int64
+	SHA256    string
+	Duration  time.Duration
+	Stages    []Stage
 }
 
 // Stage is one phase of a build with how long it took.
@@ -290,6 +297,7 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 		Toolchain:     tgt.toolchain,
 		ToolchainPath: toolEnv.ToolchainPath,
 		Forced:        strings.TrimSpace(opts.Toolchain) != "",
+		Selection:     selectionOf(opts),
 		Duration:      time.Since(started),
 		Stages:        clock.stages,
 	}
@@ -318,6 +326,12 @@ func (o Options) withDefaults() Options {
 	}
 	if o.BuildType == "" {
 		o.BuildType = "Release"
+	}
+	if o.Toolchain == "" {
+		if env := strings.TrimSpace(os.Getenv("SLIVER_CPP_DEFAULT_TOOLCHAIN")); env != "" {
+			o.Toolchain = env
+			o.ToolchainSource = "env"
+		}
 	}
 	return o
 }
@@ -574,4 +588,55 @@ func Plan(goos, goarch, format string, opts Options) (string, error) {
 func buildFailure(stage string, elapsed time.Duration, work workPaths, logPath string, err error) error {
 	return fmt.Errorf("cppbuild: %s stage failed after %s\n%w\n\nwhere to look:\n  build tree: %s\n  log       : %s\n  next      : read the log tail above; the tree is kept for inspection (remove it when done)\n",
 		stage, elapsed.Round(time.Millisecond), err, work.root, logPath)
+}
+
+// selectionOf says where the toolchain choice came from, for the console line.
+func selectionOf(opts Options) string {
+	switch {
+	case opts.ToolchainSource == "env":
+		return "env"
+	case strings.TrimSpace(opts.Toolchain) != "":
+		return "flag"
+	}
+	return "auto"
+}
+
+// DoctorJSON renders the environment report as JSON, for CI and for scripts that do not want to parse a
+// table. Keys are stable; the shape is documented in 75-build-matrix.md.
+func DoctorJSON() (string, error) {
+	rep := ProbeHost()
+	type checkJSON struct {
+		Name   string `json:"name"`
+		State  string `json:"state"`
+		Detail string `json:"detail"`
+		Fix    string `json:"fix,omitempty"`
+	}
+	type targetJSON struct {
+		Target    string `json:"target"`
+		Buildable bool   `json:"buildable"`
+		Toolchain string `json:"toolchain,omitempty"`
+		Detail    string `json:"detail,omitempty"`
+	}
+	out := struct {
+		Version string       `json:"version"`
+		Host    string       `json:"host"`
+		Arch    string       `json:"arch"`
+		Checks  []checkJSON  `json:"checks"`
+		Targets []targetJSON `json:"targets"`
+	}{Version: "1", Host: rep.HostOS, Arch: rep.HostArch}
+
+	for _, c := range rep.Checks {
+		out.Checks = append(out.Checks, checkJSON{Name: c.Name, State: string(c.Status), Detail: c.Detail, Fix: c.Fix})
+	}
+	for _, t := range SupportedTargets(rep) {
+		out.Targets = append(out.Targets, targetJSON{
+			Target: t.GOOS + "/" + t.GOARCH, Buildable: t.Available,
+			Toolchain: t.Toolchain, Detail: t.Detail,
+		})
+	}
+	raw, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return string(raw) + "\n", nil
 }

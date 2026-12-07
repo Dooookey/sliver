@@ -498,15 +498,13 @@ func toolchainsFor(hostOS, goos, goarch string) []toolchainProbe {
 				check: probeZig},
 		}
 	case hostOS == "linux" && goos == "windows":
-		prefix := "x86_64-w64-mingw32"
-		switch goarch {
-		case "386":
-			prefix = "i686-w64-mingw32"
-		case "arm64":
-			prefix = "aarch64-w64-mingw32"
-		}
+		// One probe per architecture: the i686 and aarch64 cross compilers are separate packages, and a host
+		// with only x86_64 support must say so for the other two rather than reporting "mingw PASS".
+		prefix := mingwPrefix(goarch)
 		return []toolchainProbe{
-			{Name: "mingw", Tool: prefix + "-gcc", Fix: "sudo apt install mingw-w64", check: probeSimple(prefix + "-gcc")},
+			{Name: "mingw", Tool: prefix + "-gcc",
+				Fix:   "sudo apt install mingw-w64 (x86_64/i686); the aarch64 target needs aarch64-w64-mingw32-gcc",
+				check: probeSimple(prefix + "-gcc")},
 			{Name: "clang-cl-xwin", Tool: "clang-cl", Fix: "sudo apt install clang lld llvm && xwin splat --output ~/xwin",
 				check: func() (bool, string) {
 					ok, detail := probeSimple("clang-cl")()
@@ -531,6 +529,9 @@ func toolchainsFor(hostOS, goos, goarch string) []toolchainProbe {
 		return []toolchainProbe{
 			{Name: "gcc", Tool: "gcc", Fix: "sudo apt install build-essential", check: probeSimple("gcc")},
 			{Name: "clang", Tool: "clang", Fix: "sudo apt install clang", check: probeSimple("clang")},
+			// musl is listed last on purpose: it produces the smallest and most portable artifact, but it is a
+			// deliberate choice (different libc), not the thing to fall back to silently.
+			{Name: "musl-gcc", Tool: "musl-gcc", Fix: "sudo apt install musl-tools", check: probeSimple("musl-gcc")},
 		}
 	}
 	return nil
@@ -575,6 +576,9 @@ func ProbeHost() HostReport {
 	add("zig", false, probeZig,
 		"winget install zig.zig (>= 0.13), or point SLIVER_ZIG_BIN / SLIVER_TOOL_PATHS at the directory that holds zig.exe")
 	add("mingw-w64 (x86_64)", false, probeSimple("x86_64-w64-mingw32-gcc"), "apt install mingw-w64")
+	add("mingw-w64 (i686)", false, probeSimple("i686-w64-mingw32-gcc"), "apt install mingw-w64")
+	add("mingw-w64 (arm64)", false, probeSimple("aarch64-w64-mingw32-gcc"),
+		"install the aarch64-w64-mingw32 cross compiler (mingw-w64 arm64); MSVC ABI arm64 cross is not possible")
 	add("aarch64 cross", false, probeSimple("aarch64-linux-gnu-gcc"), "apt install gcc-aarch64-linux-gnu")
 	add("musl-gcc", false, probeSimple("musl-gcc"), "apt install musl-tools")
 	add("xwin", false, probeXwin, "cargo install xwin && xwin --accept-license splat --output ~/xwin")
@@ -901,4 +905,15 @@ func componentHost(name string) string {
 		return "windows"
 	}
 	return "any"
+}
+
+// mingwPrefix maps a Go architecture onto the mingw-w64 cross prefix.
+func mingwPrefix(goarch string) string {
+	switch goarch {
+	case "386":
+		return "i686-w64-mingw32"
+	case "arm64":
+		return "aarch64-w64-mingw32"
+	}
+	return "x86_64-w64-mingw32"
 }

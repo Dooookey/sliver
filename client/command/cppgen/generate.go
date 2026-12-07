@@ -105,9 +105,14 @@ func GenerateCppCmd(cmd *cobra.Command, con *console.SliverClient, args []string
 
 	// Say which toolchain produced this and what it is. The question "did it use zig, and did I ask for it"
 	// used to be answerable only from the server log.
+	// "default (env)" and "I asked for it" are different answers: the operator needs to know whether
+	// SLIVER_CPP_DEFAULT_TOOLCHAIN decided or their own flag did.
 	selected := "automatic"
-	if generated.GetBuildToolchainForced() {
-		selected = "forced"
+	switch generated.GetBuildToolchainSelection() {
+	case "flag":
+		selected = "forced by --toolchain"
+	case "env":
+		selected = "default from SLIVER_CPP_DEFAULT_TOOLCHAIN"
 	}
 	con.PrintInfof("  toolchain : %s (%s) 鈥?%s\n",
 		generated.GetBuildToolchain(), generated.GetBuildToolchainPath(), selected)
@@ -335,11 +340,13 @@ func handleHostReport(cmd *cobra.Command, con *console.SliverClient) bool {
 	ctrl := make(chan bool)
 	label := "Asking the server about its build environment ..."
 	con.SpinUntil(label, ctrl)
+	wantJSON, _ := cmd.Flags().GetBool("json")
 	req := &clientpb.GenerateReq{
 		Doctor:      wantDoctor,
 		ListTargets: wantTargets,
 		SetToolPath: toolPath,
 		DryRun:      wantDryRun,
+		JSON:        wantJSON,
 	}
 	if wantDryRun {
 		// The plan needs the same target the build would use, so the flags have to be parsed even though

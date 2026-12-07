@@ -7420,7 +7420,9 @@ type GenerateReq struct {
 	DryRun bool `protobuf:"varint,7,opt,name=DryRun,proto3" json:"DryRun,omitempty"`
 	// BuildType selects the CMake configuration: Release (default) or Debug. --debug sets the runtime log
 	// without changing this, because a Debug build is a different artifact, not a louder one.
-	BuildType     string `protobuf:"bytes,8,opt,name=BuildType,proto3" json:"BuildType,omitempty"`
+	BuildType string `protobuf:"bytes,8,opt,name=BuildType,proto3" json:"BuildType,omitempty"`
+	// JSON asks the report modes for structured output instead of a table.
+	JSON          bool `protobuf:"varint,9,opt,name=JSON,proto3" json:"JSON,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7509,6 +7511,13 @@ func (x *GenerateReq) GetBuildType() string {
 		return x.BuildType
 	}
 	return ""
+}
+
+func (x *GenerateReq) GetJSON() bool {
+	if x != nil {
+		return x.JSON
+	}
+	return false
 }
 
 type GenerateStageReq struct {
@@ -7628,9 +7637,11 @@ type Generate struct {
 	BuildDurationMs int64  `protobuf:"varint,9,opt,name=BuildDurationMs,proto3" json:"BuildDurationMs,omitempty"`
 	// Per-stage timing, e.g. "configure 3.1s · build 12.4s · collect 12ms". A slow build should say where the
 	// time went, and a failed one should say which phase broke.
-	BuildStages   string `protobuf:"bytes,10,opt,name=BuildStages,proto3" json:"BuildStages,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	BuildStages string `protobuf:"bytes,10,opt,name=BuildStages,proto3" json:"BuildStages,omitempty"`
+	// Where the toolchain choice came from: "flag", "env" (SLIVER_CPP_DEFAULT_TOOLCHAIN) or "auto".
+	BuildToolchainSelection string `protobuf:"bytes,11,opt,name=BuildToolchainSelection,proto3" json:"BuildToolchainSelection,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *Generate) Reset() {
@@ -7729,6 +7740,13 @@ func (x *Generate) GetBuildDurationMs() int64 {
 func (x *Generate) GetBuildStages() string {
 	if x != nil {
 		return x.BuildStages
+	}
+	return ""
+}
+
+func (x *Generate) GetBuildToolchainSelection() string {
+	if x != nil {
+		return x.BuildToolchainSelection
 	}
 	return ""
 }
@@ -17310,7 +17328,7 @@ const file_clientpb_client_proto_rawDesc = "" +
 	"\tRenameReq\x12\x1c\n" +
 	"\tSessionID\x18\x01 \x01(\tR\tSessionID\x12\x1a\n" +
 	"\bBeaconID\x18\x02 \x01(\tR\bBeaconID\x12\x12\n" +
-	"\x04Name\x18\x03 \x01(\tR\x04Name\"\x82\x02\n" +
+	"\x04Name\x18\x03 \x01(\tR\x04Name\"\x96\x02\n" +
 	"\vGenerateReq\x12/\n" +
 	"\x06Config\x18\x01 \x01(\v2\x17.clientpb.ImplantConfigR\x06Config\x12\x12\n" +
 	"\x04Name\x18\x02 \x01(\tR\x04Name\x12\x16\n" +
@@ -17319,7 +17337,8 @@ const file_clientpb_client_proto_rawDesc = "" +
 	"\tToolchain\x18\x05 \x01(\tR\tToolchain\x12 \n" +
 	"\vSetToolPath\x18\x06 \x01(\tR\vSetToolPath\x12\x16\n" +
 	"\x06DryRun\x18\a \x01(\bR\x06DryRun\x12\x1c\n" +
-	"\tBuildType\x18\b \x01(\tR\tBuildType\"\x8c\x02\n" +
+	"\tBuildType\x18\b \x01(\tR\tBuildType\x12\x12\n" +
+	"\x04JSON\x18\t \x01(\bR\x04JSON\"\x8c\x02\n" +
 	"\x10GenerateStageReq\x12\x18\n" +
 	"\aProfile\x18\x01 \x01(\tR\aProfile\x12\x12\n" +
 	"\x04Name\x18\x02 \x01(\tR\x04Name\x12$\n" +
@@ -17328,7 +17347,7 @@ const file_clientpb_client_proto_rawDesc = "" +
 	"\rRC4EncryptKey\x18\x05 \x01(\tR\rRC4EncryptKey\x12 \n" +
 	"\vPrependSize\x18\x06 \x01(\bR\vPrependSize\x12\x1c\n" +
 	"\tCompressF\x18\a \x01(\tR\tCompressF\x12\x1a\n" +
-	"\bCompress\x18\b \x01(\tR\bCompress\"\x9a\x03\n" +
+	"\bCompress\x18\b \x01(\tR\bCompress\"\xd4\x03\n" +
 	"\bGenerate\x12\"\n" +
 	"\x04File\x18\x01 \x01(\v2\x0e.commonpb.FileR\x04File\x12 \n" +
 	"\vImplantName\x18\x02 \x01(\tR\vImplantName\x12&\n" +
@@ -17340,7 +17359,8 @@ const file_clientpb_client_proto_rawDesc = "" +
 	"\vBuildSHA256\x18\b \x01(\tR\vBuildSHA256\x12(\n" +
 	"\x0fBuildDurationMs\x18\t \x01(\x03R\x0fBuildDurationMs\x12 \n" +
 	"\vBuildStages\x18\n" +
-	" \x01(\tR\vBuildStages\"\xc9\x01\n" +
+	" \x01(\tR\vBuildStages\x128\n" +
+	"\x17BuildToolchainSelection\x18\v \x01(\tR\x17BuildToolchainSelection\"\xc9\x01\n" +
 	"\x18GenerateSpoofMetadataReq\x12&\n" +
 	"\x0eImplantBuildID\x18\x01 \x01(\tR\x0eImplantBuildID\x12 \n" +
 	"\vImplantName\x18\x02 \x01(\tR\vImplantName\x12\x1e\n" +

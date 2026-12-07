@@ -558,6 +558,8 @@ message GenerateReq {
   // BuildType selects the CMake configuration: Release (default) or Debug. --debug sets the runtime log
   // without changing this, because a Debug build is a different artifact, not a louder one.
   string BuildType = 8;
+  // JSON asks the report modes for structured output instead of a table.
+  bool JSON = 9;
 }
 
 message GenerateStageReq {
@@ -588,6 +590,8 @@ message Generate {
   // Per-stage timing, e.g. "configure 3.1s · build 12.4s · collect 12ms". A slow build should say where the
   // time went, and a failed one should say which phase broke.
   string BuildStages = 10;
+  // Where the toolchain choice came from: "flag", "env" (SLIVER_CPP_DEFAULT_TOOLCHAIN) or "auto".
+  string BuildToolchainSelection = 11;
 }
 
 message GenerateSpoofMetadataReq {

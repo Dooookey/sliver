@@ -1,6 +1,7 @@
 package cppbuild
 
 import (
+	"encoding/json"
 	"os"
 	"runtime"
 	"strings"
@@ -188,4 +189,52 @@ func TestRemediationTextTellsTheOperatorWhatToDoNext(t *testing.T) {
 		t.Errorf("text lists gaps but never mentions --tool-path:\n%s", text)
 	}
 	t.Logf("remediation:\n%s", text)
+}
+
+// TestDefaultToolchainFromEnv: SLIVER_CPP_DEFAULT_TOOLCHAIN is the "remember my choice" path, and the report
+// has to say the choice came from the environment rather than from a flag.
+func TestDefaultToolchainFromEnv(t *testing.T) {
+	opts := Options{SourceDir: "."}
+	candidates := toolchainCandidates(runtime.GOOS, runtime.GOOS, runtime.GOARCH)
+	if len(candidates) == 0 {
+		t.Skip("no candidate toolchain on this host")
+	}
+	want := candidates[0]
+	t.Setenv("SLIVER_CPP_DEFAULT_TOOLCHAIN", want)
+
+	resolved := opts.withDefaults()
+	if resolved.Toolchain != want {
+		t.Fatalf("env default not applied: got %q want %q", resolved.Toolchain, want)
+	}
+	if got := selectionOf(resolved); got != "env" {
+		t.Fatalf("selection source %q, want \"env\"", got)
+	}
+
+	// A toolchain named by the caller must beat the environment.
+	forced := Options{SourceDir: ".", Toolchain: want}
+	if got := selectionOf(forced.withDefaults()); got != "flag" {
+		t.Fatalf("explicit toolchain reported as %q", got)
+	}
+}
+
+// TestDoctorJSONIsParseable: the JSON mode is for scripts, so it has to parse and carry the documented keys.
+func TestDoctorJSONIsParseable(t *testing.T) {
+	raw, err := DoctorJSON()
+	if err != nil {
+		t.Fatalf("DoctorJSON: %v", err)
+	}
+	var doc map[string]interface{}
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatalf("DoctorJSON produced invalid JSON: %v\n%s", err, raw)
+	}
+	for _, key := range []string{"version", "host", "arch", "checks", "targets"} {
+		if _, ok := doc[key]; !ok {
+			t.Errorf("JSON missing key %q", key)
+		}
+	}
+	rawTargets := TargetsJSON()
+	if err := json.Unmarshal([]byte(rawTargets), &doc); err != nil {
+		t.Fatalf("TargetsJSON produced invalid JSON: %v", err)
+	}
+	t.Logf("doctor json keys: %d", len(doc))
 }

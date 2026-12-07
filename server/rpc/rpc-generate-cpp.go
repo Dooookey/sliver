@@ -174,13 +174,14 @@ func (rpc *Server) GenerateCpp(ctx context.Context, req *clientpb.GenerateReq) (
 		// The console reports these: which toolchain built the artifact, whether the operator chose it, and
 		// what the artifact is. Leaving them empty would push the operator to the server log to answer a
 		// question the build already knows.
-		BuildToolchain:       artifact.Toolchain,
-		BuildToolchainPath:   artifact.ToolchainPath,
-		BuildToolchainForced: artifact.Forced,
-		BuildSizeBytes:       artifact.Size,
-		BuildSHA256:          artifact.SHA256,
-		BuildDurationMs:      artifact.Duration.Milliseconds(),
-		BuildStages:          artifact.StageSummary(),
+		BuildToolchain:          artifact.Toolchain,
+		BuildToolchainPath:      artifact.ToolchainPath,
+		BuildToolchainForced:    artifact.Forced,
+		BuildSizeBytes:          artifact.Size,
+		BuildSHA256:             artifact.SHA256,
+		BuildDurationMs:         artifact.Duration.Milliseconds(),
+		BuildStages:             artifact.StageSummary(),
+		BuildToolchainSelection: artifact.Selection,
 	}, nil
 }
 
@@ -194,8 +195,16 @@ func buildHostReport(req *clientpb.GenerateReq) (*clientpb.Generate, error) {
 		name string
 	)
 	switch {
+	case req.ListTargets && req.JSON:
+		text, name = cppbuild.TargetsJSON(), "targets.json"
 	case req.ListTargets:
 		text, name = cppbuild.TargetsText(), "targets.txt"
+	case req.JSON:
+		jsonText, err := cppbuild.DoctorJSON()
+		if err != nil {
+			return nil, status.Error(codes.Internal, err.Error())
+		}
+		text, name = jsonText, "doctor.json"
 	default:
 		text, name = cppbuild.DoctorText(), "doctor.txt"
 	}

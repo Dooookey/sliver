@@ -1,6 +1,7 @@
 package cppbuild
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -97,6 +98,14 @@ func catalog(opts Options) []targetEntry {
 			args: []string{"-G", "Ninja", toolchainFile(opts, "linux-mingw-w64.cmake"),
 				"-DSLIVER_TARGET_ARCH=amd64"}, ext: ".exe",
 			note: "minimal dependency (apt install mingw-w64), MinGW ABI"},
+		{goos: "windows", goarch: "386", hostOS: "linux", toolchain: "mingw",
+			args: []string{"-G", "Ninja", toolchainFile(opts, "linux-mingw-w64.cmake"),
+				"-DSLIVER_TARGET_ARCH=x86"}, ext: ".exe",
+			note: "32-bit PE from a Linux host; needs i686-w64-mingw32-gcc"},
+		{goos: "windows", goarch: "arm64", hostOS: "linux", toolchain: "mingw",
+			args: []string{"-G", "Ninja", toolchainFile(opts, "linux-mingw-w64.cmake"),
+				"-DSLIVER_TARGET_ARCH=arm64"}, ext: ".exe",
+			note: "arm64 PE via MinGW (MSVC ABI arm64 cross does not exist); needs aarch64-w64-mingw32-gcc"},
 		{goos: "windows", goarch: "amd64", hostOS: "linux", toolchain: "clang-cl-xwin",
 			args: []string{"-G", "Ninja", toolchainFile(opts, "linux-clang-cl-xwin.cmake"),
 				"-DSLIVER_TARGET_ARCH=amd64"}, ext: ".exe",
@@ -107,6 +116,9 @@ func catalog(opts Options) []targetEntry {
 		{goos: "linux", goarch: "amd64", hostOS: "linux", toolchain: "clang",
 			args: []string{"-G", "Ninja", "-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++"}, ext: "",
 			note: "native build with clang"},
+		{goos: "linux", goarch: "amd64", hostOS: "linux", toolchain: "musl-gcc",
+			args: []string{"-G", "Ninja", "-DCMAKE_C_COMPILER=musl-gcc", "-DSLIVER_TGT_LIBC=musl"}, ext: "",
+			note: "musl static build: smallest artifact, no glibc dependency"},
 		{goos: "linux", goarch: "arm64", hostOS: "linux", toolchain: "aarch64-gcc",
 			args: []string{"-G", "Ninja", toolchainFile(opts, "linux-aarch64-cross.cmake")}, ext: "",
 			note: "aarch64 cross; run tests under qemu if installed"},
@@ -283,4 +295,30 @@ func generatorOf(args []string) string {
 		}
 	}
 	return ""
+}
+
+// TargetsJSON is the target table as JSON: same facts as TargetsText, for scripts.
+func TargetsJSON() string {
+	rep := ProbeHost()
+	type row struct {
+		Target    string `json:"target"`
+		Buildable bool   `json:"buildable"`
+		Toolchain string `json:"toolchain,omitempty"`
+		Detail    string `json:"detail,omitempty"`
+	}
+	out := struct {
+		Version string `json:"version"`
+		Host    string `json:"host"`
+		Arch    string `json:"arch"`
+		Targets []row  `json:"targets"`
+	}{Version: "1", Host: rep.HostOS, Arch: rep.HostArch}
+	for _, t := range SupportedTargets(rep) {
+		out.Targets = append(out.Targets, row{Target: t.GOOS + "/" + t.GOARCH, Buildable: t.Available,
+			Toolchain: t.Toolchain, Detail: t.Detail})
+	}
+	raw, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return "{\"error\":\"" + err.Error() + "\"}"
+	}
+	return string(raw) + "\n"
 }

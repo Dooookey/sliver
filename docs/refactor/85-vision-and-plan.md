@@ -78,13 +78,13 @@
 | 失败三件套（S4） | ✅ 失败输出含阶段、构建树、日志绝对路径；日志**确实写入**（测试断言可读且非空） |
 | 语义修正（原 `84` N0） | ✅ 输出 `build : Release (runtime log ON)` + 提示；新增 `--build-type=debug`；`/DEBUG:NONE` 不再施加于 Debug |
 
-### V3 · 默认与脚本化（1 天）
+### V3 · 默认与脚本化（1 天）— ✅ 已完成
 
 | 内容 | 验收 |
 |---|---|
-| 工具链默认值记忆（S6） | 设一次 `SLIVER_CPP_DEFAULT_TOOLCHAIN=zig` 后，控制台显示"默认（来自环境变量）" |
-| `--json`（S7） | `--doctor --json` 输出可被 `jq` 解析；键名稳定并有版本字段 |
-| 覆盖矩阵补齐（原 `84` N1） | musl 行、`windows/386` 行、arm64 拒绝文案统一（目录表 11 → 13 行） |
+| 工具链默认值记忆（S6） | ✅ `— default from SLIVER_CPP_DEFAULT_TOOLCHAIN`；测试断言 flag 优先于 env |
+| `--json`（S7） | ✅ `version/host/arch/checks/targets` 五个键；`TestDoctorJSONIsParseable` 解析断言 |
+| 覆盖矩阵补齐（原 `84` N1） | ✅ 目录表 11 → **14** 行：musl、windows/386（MinGW i686）、windows/arm64（MinGW aarch64）；musl 与 mingw-x86 已实测产出 |
 
 ### V4 · 可复现与溯源（1 天）
 

@@ -23,9 +23,13 @@
 | Windows | **linux/amd64** | zig | ELF x86-64 |
 | Windows | **linux/arm64** | zig | ELF aarch64 |
 | Linux | windows/amd64 | MinGW → clang-cl + xwin | PE32+（MinGW / MSVC ABI） |
+| Linux | windows/386 | MinGW（i686） | PE32 |
+| Linux | windows/arm64 | MinGW（aarch64） | PE32+（需 `aarch64-w64-mingw32-gcc`） |
 | Linux | linux/amd64 | gcc → clang（可选 musl） | ELF x86-64 |
 | Linux | linux/arm64 | aarch64-gcc → zig | ELF aarch64 |
-| 任意 | windows/arm64（**交叉**） | — | **不可行**：微软不发布 arm64 MSVC 库，xwin 也不分发 → 用 Windows 主机 |
+| Linux | linux/amd64 | **musl-gcc** | ELF 静态（无 glibc 依赖，体积约一半） |
+| 任意 | windows/arm64（**MSVC ABI** 交叉） | — | **不可行**：微软不发布 arm64 MSVC 库，xwin 也不分发 |
+| Linux | windows/arm64（**MinGW**） | aarch64-w64-mingw32-gcc | **可行**——只要装了该交叉编译器（本机 WSL 未装，Windows 侧有） |
 
 实测产物大小（供判断是否拿到预期二进制）：
 
@@ -242,6 +246,35 @@ sliver > generate-cpp --build-type=debug --mtls 127.0.0.1:8888
 ```
 
 Debug 产物保留调试信息（`/DEBUG:NONE` 不再施加于 Debug 配置），因此体积明显更大。
+
+## 3.8 默认工具链、JSON 输出
+
+**记住一个默认工具链**（不用每次带 `--toolchain`）：
+
+```powershell
+$env:SLIVER_CPP_DEFAULT_TOOLCHAIN = "zig"
+```
+
+控制台会区分三种来源：
+
+```
+toolchain : zig (D:\dev\CMake\zig\zig.exe) — automatic
+toolchain : zig (D:\dev\CMake\zig\zig.exe) — default from SLIVER_CPP_DEFAULT_TOOLCHAIN
+toolchain : zig (D:\dev\CMake\zig\zig.exe) — forced by --toolchain
+```
+
+**`--json`**：`--doctor` / `--list-targets` 的结构化输出，键名稳定（`version`/`host`/`arch`/`checks`/`targets`）：
+
+```powershell
+sliver > generate-cpp --doctor --json
+{
+  "version": "1",
+  "host": "windows",
+  "arch": "amd64",
+  "checks": [{"name":"cmake","state":"PASS","detail":"..."}],
+  "targets": [{"target":"linux/amd64","buildable":true,"toolchain":"zig"}]
+}
+```
 
 ## 4. 构建发生在哪、什么时候清理
 
