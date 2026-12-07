@@ -60,7 +60,7 @@ const (
 	// MaxDebugImplantSizeBytes is the ceiling for a build that keeps symbols; the release ceiling would
 	// reject the artifact the operator explicitly asked for.
 	MaxDebugImplantSizeBytes = 32 << 20
-	// TargetImplantSizeBytes is the "KB 缁? goal: builds above it are logged as
+	// TargetImplantSizeBytes is the "keep it small" goal: builds above it are logged as
 	// warnings so size regressions are visible in the server console and in CI.
 	TargetImplantSizeBytes = 512 << 10
 
@@ -127,7 +127,7 @@ func (a Artifact) StageSummary() string {
 	for _, st := range a.Stages {
 		parts = append(parts, fmt.Sprintf("%s %s", st.Name, st.Duration.Round(time.Millisecond)))
 	}
-	return strings.Join(parts, " 路 ")
+	return strings.Join(parts, " | ")
 }
 
 // stageClock records the phases of one build.
@@ -254,7 +254,7 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 		"-DCMAKE_BUILD_TYPE=" + opts.BuildType,
 		"-DSLIVER_CONFIG_JSON=" + cfgJSON,
 		"-DIMPLANT_FORMAT=" + string(format),
-		"-DIMPLANT_DEBUG_LOG=" + boolFlag(config.Debug),
+		"-DIMPLANT_DEBUG_LOG=" + boolFlag(config.Debug || opts.BuildType == "Debug"),
 		// A Debug configuration that strips its symbols is a contradiction, and it is what the field artifact
 		// was: 2.4 MiB, "Debug (runtime log OFF)", yet `file` reported it stripped, so a SIGILL gave a
 		// backtrace of addresses and nothing else.

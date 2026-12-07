@@ -27,7 +27,8 @@ func TestDebugLinuxArtifactRuns(t *testing.T) {
 	config.GOOS = "linux"
 	config.GOARCH = "amd64"
 	config.Extension = ""
-	config.Debug = true
+	// Deliberately NOT setting config.Debug: this exercises the rule that a Debug build type enables the runtime log by itself.
+	config.Debug = false
 	// Match the field report as closely as possible: an mTLS peer address that nothing is listening on. The
 	// crash happened after configuration validation, on the way to the first connection, so a config that
 	// fails validation early (the helper's default leaves max_connection_errors at zero) would never reach it.

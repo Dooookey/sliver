@@ -282,7 +282,7 @@ func clangCLDirs() []string {
 	return dirs
 }
 
-// msvcToolsetDir returns the newest MSVC toolset root (…/VC/Tools/MSVC/<ver>), or "".
+// msvcToolsetDir returns the newest MSVC toolset root (.../VC/Tools/MSVC/<ver>), or "".
 func msvcToolsetDir() string {
 	vs := vswherePath()
 	if _, err := os.Stat(vs); err != nil {

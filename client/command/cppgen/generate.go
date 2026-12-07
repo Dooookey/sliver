@@ -60,8 +60,10 @@ func GenerateCppCmd(cmd *cobra.Command, con *console.SliverClient, args []string
 	if buildType == "" {
 		buildType = "release"
 	}
+	// The server enables the runtime log for a Debug build as well, so the line has to say the same thing the
+	// artifact will actually do - reporting OFF while the binary logs would be worse than no line at all.
 	logState := "runtime log OFF"
-	if config.Debug {
+	if config.Debug || strings.EqualFold(buildType, "debug") {
 		logState = "runtime log ON"
 	}
 	con.PrintInfof("  build     : %s (%s)\n", strings.Title(buildType), logState)
