@@ -555,6 +555,9 @@ message GenerateReq {
   // DryRun resolves the target and the toolchain and reports what *would* happen, without creating a
   // build tree or compiling anything.
   bool DryRun = 7;
+  // BuildType selects the CMake configuration: Release (default) or Debug. --debug sets the runtime log
+  // without changing this, because a Debug build is a different artifact, not a louder one.
+  string BuildType = 8;
 }
 
 message GenerateStageReq {
@@ -582,6 +585,9 @@ message Generate {
   int64 BuildSizeBytes = 7;
   string BuildSHA256 = 8;
   int64 BuildDurationMs = 9;
+  // Per-stage timing, e.g. "configure 3.1s · build 12.4s · collect 12ms". A slow build should say where the
+  // time went, and a failed one should say which phase broke.
+  string BuildStages = 10;
 }
 
 message GenerateSpoofMetadataReq {

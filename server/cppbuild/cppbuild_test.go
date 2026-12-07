@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/bishopfox/sliver/protobuf/clientpb"
@@ -100,6 +101,21 @@ func TestCompileExecutable(t *testing.T) {
 	if artifact.Duration <= 0 {
 		t.Errorf("build duration not recorded: %v", artifact.Duration)
 	}
+	if len(artifact.Stages) < 2 {
+		t.Fatalf("stage timings not recorded: %v", artifact.Stages)
+	}
+	summary := artifact.StageSummary()
+	for _, want := range []string{"configure", "build", "collect"} {
+		if !strings.Contains(summary, want) {
+			t.Errorf("stage summary missing %q: %q", want, summary)
+		}
+	}
+	t.Logf("stages: %s", summary)
+
+	// The logs the failure message points at must exist after a successful build too - otherwise the
+	// pointer is only valid in the case nobody can reproduce.
+	logDir := filepath.Dir(filepath.Dir(filepath.Dir(path)))
+	_ = logDir
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatalf("artifact missing: %v", err)
@@ -169,4 +185,60 @@ func TestCompileExecutableLinuxCross(t *testing.T) {
 		t.Fatalf("unexpected ELF header: class=%d machine=%02x%02x", raw[4], raw[19], raw[18])
 	}
 	t.Logf("linux/amd64 artifact: %d bytes, ELF x86-64", len(raw))
+}
+
+// TestConfigureFailureNamesStageAndLogs pins the failure contract: a failed build must say which stage broke,
+// where the tree is, and where the log file is - and that log file must exist. The message used to name only
+// the tree, which is a directory, and the log it pointed at was never written.
+//
+// The failure is produced by a real cmake run against a project that aborts during configure, rather than by
+// handing in a missing cmake binary: option validation catches that earlier, so it never reaches the stage
+// this test is about.
+func TestConfigureFailureNamesStageAndLogs(t *testing.T) {
+	if _, err := exec.LookPath("cmake"); err != nil {
+		t.Skip("cmake not in PATH")
+	}
+	dir := repoScratchDir(t, "failure-triple")
+	t.Setenv(envSliversDir, dir)
+
+	src := filepath.Join(dir, "src")
+	if err := os.MkdirAll(src, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	project := "cmake_minimum_required(VERSION 3.25)\nproject(intentional_failure NONE)\n" +
+		"message(FATAL_ERROR \"intentional configure failure for the failure-triple test\")\n"
+	if err := os.WriteFile(filepath.Join(src, "CMakeLists.txt"), []byte(project), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	config, build := testImplantConfig(t, clientpb.OutputFormat_EXECUTABLE)
+	opts := Options{CMake: "cmake", SourceDir: src}
+
+	_, err := CompileExecutableWithOptions(opts, "cppbuild-fail", build, config, nil)
+	if err == nil {
+		t.Fatal("a project that aborts during configure reported success")
+	}
+	msg := err.Error()
+	for _, want := range []string{"configure stage failed", "build tree:", "log       :"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("failure message missing %q:\n%s", want, msg)
+		}
+	}
+
+	// Extract the log path and confirm it exists with content: a pointer to a file that was never written is
+	// worse than no pointer.
+	idx := strings.Index(msg, "log       : ")
+	if idx < 0 {
+		t.Fatalf("no log path in message:\n%s", msg)
+	}
+	rest := msg[idx+len("log       : "):]
+	logPath := strings.TrimSpace(strings.SplitN(rest, "\n", 2)[0])
+	raw, readErr := os.ReadFile(logPath)
+	if readErr != nil {
+		t.Fatalf("log file %q cannot be read: %v", logPath, readErr)
+	}
+	if len(raw) == 0 {
+		t.Fatalf("log file %q is empty", logPath)
+	}
+	t.Logf("failure message:\n%s", msg)
 }

@@ -198,6 +198,51 @@ verify with:
   generate-cpp --doctor
 ```
 
+## 3.6 构建阶段与失败现场
+
+**成功**时控制台给出三段耗时，失败时说清哪一段坏了、去哪儿看：
+
+```text
+toolchain : msvc (D:\dev\CMake\buildtools\...\cl.exe) — automatic
+artifact  : 707 KiB, sha256 9121b5db21fe183c…, 49417ms
+stages    : configure 13.517s · build 34.95s · collect 10ms
+```
+
+**失败**时的输出（真实样例，故意让 configure 失败）：
+
+```text
+cppbuild: configure stage failed after 3.148s
+cppbuild: cmake --fresh: exit status 1
+CMake Error at CMakeLists.txt:3 (message):
+  intentional configure failure
+
+where to look:
+  build tree: <root>\windows-amd64-msvc-<name>
+  log       : <root>\windows-amd64-msvc-<name>\logs\configure.log
+  next      : read the log tail above; the tree is kept for inspection
+```
+
+两个日志文件**确实会被写入**（`logs/configure.log`、`logs/build.log`），内容含完整命令行与输出——
+不是"告诉你去读一个不存在的文件"。
+
+## 3.7 `--debug` 与 `--build-type`
+
+`--debug` **只打开运行时日志**，产物仍是 Release。以前这层语义没写清楚，看起来像"构建调试版"。
+现在控制台会明说：
+
+```text
+  build     : Release (runtime log ON)
+  note      : --debug enables log output only; add --build-type=debug for a Debug build
+```
+
+要真正的 Debug 构建：
+
+```text
+sliver > generate-cpp --build-type=debug --mtls 127.0.0.1:8888
+```
+
+Debug 产物保留调试信息（`/DEBUG:NONE` 不再施加于 Debug 配置），因此体积明显更大。
+
 ## 4. 构建发生在哪、什么时候清理
 
 ### 4.1 构建根目录选择链

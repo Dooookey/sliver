@@ -98,11 +98,59 @@ type Artifact struct {
 	Size          int64
 	SHA256        string
 	Duration      time.Duration
+	Stages        []Stage
 }
+
+// Stage is one phase of a build with how long it took.
+//
+// The console used to show a spinner and then either "done" or an error. With stages, a slow build says
+// where the time went and a failed build says which phase broke - which is the difference between "it does
+// not work" and "configure failed in 3s, the compiler is fine".
+type Stage struct {
+	Name     string
+	Duration time.Duration
+}
+
+// StageSummary renders the stages for a console line.
+func (a Artifact) StageSummary() string {
+	parts := make([]string, 0, len(a.Stages))
+	for _, st := range a.Stages {
+		parts = append(parts, fmt.Sprintf("%s %s", st.Name, st.Duration.Round(time.Millisecond)))
+	}
+	return strings.Join(parts, " · ")
+}
+
+// stageClock records the phases of one build.
+type stageClock struct {
+	stages []Stage
+	start  time.Time
+}
+
+func newStageClock() *stageClock { return &stageClock{start: time.Now()} }
+
+// mark closes the current stage and starts the next one.
+func (c *stageClock) mark(name string) {
+	now := time.Now()
+	c.stages = append(c.stages, Stage{Name: name, Duration: now.Sub(c.start)})
+	c.start = now
+}
+
+// current returns how long the open stage has been running, for error messages.
+func (c *stageClock) current() time.Duration { return time.Since(c.start) }
 
 // CompileExecutable mirrors generate.SliverExecutable.
 func CompileExecutable(name string, build *clientpb.ImplantBuild, config *clientpb.ImplantConfig, httpC2 *clientpb.HTTPC2ImplantConfig) (Artifact, error) {
 	return compile(FormatExe, Options{}, name, build, config, httpC2)
+}
+
+// CompileExecutableWithOptions is CompileExecutable with a caller-supplied configuration (build type).
+func CompileExecutableWithOptions(opts Options, name string, build *clientpb.ImplantBuild, config *clientpb.ImplantConfig, httpC2 *clientpb.HTTPC2ImplantConfig) (Artifact, error) {
+	return compile(FormatExe, opts, name, build, config, httpC2)
+}
+
+// CompileSharedLibraryWithOptions is CompileSharedLibrary with a caller-supplied configuration.
+func CompileSharedLibraryWithOptions(opts Options, name string, build *clientpb.ImplantBuild, config *clientpb.ImplantConfig, httpC2 *clientpb.HTTPC2ImplantConfig) (Artifact, error) {
+	return compile(FormatShared, opts, name, build, config, httpC2)
 }
 
 // CompileSharedLibrary mirrors generate.SliverSharedLibrary.
@@ -122,6 +170,7 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 		return Artifact{}, errors.New("cppbuild: nil implant config or build")
 	}
 	started := time.Now()
+	clock := newStageClock()
 	opts = opts.withDefaults()
 	if err := opts.validate(); err != nil {
 		return Artifact{}, err
@@ -198,18 +247,20 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 	configureArgs = append(configureArgs, tgt.configureArgs...)
 
 	configureArgs = append(configureArgs, toolEnv.ExtraArgs...)
-	if err := runCMake(opts.CMake, cmakeDir, opts.SourceDir, work.tmp, toolEnv.PathDirs, configureArgs); err != nil {
-		// Say where the wreckage is. The cmake tail alone tells the operator what failed but not where to
-		// look next, and the tree is kept on failure precisely so it can be read.
-		return Artifact{}, fmt.Errorf("%w\nbuild tree kept for inspection: %s", err, work.root)
+	configureLog := filepath.Join(work.logs, "configure.log")
+	if err := runCMake(opts.CMake, cmakeDir, opts.SourceDir, work.tmp, toolEnv.PathDirs, configureLog, configureArgs); err != nil {
+		return Artifact{}, buildFailure("configure", clock.current(), work, configureLog, err)
 	}
+	clock.mark("configure")
 	buildArgs := []string{"--build", cmakeDir, "--config", opts.BuildType}
 	if opts.Jobs > 0 {
 		buildArgs = append(buildArgs, "--parallel", fmt.Sprintf("%d", opts.Jobs))
 	}
-	if err := runCMake(opts.CMake, cmakeDir, opts.SourceDir, work.tmp, toolEnv.PathDirs, buildArgs); err != nil {
-		return Artifact{}, err
+	buildLog := filepath.Join(work.logs, "build.log")
+	if err := runCMake(opts.CMake, cmakeDir, opts.SourceDir, work.tmp, toolEnv.PathDirs, buildLog, buildArgs); err != nil {
+		return Artifact{}, buildFailure("build", clock.current(), work, buildLog, err)
 	}
+	clock.mark("build")
 
 	src, err := locateArtifact(cmakeDir, tgt)
 	if err != nil {
@@ -231,6 +282,7 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 	if err := os.WriteFile(placeholder, []byte{}, 0600); err != nil {
 		return Artifact{}, fmt.Errorf("cppbuild: write placeholder bin: %w", err)
 	}
+	clock.mark("collect")
 	cppLog.Infof("C++ implant placeholder asset: %s", placeholder)
 
 	info := Artifact{
@@ -239,6 +291,7 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 		ToolchainPath: toolEnv.ToolchainPath,
 		Forced:        strings.TrimSpace(opts.Toolchain) != "",
 		Duration:      time.Since(started),
+		Stages:        clock.stages,
 	}
 	if st, err := os.Stat(fPath); err == nil {
 		info.Size = st.Size()
@@ -367,7 +420,7 @@ func cmakeTempDir(sourceDir, buildDir string) string {
 // The preferred order matters: the build tree lives somewhere the caller proved writable (buildroot.go),
 // so it is the first choice. cmakeTempDir falls back to the source tree and then the system temp for
 // the case where dir is not one of our work trees.
-func runCMake(cmakeBin, dir, sourceDir, workTmp string, extraPath []string, args []string) error {
+func runCMake(cmakeBin, dir, sourceDir, workTmp string, extraPath []string, logPath string, args []string) error {
 	cmd := exec.Command(cmakeBin, args...)
 	cmd.Dir = dir
 	tmp := workTmp
@@ -399,11 +452,19 @@ func runCMake(cmakeBin, dir, sourceDir, workTmp string, extraPath []string, args
 		extraEnv = append(extraEnv, "PATH="+strings.Join(append(extraPath, os.Getenv("PATH")), string(os.PathListSeparator)))
 	}
 	cmd.Env = append(os.Environ(), extraEnv...)
-	return runCMakeCmd(cmakeBin, dir, args, cmd)
+	return runCMakeCmd(cmakeBin, dir, args, logPath, cmd)
 }
 
-func runCMakeCmd(cmakeBin, dir string, args []string, cmd *exec.Cmd) error {
+func runCMakeCmd(cmakeBin, dir string, args []string, logPath string, cmd *exec.Cmd) error {
 	out, err := cmd.CombinedOutput()
+	// Persist the full output. Until now it only existed in memory and in the server log, so the failure
+	// message could say "the tree is kept" without naming anything an operator could actually open.
+	if logPath != "" {
+		header := fmt.Sprintf("$ %s %s\n# dir: %s\n\n", cmakeBin, strings.Join(args, " "), dir)
+		if werr := os.WriteFile(logPath, append([]byte(header), out...), 0o600); werr != nil {
+			cppLog.Warnf("could not write %s: %v", logPath, werr)
+		}
+	}
 	if os.Getenv("SLIVER_CPP_VERBOSE") == "1" {
 		// Debug aid: mirror cmake output to stderr (tests, CI, local debugging).
 		_, _ = os.Stderr.Write(out)
@@ -506,4 +567,11 @@ func Plan(goos, goarch, format string, opts Options) (string, error) {
 	fmt.Fprintf(&b, "  artifact  : <name>%s under %s\n", tgt.extension(&clientpb.ImplantConfig{}), sliversDir())
 	b.WriteString("  note      : nothing was written; run without --dry-run to build\n")
 	return b.String(), nil
+}
+
+// buildFailure assembles the three things an operator needs after a failed phase: which phase, where the
+// tree is, and which file to open. The old message named only the tree, which is a directory, not an answer.
+func buildFailure(stage string, elapsed time.Duration, work workPaths, logPath string, err error) error {
+	return fmt.Errorf("cppbuild: %s stage failed after %s\n%w\n\nwhere to look:\n  build tree: %s\n  log       : %s\n  next      : read the log tail above; the tree is kept for inspection (remove it when done)\n",
+		stage, elapsed.Round(time.Millisecond), err, work.root, logPath)
 }

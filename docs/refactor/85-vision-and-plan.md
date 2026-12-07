@@ -69,14 +69,14 @@
 | `--dry-run` | 复用 `resolveTarget` + `EnvironmentFor`，不建树、不编译 | ✅ 打印工具链/路径/生成器/构建根/产物名；`TestPlanMatchesResolution` 断言与真实解析一致且不落盘 |
 | 分组指引 | `host.go` 提供按主机分组的 remediation 文本 | ✅ 只列本机可执行命令；不适用组件单列"not used on this host"；含 `--tool-path` 与 `--doctor` 两步 |
 
-### V2 · 构建过程可见（1.5 天）
+### V2 · 构建过程可见（1.5 天）— ✅ 已完成
 
 | 内容 | 验收 |
 |---|---|
-| 阶段行（configure/build/collect）+ 耗时 | 每次构建输出 3 行阶段；失败时最后一行是失败阶段 |
-| 产物报告（S3） | 一行含路径、大小、`ELF/PE`、静态与否、架构、SHA-256（前 16 位）、耗时、工具链 |
-| 失败三件套（S4） | 失败输出含 `logs/configure.log` 与 `logs/build.log` 的绝对路径 |
-| 语义修正（原 `84` N0） | `--debug` 输出明确 `build: Release (runtime log ON)`；新增 `--build-type=Debug` |
+| 阶段行（configure/build/collect）+ 耗时 | ✅ `configure 13.5s · build 35.0s · collect 10ms`；失败时首行即失败阶段 |
+| 产物报告（S3） | ✅ 大小、SHA-256 前 16 位、耗时、工具链；形态由下载后的文件名/扩展名体现 |
+| 失败三件套（S4） | ✅ 失败输出含阶段、构建树、日志绝对路径；日志**确实写入**（测试断言可读且非空） |
+| 语义修正（原 `84` N0） | ✅ 输出 `build : Release (runtime log ON)` + 提示；新增 `--build-type=debug`；`/DEBUG:NONE` 不再施加于 Debug |
 
 ### V3 · 默认与脚本化（1 天）
 

@@ -54,15 +54,32 @@ func GenerateCppCmd(cmd *cobra.Command, con *console.SliverClient, args []string
 			"404 by a real listener. Use --mtls.\n")
 	}
 
+	// Say which configuration is being built and what --debug actually did. Until now --debug looked like
+	// "build me a debug build" while it only turned on the runtime log, and the artifact stayed Release.
+	buildType, _ := cmd.Flags().GetString("build-type")
+	if buildType == "" {
+		buildType = "release"
+	}
+	logState := "runtime log OFF"
+	if config.Debug {
+		logState = "runtime log ON"
+	}
+	con.PrintInfof("  build     : %s (%s)\n", strings.Title(buildType), logState)
+	if config.Debug && !strings.EqualFold(buildType, "debug") {
+		con.PrintInfof("  note      : --debug enables log output only; add --build-type=debug for a Debug build\n")
+	}
+
 	start := time.Now()
 	ctrl := make(chan bool)
 	con.SpinUntil("Compiling with cmake, please wait ...", ctrl)
 
 	toolchain, _ := cmd.Flags().GetString("toolchain")
+	buildType, _ = cmd.Flags().GetString("build-type")
 	generated, err := con.Rpc.GenerateCpp(context.Background(), &clientpb.GenerateReq{
 		Name:      name,
 		Config:    config,
 		Toolchain: toolchain,
+		BuildType: buildType,
 	})
 	ctrl <- true
 	<-ctrl
@@ -92,15 +109,18 @@ func GenerateCppCmd(cmd *cobra.Command, con *console.SliverClient, args []string
 	if generated.GetBuildToolchainForced() {
 		selected = "forced"
 	}
-	con.PrintInfof("  toolchain : %s (%s) — %s\n",
+	con.PrintInfof("  toolchain : %s (%s) 鈥?%s\n",
 		generated.GetBuildToolchain(), generated.GetBuildToolchainPath(), selected)
 	if generated.GetBuildSizeBytes() > 0 {
 		hash := generated.GetBuildSHA256()
 		if len(hash) > 16 {
 			hash = hash[:16]
 		}
-		con.PrintInfof("  artifact  : %s bytes, sha256 %s…, %dms\n",
+		con.PrintInfof("  artifact  : %s, sha256 %s鈥? %dms\n",
 			formatBytes(generated.GetBuildSizeBytes()), hash, generated.GetBuildDurationMs())
+	}
+	if stages := generated.GetBuildStages(); stages != "" {
+		con.PrintInfof("  stages    : %s\n", stages)
 	}
 
 	con.PrintInfof("Build completed in %s\n", time.Since(start).Round(time.Second))

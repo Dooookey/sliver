@@ -74,6 +74,7 @@ func Commands(con *console.SliverClient) []*cobra.Command {
 		f.String("toolchain", "", "force a toolchain by name instead of picking the best available")
 		f.String("tool-path", "", "add a directory to search for build tools (persists; searches subdirectories)")
 		f.Bool("dry-run", false, "resolve the target and toolchain and show the plan without building")
+		f.String("build-type", "release", "cmake configuration: release | debug (a debug build is a different artifact)")
 	})
 	cppImplantFlags(generateCppCmd)
 

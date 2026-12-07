@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	consts "github.com/bishopfox/sliver/client/constants"
 	"github.com/bishopfox/sliver/protobuf/clientpb"
@@ -116,11 +117,22 @@ func (rpc *Server) GenerateCpp(ctx context.Context, req *clientpb.GenerateReq) (
 		fPath    string
 		artifact cppbuild.Artifact
 	)
+	// BuildType selects the CMake configuration. An unknown value is not silently corrected: the operator
+	// asked for something specific and should hear that it is not a thing.
+	buildOpts := cppbuild.Options{}
+	switch strings.ToLower(req.BuildType) {
+	case "", "release":
+	case "debug":
+		buildOpts.BuildType = "Debug"
+	default:
+		return nil, status.Errorf(codes.InvalidArgument, "unknown build type %q (release | debug)", req.BuildType)
+	}
+
 	switch req.Config.Format {
 	case clientpb.OutputFormat_SERVICE, clientpb.OutputFormat_EXECUTABLE:
-		artifact, err = cppbuild.CompileExecutable(name, build, config, httpC2Config.ImplantConfig)
+		artifact, err = cppbuild.CompileExecutableWithOptions(buildOpts, name, build, config, httpC2Config.ImplantConfig)
 	case clientpb.OutputFormat_SHARED_LIB:
-		artifact, err = cppbuild.CompileSharedLibrary(name, build, config, httpC2Config.ImplantConfig)
+		artifact, err = cppbuild.CompileSharedLibraryWithOptions(buildOpts, name, build, config, httpC2Config.ImplantConfig)
 	case clientpb.OutputFormat_SHELLCODE:
 		artifact, err = cppbuild.CompileShellcode(name, build, config, httpC2Config.ImplantConfig)
 	case clientpb.OutputFormat_GO_ARCHIVE:
@@ -168,6 +180,7 @@ func (rpc *Server) GenerateCpp(ctx context.Context, req *clientpb.GenerateReq) (
 		BuildSizeBytes:       artifact.Size,
 		BuildSHA256:          artifact.SHA256,
 		BuildDurationMs:      artifact.Duration.Milliseconds(),
+		BuildStages:          artifact.StageSummary(),
 	}, nil
 }
 
