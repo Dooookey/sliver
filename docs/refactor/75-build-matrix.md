@@ -39,7 +39,7 @@
 | linux→windows/clang-cl+xwin | 927,232 |
 | windows/msvc-ninja | 1,183,744 |
 | windows/clang-cl | 943,104 |
-| windows→linux/zig | 2,510,744 |
+| windows→linux/zig（musl 静态，当前默认） | 605,864 |
 
 ---
 

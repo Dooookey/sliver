@@ -1,6 +1,7 @@
 # 66 · 命令验收文档（v0.29 W1）
 
 > 用途：照着这份文档逐条验收，不需要看代码。
+> 「示例测试命令」列可以直接粘进控制台；「通过标准」列是可观察的判据，全部满足才算通过。
 > 「断言」列 = harness 里是否有一条**会失败**的检查；`无` 表示目前没人验证过。
 
 ## 0. 怎么用
@@ -22,116 +23,116 @@
 
 ## 文件与目录
 
-| 客户端命令 | RPC (type) | Windows 预期 | Linux 预期 | 断言 |
+| 客户端命令 | RPC (type) | 示例测试命令 | 通过标准 | 断言 |
 |---|---|---|---|---|
-| `ls [path]` | `LS` (5) | 目录项：Name/Size/Mode/ModTime 非空 | 同左 | 有 |
-| `pwd` | `PWD` (12) | 返回当前工作目录绝对路径 | 同左 | 有 |
-| `cd <path>` | `CD` (11) | 返回 chdir 后的 cwd | 同左 | 有 |
-| `rm [-r] <path>` | `RM` (14) | 删除成功返回同一路径 | 同左 | 有 |
-| `mkdir <path>` | `MKDIR` (16) | 创建成功返回路径 | 同左 | 有 |
-| `cp <src> <dst>` | `CP` (127) | 异步：返回文件任务结果 | 同左 | 有 |
-| `mv <src> <dst>` | `MV` (98) | 异步：返回文件任务结果 | 同左 | 有 |
-| `chmod <mode> <path>` | `CHMOD` (109) | 异步：返回权限修改结果 | 同左 | 有 |
-| `chtimes <path>` | `CHTIMES` (113) | 异步：返回时间戳修改结果 | 同左 | 有 |
-| `chown <path>` | `CHOWN` (111) | 需特权；无权限时明确报错 | 需 root；否则明确报错 | 有 |
-| `download <path>` | `DOWNLOAD` (7) | 返回文件内容（按 MaxBytes/范围截断） | 同左 | 有 |
-| `upload <local> <remote>` | `UPLOAD` (9) | 写入目标路径并返回路径 | 同左 | 有 |
-| `grep <pattern> <path>` | `GREP` (129) | 命中行 + 行号 + 上下文 | 同左 | 有 |
+| `ls [path]` | `LS` (5) | `ls /tmp` | 列出条目；每项 Name 非空，Mode 有值；同一路径再跑一次结果稳定 | 有 |
+| `pwd` | `PWD` (12) | `pwd` | 输出绝对路径；`cd /tmp` 后 `pwd` 显示 /tmp | 有 |
+| `cd <path>` | `CD` (11) | `cd /tmp` | 返回 chdir 后的 cwd，且随后 `pwd` 与之一致；不存在的路径返回带标签错误 | 有 |
+| `rm [-r] <path>` | `RM` (14) | `mkdir /tmp/v66 && rm /tmp/v66` | 返回同一路径；删除后 `ls /tmp` 不再出现 | 有 |
+| `mkdir <path>` | `MKDIR` (16) | `mkdir /tmp/v66dir` | 返回路径且 `ls /tmp` 能看到；重复创建同名目录报错而不是假成功 | 有 |
+| `cp <src> <dst>` | `CP` (127) | `cp /tmp/a.txt /tmp/b.txt` | 返回任务结果；`ls` 能看到 b.txt 且内容与 a.txt 一致 | 有 |
+| `mv <src> <dst>` | `MV` (98) | `mv /tmp/b.txt /tmp/c.txt` | 返回任务结果；b.txt 消失、c.txt 存在 | 有 |
+| `chmod <mode> <path>` | `CHMOD` (109) | `chmod 600 /tmp/c.txt` | 返回结果；`ls -l` 权限位变为 600 | 有 |
+| `chtimes <path>` | `CHTIMES` (113) | `chtimes /tmp/c.txt` | 返回结果；mtime 被更新 | 有 |
+| `chown <path>` | `CHOWN` (111) | `chown root:root /tmp/c.txt` | 有权限时成功并返回；无权限时返回带标签错误（win32/errno），不静默成功 | 有 |
+| `download <path>` | `DOWNLOAD` (7) | `download /tmp/c.txt` | 返回文件字节，长度与源文件一致（受 MaxBytes 限制时截断并注明） | 有 |
+| `upload <local> <remote>` | `UPLOAD` (9) | `upload ./local.txt /tmp/up.txt` | 返回目标路径；`download /tmp/up.txt` 内容与本地一致 | 有 |
+| `grep <pattern> <path>` | `GREP` (129) | `grep root /etc/passwd` | 返回命中行与行号；不存在的模式返回空结果而非报错 | 有 |
 
 ## 进程
 
-| 客户端命令 | RPC (type) | Windows 预期 | Linux 预期 | 断言 |
+| 客户端命令 | RPC (type) | 示例测试命令 | 通过标准 | 断言 |
 |---|---|---|---|---|
-| `ps` | `PS` (18) | PID/PPID/Owner/CmdLine/Arch 均非空 | 同左（Owner 为用户名） | 有 |
-| `terminate <pid>` | `TERMINATE` (45) | 结束进程并返回 pid | 同左 | 有 |
-| `execute-children` | `EXECUTE_CHILDREN` (136) | 返回子进程列表 | 同左 | 有 |
-| `procdump <pid>` | `PROCESS_DUMP` (24) | 返回 minidump（magic MDMP） | **拒绝** | 有 |
+| `ps` | `PS` (18) | `ps` | PID/PPID/Owner/CmdLine/Arch 均非空；Arch 为 x86_64/arm64 之一 | 有 |
+| `terminate <pid>` | `TERMINATE` (45) | `terminate <ps 里的 pid>` | 目标进程消失；返回 pid；不存在的 pid 报错 | 有 |
+| `execute-children` | `EXECUTE_CHILDREN` (136) | `execute-children` | 返回子进程列表；父 pid 与当前植入体一致 | 有 |
+| `procdump <pid>` | `PROCESS_DUMP` (24) | `procdump <pid>` | 返回 minidump，前 4 字节为 MDMP（P2 PROCDUMP）；无权限时报错 | 有 |
 
 ## 执行
 
-| 客户端命令 | RPC (type) | Windows 预期 | Linux 预期 | 断言 |
+| 客户端命令 | RPC (type) | 示例测试命令 | 通过标准 | 断言 |
 |---|---|---|---|---|
-| `execute <path> [args]` | `EXECUTE` (44) | 异步：返回 stdout/stderr/pid/status | 同左 | 有 |
-| `execute -o <cmd>` | `EXECUTE_WINDOWS` (70) | Windows 专用执行路径 | 同左（同一实现） | 有 |
-| `shell` | `SHELL` (20) | 建立交互 shell 通道 | 同左 | 有 |
-| `（shell 内部）` | `SHELL_RESIZE` (135) | 调整窗口尺寸，无输出 | 同左 | 有 |
-| `execute -t / task` | `TASK` (2) | 按编码执行任务 | 同左 | 有 |
-| `ssh <host> <cmd>` | `SSH_COMMAND` (86) | 执行并返回输出 | 同左 | 有 |
-| `execute-assembly <file>` | `INVOKE_EXECUTE_ASSEMBLY` (34) | 子 PowerShell 加载；`--process` 拒绝 | 同上 | 有 |
-| `sideload <dll> <entry>` | `SIDELOAD` (38) | rundll32 加载；`--process-name` 拒绝 | **拒绝**：无加载器 | 有 |
-| `spawn-dll <dll>` | `SPAWN_DLL` (40) | 自加载；`--process` 拒绝 | **拒绝** | 有 |
+| `execute <path> [args]` | `EXECUTE` (44) | `execute -o /bin/echo hi` | 异步返回 stdout='hi'、status=0、pid>0 | 有 |
+| `execute -o <cmd>` | `EXECUTE_WINDOWS` (70) | `execute -o cmd.exe /c echo hi` | stdout 含 hi；ping 在长命令期间仍有应答（P2 EXECW 断言） | 有 |
+| `shell` | `SHELL` (20) | `shell` | 进入交互 shell；`whoami` 在同一条通道返回；`exit` 后回到控制台 | 有 |
+| `（shell 内部）` | `SHELL_RESIZE` (135) | `（shell 内）窗口缩放` | 无输出、通道不中断；随后的 shell 命令仍可用 | 有 |
+| `execute -t / task` | `TASK` (2) | `execute -t <b64>` | 空请求被拒（把 Pid 与 Data 都要求的错误原文打出来，P2 TASK） | 有 |
+| `ssh <host> <cmd>` | `SSH_COMMAND` (86) | `ssh user@host whoami` | 返回命令输出；连接失败给出错误（P2 SSH） | 有 |
+| `execute-assembly <file>` | `INVOKE_EXECUTE_ASSEMBLY` (34) | `execute-assembly ./asm.exe` | 空请求被拒；`--process` 报『not implemented』（P2 EXECASSEMBLY） | 有 |
+| `sideload <dll> <entry>` | `SIDELOAD` (38) | `sideload ./x.dll Entry` | 空请求被拒；`--process-name` 报未实现；正常时返回 loader 结果（P2 SIDELOAD） | 有 |
+| `spawn-dll <dll>` | `SPAWN_DLL` (40) | `spawn-dll ./x.dll` | 空 Data 被拒；远程注入被拒；本机加载失败时给出 loader 错误码（P2 SPAWN-DLL） | 有 |
 
 ## 令牌与提权
 
-| 客户端命令 | RPC (type) | Windows 预期 | Linux 预期 | 断言 |
+| 客户端命令 | RPC (type) | 示例测试命令 | 通过标准 | 断言 |
 |---|---|---|---|---|
-| `whoami` | `CURRENT_TOKEN_OWNER` (100) | 返回当前用户名/域名 | 返回 username/uid/gid | 有 |
-| `getprivs` | `GETPRIVS` (87) | 返回当前令牌特权列表 | 返回 euid/capabilities | 有 |
-| `make-token -u -d -p` | `MAKE_TOKEN` (64) | 创建令牌并返回 | **拒绝**：无令牌模型 | 有 |
-| `impersonate <token>` | `IMPERSONATE` (26) | 切换线程令牌 | **拒绝** | 有 |
-| `rev2self` | `REV_TO_SELF` (31) | 恢复自身令牌 | **拒绝** | 有 |
-| `getsystem` | `INVOKE_GETSYSTEM` (32) | 提权到 SYSTEM | **拒绝** | 有 |
-| `runas <user> <pass>` | `RUNAS` (28) | 以另一用户身份启动 | **拒绝** | 有 |
+| `whoami` | `CURRENT_TOKEN_OWNER` (100) | `whoami` | Windows：返回 user/domain；Linux：返回 username/uid/gid | 有 |
+| `getprivs` | `GETPRIVS` (87) | `getprivs` | Windows：令牌特权列表非空；Linux：返回 euid/capabilities | 有 |
+| `make-token -u -d -p` | `MAKE_TOKEN` (64) | `make-token -u user -d DOMAIN -p pass` | Windows：返回令牌；密码错报错。Linux：明确报不支持 | 有 |
+| `impersonate <token>` | `IMPERSONATE` (26) | `impersonate <make-token 返回的 token>` | `whoami` 变为目标用户；未知用户报错（P2 IMPERSONATE） | 有 |
+| `rev2self` | `REV_TO_SELF` (31) | `rev2self` | `whoami` 恢复为原用户；Linux 明确报不支持 | 有 |
+| `getsystem` | `INVOKE_GETSYSTEM` (32) | `getsystem` | Windows：`whoami` 变为 SYSTEM；权限不足时报错而非静默。Linux 不支持 | 有 |
+| `runas <user> <pass>` | `RUNAS` (28) | `runas user DOMAIN pass` | 空参数被拒并给出『Username and ProcessName are required』（P2 RUNAS） | 有 |
 
 ## 环境
 
-| 客户端命令 | RPC (type) | Windows 预期 | Linux 预期 | 断言 |
+| 客户端命令 | RPC (type) | 示例测试命令 | 通过标准 | 断言 |
 |---|---|---|---|---|
-| `env [name]` | `ENV` (66) | 带 name 只返回该变量；不带返回全部 | 同左 | 有 |
-| `setenv <k> <v>` | `SET_ENV` (68) | 设置后子进程可见 | 同左 | 有 |
-| `unsetenv <k>` | `UNSET_ENV` (85) | 取消后子进程不可见 | 同左 | 有 |
+| `env [name]` | `ENV` (66) | `env PATH` | 只返回 PATH 一行；`env` 返回全部且有 PATH | 有 |
+| `setenv <k> <v>` | `SET_ENV` (68) | `setenv SLIVER_V66 1` | 随后 `execute -o env` 的子进程能看到 SLIVER_V66=1 | 有 |
+| `unsetenv <k>` | `UNSET_ENV` (85) | `unsetenv SLIVER_V66` | 子进程看不到该变量 | 有 |
 
 ## 网络
 
-| 客户端命令 | RPC (type) | Windows 预期 | Linux 预期 | 断言 |
+| 客户端命令 | RPC (type) | 示例测试命令 | 通过标准 | 断言 |
 |---|---|---|---|---|
-| `ifconfig` | `IFCONFIG` (42) | 网卡：名称/地址/掩码/MTU | 同左 | 有 |
-| `netstat` | `NETSTAT` (49) | TCP 连接表：本地/远端/状态/pid | 同左（/proc/net/tcp） | 有 |
-| `portfwd add -r host:port` | `PORTFWD` (80) | 按 Host/Port/TunnelID 拨号并 relay | 同左 | 有 |
+| `ifconfig` | `IFCONFIG` (42) | `ifconfig` | 至少一块网卡，名称/地址/掩码/MTU 非空 | 有 |
+| `netstat` | `NETSTAT` (49) | `netstat` | 至少出现本机监听连接；字段含本地/远端/状态/pid | 有 |
+| `portfwd add -r host:port` | `PORTFWD` (80) | `portfwd add -r 127.0.0.1:8080` | 本地端口可连；隧道 ID 非空；`portfwd rm` 后端口关闭 | 有 |
 
 ## 服务
 
-| 客户端命令 | RPC (type) | Windows 预期 | Linux 预期 | 断言 |
+| 客户端命令 | RPC (type) | 示例测试命令 | 通过标准 | 断言 |
 |---|---|---|---|---|
-| `services` | `SERVICES` (130) | 服务列表 | systemd 服务列表 | 有 |
-| `service-detail <name>` | `SERVICE_DETAIL` (131) | 服务详情 | 同左 | 有 |
-| `start-service` | `START_SERVICE` (60) | 创建并启动服务 | 同左 | 有 |
-| `start-service-by-name <name>` | `START_SERVICE_BY_NAME` (132) | 启动已有服务 | 同左 | 有 |
-| `stop-service <name>` | `STOP_SERVICE` (62) | 停止服务 | **拒绝**（当前实现） | 有 |
-| `remove-service <name>` | `REMOVE_SERVICE` (63) | 删除服务 | 同左 | 有 |
+| `services` | `SERVICES` (130) | `services` | Windows：服务列表（Name/DisplayName/Status）；Linux：systemd 单元列表 | 有 |
+| `service-detail <name>` | `SERVICE_DETAIL` (131) | `service-detail <name>` | 返回该服务详情；不存在的服务报错 | 有 |
+| `start-service` | `START_SERVICE` (60) | `start-service -n V66 -b <path>` | 空参数被拒（P2 STARTSERVICE）；正常时服务状态为 running | 有 |
+| `start-service-by-name <name>` | `START_SERVICE_BY_NAME` (132) | `start-service-by-name <name>` | 服务状态变为 running；不存在的名字报错 | 有 |
+| `stop-service <name>` | `STOP_SERVICE` (62) | `stop-service <name>` | Windows：状态变为 stopped；Linux 当前实现明确拒绝 | 有 |
+| `remove-service <name>` | `REMOVE_SERVICE` (63) | `remove-service <name>` | 服务从 `services` 列表消失 | 有 |
 
 ## 注册表
 
-| 客户端命令 | RPC (type) | Windows 预期 | Linux 预期 | 断言 |
+| 客户端命令 | RPC (type) | 示例测试命令 | 通过标准 | 断言 |
 |---|---|---|---|---|
-| `registry read` | `REGISTRY_READ` (71) | 返回键值 | **拒绝**：无注册表 | 有 |
-| `registry write` | `REGISTRY_WRITE` (72) | 写入键值 | **拒绝** | 有 |
-| `registry create` | `REGISTRY_CREATE_KEY` (73) | 创建键 | **拒绝** | 有 |
-| `registry list-subkeys` | `REGISTRY_SUBKEYS_LIST` (88) | 子键列表 | **拒绝** | 有 |
-| `registry list-values` | `REGISTRY_LIST_VALUES` (89) | 值列表 | **拒绝** | 有 |
-| `registry delete` | `REGISTRY_DELETE_KEY` (97) | 删除键 | **拒绝** | 有 |
-| `registry read-hive` | `REGISTRY_READ_HIVE` (133) | 返回 hive 文件字节 | **拒绝** | 有 |
+| `registry read` | `REGISTRY_READ` (71) | `registry read -k HKLM\Software\X -v Y` | Windows：返回值内容；键值不存在时报错。Linux：明确不支持 | 有 |
+| `registry write` | `REGISTRY_WRITE` (72) | `registry write -k ... -v ... -d ...` | 写入后 read 能读回同样的值 | 有 |
+| `registry create` | `REGISTRY_CREATE_KEY` (73) | `registry create -k HKLM\Software\V66` | 创建的键出现在 list-subkeys | 有 |
+| `registry list-subkeys` | `REGISTRY_SUBKEYS_LIST` (88) | `registry list-subkeys -k HKLM\Software` | 返回子键名列表，含刚创建的 V66 | 有 |
+| `registry list-values` | `REGISTRY_LIST_VALUES` (89) | `registry list-values -k HKLM\Software\V66` | 返回值名列表，含刚写入的值 | 有 |
+| `registry delete` | `REGISTRY_DELETE_KEY` (97) | `registry delete -k HKLM\Software\V66` | 随后 list-subkeys 不再包含 V66 | 有 |
+| `registry read-hive` | `REGISTRY_READ_HIVE` (133) | `registry read-hive -k HKLM\SAM` | 返回 hive 字节（非空）；无权限时报错 | 有 |
 
 ## 扩展
 
-| 客户端命令 | RPC (type) | Windows 预期 | Linux 预期 | 断言 |
+| 客户端命令 | RPC (type) | 示例测试命令 | 通过标准 | 断言 |
 |---|---|---|---|---|
-| `extensions register` | `REGISTER_EXTENSION` (90) | OS 不匹配或 Init 非空则拒绝 | 同左 | 有 |
-| `extensions list` | `LIST_EXTENSIONS` (92) | 已注册模块名列表 | 同左 | 有 |
-| `extensions call` | `CALL_EXTENSION` (91) | 执行模块并返回输出 | 同左 | 有 |
+| `extensions register` | `REGISTER_EXTENSION` (90) | `extensions register ./mod.so` | OS 不匹配报『module declares OS ... but this implant runs on ...』（P2 REGEXT-OS） | 有 |
+| `extensions list` | `LIST_EXTENSIONS` (92) | `extensions list` | 返回已注册模块名列表（P2 EXTENSIONS） | 有 |
+| `extensions call` | `CALL_EXTENSION` (91) | `extensions call <name> <symbol>` | 返回模块输出；未知符号报错（P2 EXT-CALL） | 有 |
 
 ## 其它
 
-| 客户端命令 | RPC (type) | Windows 预期 | Linux 预期 | 断言 |
+| 客户端命令 | RPC (type) | 示例测试命令 | 通过标准 | 断言 |
 |---|---|---|---|---|
-| `mount` | `MOUNT` (134) | 挂载点列表 | 同左 | 有 |
-| `screenshot` | `SCREENSHOT` (47) | 返回 PNG 截图字节 | **拒绝**：无显示设备 | 有 |
-| `reconfigure` | `RECONFIGURE` (83) | 更新重连/beacon 间隔等 | 同左 | 有 |
-| `migrate -p <pid|name>` | `INVOKE_MIGRATE` (37) | 注入载荷；名字可解析 | **拒绝** | 有 |
-| `（服务端内部）` | `KILL_SESSION` (4) | 应答后植入体退出 | 同左 | 有 |
-| `memfiles list` | `MEMFILES_LIST` (115) | **拒绝**：未实现 | **拒绝** | 有 |
-| `memfiles add` | `MEMFILES_ADD` (116) | **拒绝**：未实现 | **拒绝** | 有 |
-| `memfiles rm` | `MEMFILES_RM` (118) | **拒绝**：未实现 | **拒绝** | 有 |
+| `mount` | `MOUNT` (134) | `mount` | 返回挂载点列表，至少含根分区 | 有 |
+| `screenshot` | `SCREENSHOT` (47) | `screenshot` | Windows：返回 PNG 字节（头部 89 50 4E 47）；Linux：明确报不支持 | 有 |
+| `reconfigure` | `RECONFIGURE` (83) | `reconfigure --reconnect 5s` | 返回新配置；植入体按新间隔重连 | 有 |
+| `migrate -p <pid|name>` | `INVOKE_MIGRATE` (37) | `migrate -p explorer.exe` | 名字解析成功；不存在的名字返回『no process named』（P2 MIGRATE-NAME） | 有 |
+| `（服务端内部）` | `KILL_SESSION` (4) | `kill` | 应答后植入体退出，会话从列表消失（peer 日志 KILL ok） | 有 |
+| `memfiles list` | `MEMFILES_LIST` (115) | `memfiles list` | 明确报不支持（当前实现），不返回空列表冒充成功 | 有 |
+| `memfiles add` | `MEMFILES_ADD` (116) | `memfiles add name data` | 明确报不支持 | 有 |
+| `memfiles rm` | `MEMFILES_RM` (118) | `memfiles rm name` | 明确报不支持 | 有 |
 
 ## 未列入上表的请求
 

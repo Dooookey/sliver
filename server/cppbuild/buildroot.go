@@ -254,32 +254,3 @@ func CheckDisk(dir string) error {
 	}
 	return nil
 }
-
-// treeReport summarises what accumulated under the build root, so a host that keeps failing builds
-// does not fill its disk silently.
-func treeReport(root string) string {
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return ""
-	}
-	var total int64
-	stale := 0
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		dir := filepath.Join(root, e.Name())
-		size := dirSize(dir)
-		total += size
-		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > 7*24*time.Hour {
-			stale++
-		}
-	}
-	if total == 0 {
-		return ""
-	}
-	return fmt.Sprintf("build root %s holds %d MiB in %d trees (%d older than a week); set %s=1 to keep failures, remove old trees to reclaim space",
-		root, total>>20, len(entries), stale, envKeepBuild)
-}
-
-var _ = runtime.GOOS

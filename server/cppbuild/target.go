@@ -2,7 +2,6 @@ package cppbuild
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -251,24 +250,6 @@ func locateArtifact(cmakeDir string, tgt target) (string, error) {
 	}
 	return "", fmt.Errorf("cppbuild: artifact not found under %s", cmakeDir)
 }
-
-// describeCatalog renders the table for logs and for the --list-targets output that W1b will expose.
-func describeCatalog(opts Options) string {
-	out := ""
-	for _, e := range catalog(opts) {
-		ok := "no"
-		if toolchainUsable(runtime.GOOS, e.goos, e.goarch, e.toolchain) {
-			ok = "yes"
-		}
-		out += fmt.Sprintf("%-8s %-8s %-8s %-14s %-4s %s\n",
-			e.hostOS, e.goos, e.goarch, e.toolchain, ok, e.note)
-	}
-	return out
-}
-
-// ensure os is used even when the build tags strip the probe helpers (keeps gofmt/vet honest about
-// imports during refactors of this file).
-var _ = os.Stat
 
 // TargetsText renders the target table for the client (--list-targets).
 func TargetsText() string {
