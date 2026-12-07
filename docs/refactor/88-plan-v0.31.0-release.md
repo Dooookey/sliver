@@ -217,3 +217,40 @@ go test ./server/generate/ -run Canary     -> ok
 4. 六项回归全部通过并记录；
 5. 双仓库 `v0.31.0` tag 推送并核对；
 6. `89-release-0.31.0.md` 写清：能力矩阵、实测证据、已知限制、升级注意。
+
+---
+
+## 7. T1 完成情况（矩阵报告）
+
+`verify-build-matrix.ps1` 现在会记录每个通道的**大小与 SHA-256**，并在每次运行后与**最新一份**报告比对：
+
+| 结论 | 含义 |
+|---|---|
+| `BASELINE` | 没有可比的上一次（首次运行，或上一份损坏） |
+| `SAME` | 同一通道、同一字节 |
+| `CHANGED` | 同一通道、字节不同——**只报告，不判失败**（工具链升级本来就会改变字节） |
+| `NEW` | 上一份里没有这个通道 |
+
+报告写入 `build/nightly/<时间戳>-matrix.json`，形状：
+
+```json
+{ "version": 1, "profile": "full", "generated_at": "...",
+  "results": [ { "channel": "lin->mingw-x64", "state": "PASS", "bytes": "1772544",
+                 "sha256": "f573dde0..." } ],
+  "comparison": [ { "channel": "lin->mingw-x64", "verdict": "SAME",
+                    "sha256": "...", "previous_sha256": "..." } ] }
+```
+
+`nightly.ps1` 在门禁之后、soak 之前跑 `-Profile full`，把结论折进日志行：
+
+```
+2026-12-07T22:30:00  PASS  gates=ok  matrix=[2 passed, 0 skipped, 0 changed, 0 failed]  soak=...  port=15050
+```
+
+`-SkipMatrix` 可跳过（约 15–20 分钟；没有 WSL 的主机也应该跳过）。
+
+**验证**：首次运行 `BASELINE` → 第二次 `SAME` → 人为篡改上一份报告里的哈希 →
+`CHANGED  12345 -> 886184 bytes`，且退出码仍为 0。
+
+**同时补的一处**：WSL 侧脚本原本只输出大小与 `file(1)` 一行，没有路径与摘要，导致 Windows 侧无从比对；
+现在每个通道都会打印 `path:` 与 `sha256:`。
