@@ -58,6 +58,9 @@ func (rpc *Server) GenerateCpp(ctx context.Context, req *clientpb.GenerateReq) (
 	if req.Doctor || req.ListTargets {
 		return buildHostReport(req)
 	}
+	if req.DryRun {
+		return dryRunReport(req)
+	}
 
 	var (
 		err    error
@@ -109,21 +112,23 @@ func (rpc *Server) GenerateCpp(ctx context.Context, req *clientpb.GenerateReq) (
 		return nil, rpcError(err)
 	}
 
-	var fPath string
+	var (
+		fPath    string
+		artifact cppbuild.Artifact
+	)
 	switch req.Config.Format {
-	case clientpb.OutputFormat_SERVICE:
-		fallthrough
-	case clientpb.OutputFormat_EXECUTABLE:
-		fPath, err = cppbuild.CompileExecutable(name, build, config, httpC2Config.ImplantConfig)
+	case clientpb.OutputFormat_SERVICE, clientpb.OutputFormat_EXECUTABLE:
+		artifact, err = cppbuild.CompileExecutable(name, build, config, httpC2Config.ImplantConfig)
 	case clientpb.OutputFormat_SHARED_LIB:
-		fPath, err = cppbuild.CompileSharedLibrary(name, build, config, httpC2Config.ImplantConfig)
+		artifact, err = cppbuild.CompileSharedLibrary(name, build, config, httpC2Config.ImplantConfig)
 	case clientpb.OutputFormat_SHELLCODE:
-		fPath, err = cppbuild.CompileShellcode(name, build, config, httpC2Config.ImplantConfig)
+		artifact, err = cppbuild.CompileShellcode(name, build, config, httpC2Config.ImplantConfig)
 	case clientpb.OutputFormat_GO_ARCHIVE:
 		err = status.Error(codes.Unimplemented, "C/C++ implants have no c-archive format; use SHARED_LIB")
 	default:
 		err = status.Error(codes.InvalidArgument, fmt.Sprintf("invalid output format: %s", req.Config.Format))
 	}
+	fPath = artifact.Path
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -154,6 +159,15 @@ func (rpc *Server) GenerateCpp(ctx context.Context, req *clientpb.GenerateReq) (
 		},
 		ImplantName:    build.Name,
 		ImplantBuildID: build.ID,
+		// The console reports these: which toolchain built the artifact, whether the operator chose it, and
+		// what the artifact is. Leaving them empty would push the operator to the server log to answer a
+		// question the build already knows.
+		BuildToolchain:       artifact.Toolchain,
+		BuildToolchainPath:   artifact.ToolchainPath,
+		BuildToolchainForced: artifact.Forced,
+		BuildSizeBytes:       artifact.Size,
+		BuildSHA256:          artifact.SHA256,
+		BuildDurationMs:      artifact.Duration.Milliseconds(),
 	}, nil
 }
 
@@ -188,4 +202,22 @@ func setToolPathReport(dir string) (*clientpb.Generate, error) {
 
 	text := "tool path added: " + dir + "\nstored in: " + file + "\n\n" + cppbuild.DoctorText()
 	return &clientpb.Generate{File: &commonpb.File{Name: "doctor.txt", Data: []byte(text)}}, nil
+}
+
+// dryRunReport resolves the target and toolchain and reports what would happen, without creating a build
+// tree or running cmake. The answer goes back in Generate.File like the other reports.
+func dryRunReport(req *clientpb.GenerateReq) (*clientpb.Generate, error) {
+	goos, goarch, format := "", "", "exe"
+	if req.Config != nil {
+		goos, goarch = req.Config.GOOS, req.Config.GOARCH
+		switch req.Config.Format {
+		case clientpb.OutputFormat_SHARED_LIB:
+			format = "shared"
+		}
+	}
+	text, err := cppbuild.Plan(goos, goarch, format, cppbuild.Options{Toolchain: req.Toolchain})
+	if err != nil {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
+	return &clientpb.Generate{File: &commonpb.File{Name: "build-plan.txt", Data: []byte(text)}}, nil
 }

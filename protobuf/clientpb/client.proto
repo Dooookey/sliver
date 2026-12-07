@@ -552,6 +552,9 @@ message GenerateReq {
   // SetToolPath persists a directory to search for build tools and answers with the resulting
   // environment report. The directory is the root: tools are found inside its subdirectories too.
   string SetToolPath = 6;
+  // DryRun resolves the target and the toolchain and reports what *would* happen, without creating a
+  // build tree or compiling anything.
+  bool DryRun = 7;
 }
 
 message GenerateStageReq {
@@ -569,6 +572,16 @@ message Generate {
   commonpb.File File = 1;
   string ImplantName = 2;
   string ImplantBuildID = 3;
+  // Which toolchain produced the artifact, and whether the operator asked for it or the server picked it.
+  // The console has to say this: "the build used zig" is the answer to a question the operator should not
+  // have to read server logs to get.
+  string BuildToolchain = 4;
+  string BuildToolchainPath = 5;
+  bool BuildToolchainForced = 6;
+  // Filled on success: what the artifact actually is.
+  int64 BuildSizeBytes = 7;
+  string BuildSHA256 = 8;
+  int64 BuildDurationMs = 9;
 }
 
 message GenerateSpoofMetadataReq {

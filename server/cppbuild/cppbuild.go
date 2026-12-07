@@ -32,13 +32,17 @@ package cppbuild
 // backend can be unit tested without the embedded assets being generated.
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/bishopfox/sliver/protobuf/clientpb"
 	"github.com/bishopfox/sliver/server/log"
@@ -82,42 +86,57 @@ type Options struct {
 	Toolchain string
 }
 
+// Artifact is what a successful build produces, described in the terms an operator cares about.
+//
+// It used to be just a path. The console then had nothing to say beyond "done", which left "which toolchain
+// built this, and is it what I asked for" to the server log - the one question the build should answer.
+type Artifact struct {
+	Path          string
+	Toolchain     string
+	ToolchainPath string
+	Forced        bool // true when the operator named the toolchain instead of the server picking one
+	Size          int64
+	SHA256        string
+	Duration      time.Duration
+}
+
 // CompileExecutable mirrors generate.SliverExecutable.
-func CompileExecutable(name string, build *clientpb.ImplantBuild, config *clientpb.ImplantConfig, httpC2 *clientpb.HTTPC2ImplantConfig) (string, error) {
+func CompileExecutable(name string, build *clientpb.ImplantBuild, config *clientpb.ImplantConfig, httpC2 *clientpb.HTTPC2ImplantConfig) (Artifact, error) {
 	return compile(FormatExe, Options{}, name, build, config, httpC2)
 }
 
 // CompileSharedLibrary mirrors generate.SliverSharedLibrary.
-func CompileSharedLibrary(name string, build *clientpb.ImplantBuild, config *clientpb.ImplantConfig, httpC2 *clientpb.HTTPC2ImplantConfig) (string, error) {
+func CompileSharedLibrary(name string, build *clientpb.ImplantBuild, config *clientpb.ImplantConfig, httpC2 *clientpb.HTTPC2ImplantConfig) (Artifact, error) {
 	return compile(FormatShared, Options{}, name, build, config, httpC2)
 }
 
 // CompileShellcode mirrors generate.SliverShellcode. The C toolchain produces a
 // PE/ELF first; the conversion step (donut/malasada equivalent) is wired in a
 // later milestone, so this returns an explicit error instead of a fake artifact.
-func CompileShellcode(name string, build *clientpb.ImplantBuild, config *clientpb.ImplantConfig, httpC2 *clientpb.HTTPC2ImplantConfig) (string, error) {
-	return "", fmt.Errorf("cppbuild: shellcode format is not wired yet (exe/shared only)")
+func CompileShellcode(name string, build *clientpb.ImplantBuild, config *clientpb.ImplantConfig, httpC2 *clientpb.HTTPC2ImplantConfig) (Artifact, error) {
+	return Artifact{}, fmt.Errorf("cppbuild: shellcode format is not wired yet (exe/shared only)")
 }
 
-func compile(format Format, opts Options, name string, build *clientpb.ImplantBuild, config *clientpb.ImplantConfig, httpC2 *clientpb.HTTPC2ImplantConfig) (string, error) {
+func compile(format Format, opts Options, name string, build *clientpb.ImplantBuild, config *clientpb.ImplantConfig, httpC2 *clientpb.HTTPC2ImplantConfig) (Artifact, error) {
 	if config == nil || build == nil {
-		return "", errors.New("cppbuild: nil implant config or build")
+		return Artifact{}, errors.New("cppbuild: nil implant config or build")
 	}
+	started := time.Now()
 	opts = opts.withDefaults()
 	if err := opts.validate(); err != nil {
-		return "", err
+		return Artifact{}, err
 	}
 
 	// Environment check runs first, before anything is written to disk. A missing toolchain used to
 	// surface as "cmake -S: exit status 1" minutes later, after a build tree had been created; now the
 	// answer is immediate and says what to install.
 	if err := RequireTarget(config.GOOS, config.GOARCH); err != nil {
-		return "", err
+		return Artifact{}, err
 	}
 
 	tgt, err := resolveTarget(config.GOOS, config.GOARCH, format, opts)
 	if err != nil {
-		return "", err
+		return Artifact{}, err
 	}
 
 	// Feed the probe's findings into the build: the toolchain directory and ninja's location. Without
@@ -133,19 +152,19 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 	artifactDir := filepath.Join(sliversDir(), config.GOOS, config.GOARCH, name)
 	binDir := filepath.Join(artifactDir, "bin")
 	if err := os.MkdirAll(binDir, 0700); err != nil {
-		return "", fmt.Errorf("cppbuild: create bin dir: %w", err)
+		return Artifact{}, fmt.Errorf("cppbuild: create bin dir: %w", err)
 	}
 
 	buildRoot, err := SelectBuildRoot(opts.SourceDir)
 	if err != nil {
-		return "", err
+		return Artifact{}, err
 	}
 	if err := CheckDisk(buildRoot); err != nil {
-		return "", err
+		return Artifact{}, err
 	}
 	work, err := prepareWork(buildRoot, config.GOOS, config.GOARCH, tgt.toolchain, name)
 	if err != nil {
-		return "", err
+		return Artifact{}, err
 	}
 	cmakeDir := work.cmake
 	defer releaseLock(work.lock)
@@ -157,7 +176,7 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 
 	cfgJSON := filepath.Join(artifactDir, "config.json")
 	if err := WriteConfigJSON(cfgJSON, name, build, config, httpC2); err != nil {
-		return "", fmt.Errorf("cppbuild: write config: %w", err)
+		return Artifact{}, fmt.Errorf("cppbuild: write config: %w", err)
 	}
 	cppLog.Infof("C++ implant config: %s", cfgJSON)
 
@@ -182,27 +201,27 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 	if err := runCMake(opts.CMake, cmakeDir, opts.SourceDir, work.tmp, toolEnv.PathDirs, configureArgs); err != nil {
 		// Say where the wreckage is. The cmake tail alone tells the operator what failed but not where to
 		// look next, and the tree is kept on failure precisely so it can be read.
-		return "", fmt.Errorf("%w\nbuild tree kept for inspection: %s", err, work.root)
+		return Artifact{}, fmt.Errorf("%w\nbuild tree kept for inspection: %s", err, work.root)
 	}
 	buildArgs := []string{"--build", cmakeDir, "--config", opts.BuildType}
 	if opts.Jobs > 0 {
 		buildArgs = append(buildArgs, "--parallel", fmt.Sprintf("%d", opts.Jobs))
 	}
 	if err := runCMake(opts.CMake, cmakeDir, opts.SourceDir, work.tmp, toolEnv.PathDirs, buildArgs); err != nil {
-		return "", err
+		return Artifact{}, err
 	}
 
 	src, err := locateArtifact(cmakeDir, tgt)
 	if err != nil {
-		return "", err
+		return Artifact{}, err
 	}
 	finalName := name + tgt.extension(config)
 	fPath := filepath.Join(binDir, finalName)
 	if err := copyFile(src, fPath); err != nil {
-		return "", fmt.Errorf("cppbuild: collect artifact: %w", err)
+		return Artifact{}, fmt.Errorf("cppbuild: collect artifact: %w", err)
 	}
 	if err := ValidateArtifact(fPath, format); err != nil {
-		return "", err
+		return Artifact{}, err
 	}
 	// The client reads bin/<name>.bin before sending some Windows RPCs (getsystem
 	// looks for the implant's getsystem asset). The C implant answers those RPCs
@@ -210,11 +229,25 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 	// shellcode blob.
 	placeholder := filepath.Join(binDir, name+".bin")
 	if err := os.WriteFile(placeholder, []byte{}, 0600); err != nil {
-		return "", fmt.Errorf("cppbuild: write placeholder bin: %w", err)
+		return Artifact{}, fmt.Errorf("cppbuild: write placeholder bin: %w", err)
 	}
 	cppLog.Infof("C++ implant placeholder asset: %s", placeholder)
+
+	info := Artifact{
+		Path:          fPath,
+		Toolchain:     tgt.toolchain,
+		ToolchainPath: toolEnv.ToolchainPath,
+		Forced:        strings.TrimSpace(opts.Toolchain) != "",
+		Duration:      time.Since(started),
+	}
+	if st, err := os.Stat(fPath); err == nil {
+		info.Size = st.Size()
+	}
+	if sum, err := fileSHA256(fPath); err == nil {
+		info.SHA256 = sum
+	}
 	buildSucceeded = true
-	return fPath, nil
+	return info, nil
 }
 
 func (o Options) withDefaults() Options {
@@ -407,4 +440,70 @@ func init() {
 	if runtime.GOOS == "darwin" {
 		cppLog.Warnf("C++ implant builds on darwin hosts are not supported yet")
 	}
+}
+
+// fileSHA256 hashes an artifact so the console can show what was produced and two builds can be compared
+// without a separate tool.
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// Plan describes what a build would do, without doing it.
+//
+// The point is to answer "which toolchain, with which arguments, into which directory" *before* a
+// directory exists or a compiler runs. It shares resolveTarget and EnvironmentFor with the real build, so
+// the plan cannot describe a different build than the one that would run - that equivalence is what makes
+// a dry run trustworthy.
+func Plan(goos, goarch, format string, opts Options) (string, error) {
+	opts = opts.withDefaults()
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	if goarch == "" {
+		goarch = runtime.GOARCH
+	}
+	f := FormatExe
+	switch format {
+	case "shared", "dll", "so", "SHARED":
+		f = FormatShared
+	}
+
+	if err := RequireTarget(goos, goarch); err != nil {
+		return "", err
+	}
+	tgt, err := resolveTarget(goos, goarch, f, opts)
+	if err != nil {
+		return "", err
+	}
+	env := EnvironmentFor(tgt.toolchain, generatorOf(tgt.configureArgs))
+	root, rootErr := SelectBuildRoot(opts.SourceDir)
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "plan for %s/%s (%s)\n", goos, goarch, f)
+	fmt.Fprintf(&b, "  toolchain : %s (%s)\n", tgt.toolchain, env.ToolchainPath)
+	if strings.TrimSpace(opts.Toolchain) != "" {
+		fmt.Fprintf(&b, "  selected  : forced by --toolchain / SLIVER_TOOLCHAIN\n")
+	} else {
+		fmt.Fprintf(&b, "  selected  : automatic (first usable in the catalog)\n")
+	}
+	fmt.Fprintf(&b, "  generator : %s\n", generatorOf(tgt.configureArgs))
+	fmt.Fprintf(&b, "  configure : cmake --fresh -S %s -B <root>/%s-%s-%s-<name>/build %s %s\n",
+		opts.SourceDir, goos, goarch, tgt.toolchain, strings.Join(tgt.configureArgs, " "), strings.Join(env.ExtraArgs, " "))
+	if rootErr != nil {
+		fmt.Fprintf(&b, "  build root: (unavailable: %v)\n", rootErr)
+	} else {
+		fmt.Fprintf(&b, "  build root: %s\n", root)
+	}
+	fmt.Fprintf(&b, "  artifact  : <name>%s under %s\n", tgt.extension(&clientpb.ImplantConfig{}), sliversDir())
+	b.WriteString("  note      : nothing was written; run without --dry-run to build\n")
+	return b.String(), nil
 }

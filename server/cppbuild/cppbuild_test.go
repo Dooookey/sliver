@@ -80,9 +80,25 @@ func TestCompileExecutable(t *testing.T) {
 	t.Setenv(envSliversDir, tmp)
 
 	config, build := testImplantConfig(t, clientpb.OutputFormat_EXECUTABLE)
-	path, err := CompileExecutable("cppbuild-test", build, config, nil)
+	artifact, err := CompileExecutable("cppbuild-test", build, config, nil)
 	if err != nil {
 		t.Fatalf("CompileExecutable: %v", err)
+	}
+	path := artifact.Path
+
+	// The console shows these, so they have to be real: a toolchain name, a size, a full SHA-256 and a
+	// non-zero duration. An empty field would silently turn the announcement into "toolchain :  ()".
+	if artifact.Toolchain == "" {
+		t.Error("artifact does not record which toolchain built it")
+	}
+	if artifact.Size <= 0 {
+		t.Errorf("artifact size not recorded: %d", artifact.Size)
+	}
+	if len(artifact.SHA256) != 64 {
+		t.Errorf("artifact hash not recorded: %q", artifact.SHA256)
+	}
+	if artifact.Duration <= 0 {
+		t.Errorf("build duration not recorded: %v", artifact.Duration)
 	}
 	info, err := os.Stat(path)
 	if err != nil {
@@ -137,11 +153,11 @@ func TestCompileExecutableLinuxCross(t *testing.T) {
 	config.GOARCH = "amd64"
 	config.Extension = ""
 
-	path, err := CompileExecutable("cppbuild-linux-cross", build, config, nil)
+	crossArtifact, err := CompileExecutable("cppbuild-linux-cross", build, config, nil)
 	if err != nil {
 		t.Fatalf("CompileExecutable(linux/amd64): %v", err)
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(crossArtifact.Path)
 	if err != nil {
 		t.Fatalf("read artifact: %v", err)
 	}

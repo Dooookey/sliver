@@ -7414,7 +7414,10 @@ type GenerateReq struct {
 	Toolchain string `protobuf:"bytes,5,opt,name=Toolchain,proto3" json:"Toolchain,omitempty"`
 	// SetToolPath persists a directory to search for build tools and answers with the resulting
 	// environment report. The directory is the root: tools are found inside its subdirectories too.
-	SetToolPath   string `protobuf:"bytes,6,opt,name=SetToolPath,proto3" json:"SetToolPath,omitempty"`
+	SetToolPath string `protobuf:"bytes,6,opt,name=SetToolPath,proto3" json:"SetToolPath,omitempty"`
+	// DryRun resolves the target and the toolchain and reports what *would* happen, without creating a
+	// build tree or compiling anything.
+	DryRun        bool `protobuf:"varint,7,opt,name=DryRun,proto3" json:"DryRun,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7489,6 +7492,13 @@ func (x *GenerateReq) GetSetToolPath() string {
 		return x.SetToolPath
 	}
 	return ""
+}
+
+func (x *GenerateReq) GetDryRun() bool {
+	if x != nil {
+		return x.DryRun
+	}
+	return false
 }
 
 type GenerateStageReq struct {
@@ -7596,8 +7606,18 @@ type Generate struct {
 	File           *commonpb.File         `protobuf:"bytes,1,opt,name=File,proto3" json:"File,omitempty"`
 	ImplantName    string                 `protobuf:"bytes,2,opt,name=ImplantName,proto3" json:"ImplantName,omitempty"`
 	ImplantBuildID string                 `protobuf:"bytes,3,opt,name=ImplantBuildID,proto3" json:"ImplantBuildID,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Which toolchain produced the artifact, and whether the operator asked for it or the server picked it.
+	// The console has to say this: "the build used zig" is the answer to a question the operator should not
+	// have to read server logs to get.
+	BuildToolchain       string `protobuf:"bytes,4,opt,name=BuildToolchain,proto3" json:"BuildToolchain,omitempty"`
+	BuildToolchainPath   string `protobuf:"bytes,5,opt,name=BuildToolchainPath,proto3" json:"BuildToolchainPath,omitempty"`
+	BuildToolchainForced bool   `protobuf:"varint,6,opt,name=BuildToolchainForced,proto3" json:"BuildToolchainForced,omitempty"`
+	// Filled on success: what the artifact actually is.
+	BuildSizeBytes  int64  `protobuf:"varint,7,opt,name=BuildSizeBytes,proto3" json:"BuildSizeBytes,omitempty"`
+	BuildSHA256     string `protobuf:"bytes,8,opt,name=BuildSHA256,proto3" json:"BuildSHA256,omitempty"`
+	BuildDurationMs int64  `protobuf:"varint,9,opt,name=BuildDurationMs,proto3" json:"BuildDurationMs,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Generate) Reset() {
@@ -7649,6 +7669,48 @@ func (x *Generate) GetImplantBuildID() string {
 		return x.ImplantBuildID
 	}
 	return ""
+}
+
+func (x *Generate) GetBuildToolchain() string {
+	if x != nil {
+		return x.BuildToolchain
+	}
+	return ""
+}
+
+func (x *Generate) GetBuildToolchainPath() string {
+	if x != nil {
+		return x.BuildToolchainPath
+	}
+	return ""
+}
+
+func (x *Generate) GetBuildToolchainForced() bool {
+	if x != nil {
+		return x.BuildToolchainForced
+	}
+	return false
+}
+
+func (x *Generate) GetBuildSizeBytes() int64 {
+	if x != nil {
+		return x.BuildSizeBytes
+	}
+	return 0
+}
+
+func (x *Generate) GetBuildSHA256() string {
+	if x != nil {
+		return x.BuildSHA256
+	}
+	return ""
+}
+
+func (x *Generate) GetBuildDurationMs() int64 {
+	if x != nil {
+		return x.BuildDurationMs
+	}
+	return 0
 }
 
 type GenerateSpoofMetadataReq struct {
@@ -17228,14 +17290,15 @@ const file_clientpb_client_proto_rawDesc = "" +
 	"\tRenameReq\x12\x1c\n" +
 	"\tSessionID\x18\x01 \x01(\tR\tSessionID\x12\x1a\n" +
 	"\bBeaconID\x18\x02 \x01(\tR\bBeaconID\x12\x12\n" +
-	"\x04Name\x18\x03 \x01(\tR\x04Name\"\xcc\x01\n" +
+	"\x04Name\x18\x03 \x01(\tR\x04Name\"\xe4\x01\n" +
 	"\vGenerateReq\x12/\n" +
 	"\x06Config\x18\x01 \x01(\v2\x17.clientpb.ImplantConfigR\x06Config\x12\x12\n" +
 	"\x04Name\x18\x02 \x01(\tR\x04Name\x12\x16\n" +
 	"\x06Doctor\x18\x03 \x01(\bR\x06Doctor\x12 \n" +
 	"\vListTargets\x18\x04 \x01(\bR\vListTargets\x12\x1c\n" +
 	"\tToolchain\x18\x05 \x01(\tR\tToolchain\x12 \n" +
-	"\vSetToolPath\x18\x06 \x01(\tR\vSetToolPath\"\x8c\x02\n" +
+	"\vSetToolPath\x18\x06 \x01(\tR\vSetToolPath\x12\x16\n" +
+	"\x06DryRun\x18\a \x01(\bR\x06DryRun\"\x8c\x02\n" +
 	"\x10GenerateStageReq\x12\x18\n" +
 	"\aProfile\x18\x01 \x01(\tR\aProfile\x12\x12\n" +
 	"\x04Name\x18\x02 \x01(\tR\x04Name\x12$\n" +
@@ -17244,11 +17307,17 @@ const file_clientpb_client_proto_rawDesc = "" +
 	"\rRC4EncryptKey\x18\x05 \x01(\tR\rRC4EncryptKey\x12 \n" +
 	"\vPrependSize\x18\x06 \x01(\bR\vPrependSize\x12\x1c\n" +
 	"\tCompressF\x18\a \x01(\tR\tCompressF\x12\x1a\n" +
-	"\bCompress\x18\b \x01(\tR\bCompress\"x\n" +
+	"\bCompress\x18\b \x01(\tR\bCompress\"\xf8\x02\n" +
 	"\bGenerate\x12\"\n" +
 	"\x04File\x18\x01 \x01(\v2\x0e.commonpb.FileR\x04File\x12 \n" +
 	"\vImplantName\x18\x02 \x01(\tR\vImplantName\x12&\n" +
-	"\x0eImplantBuildID\x18\x03 \x01(\tR\x0eImplantBuildID\"\xc9\x01\n" +
+	"\x0eImplantBuildID\x18\x03 \x01(\tR\x0eImplantBuildID\x12&\n" +
+	"\x0eBuildToolchain\x18\x04 \x01(\tR\x0eBuildToolchain\x12.\n" +
+	"\x12BuildToolchainPath\x18\x05 \x01(\tR\x12BuildToolchainPath\x122\n" +
+	"\x14BuildToolchainForced\x18\x06 \x01(\bR\x14BuildToolchainForced\x12&\n" +
+	"\x0eBuildSizeBytes\x18\a \x01(\x03R\x0eBuildSizeBytes\x12 \n" +
+	"\vBuildSHA256\x18\b \x01(\tR\vBuildSHA256\x12(\n" +
+	"\x0fBuildDurationMs\x18\t \x01(\x03R\x0fBuildDurationMs\"\xc9\x01\n" +
 	"\x18GenerateSpoofMetadataReq\x12&\n" +
 	"\x0eImplantBuildID\x18\x01 \x01(\tR\x0eImplantBuildID\x12 \n" +
 	"\vImplantName\x18\x02 \x01(\tR\vImplantName\x12\x1e\n" +

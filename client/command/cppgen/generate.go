@@ -86,6 +86,23 @@ func GenerateCppCmd(cmd *cobra.Command, con *console.SliverClient, args []string
 		return
 	}
 
+	// Say which toolchain produced this and what it is. The question "did it use zig, and did I ask for it"
+	// used to be answerable only from the server log.
+	selected := "automatic"
+	if generated.GetBuildToolchainForced() {
+		selected = "forced"
+	}
+	con.PrintInfof("  toolchain : %s (%s) — %s\n",
+		generated.GetBuildToolchain(), generated.GetBuildToolchainPath(), selected)
+	if generated.GetBuildSizeBytes() > 0 {
+		hash := generated.GetBuildSHA256()
+		if len(hash) > 16 {
+			hash = hash[:16]
+		}
+		con.PrintInfof("  artifact  : %s bytes, sha256 %s…, %dms\n",
+			formatBytes(generated.GetBuildSizeBytes()), hash, generated.GetBuildDurationMs())
+	}
+
 	con.PrintInfof("Build completed in %s\n", time.Since(start).Round(time.Second))
 	con.PrintInfof("Implant saved to %s (%d bytes)\n", saveTo, len(data))
 	if !config.Debug {
@@ -290,18 +307,33 @@ func handleHostReport(cmd *cobra.Command, con *console.SliverClient) bool {
 	wantDoctor, _ := cmd.Flags().GetBool("doctor")
 	wantTargets, _ := cmd.Flags().GetBool("list-targets")
 	toolPath, _ := cmd.Flags().GetString("tool-path")
-	if !wantDoctor && !wantTargets && toolPath == "" {
+	wantDryRun, _ := cmd.Flags().GetBool("dry-run")
+	if !wantDoctor && !wantTargets && toolPath == "" && !wantDryRun {
 		return false
 	}
 
 	ctrl := make(chan bool)
 	label := "Asking the server about its build environment ..."
 	con.SpinUntil(label, ctrl)
-	resp, err := con.Rpc.GenerateCpp(context.Background(), &clientpb.GenerateReq{
+	req := &clientpb.GenerateReq{
 		Doctor:      wantDoctor,
 		ListTargets: wantTargets,
 		SetToolPath: toolPath,
-	})
+		DryRun:      wantDryRun,
+	}
+	if wantDryRun {
+		// The plan needs the same target the build would use, so the flags have to be parsed even though
+		// nothing is compiled.
+		_, cfg, ok := parseCppFlags(cmd, con, isBeaconFor(cmd))
+		if !ok {
+			return true
+		}
+		req.Config = cfg
+		tc, _ := cmd.Flags().GetString("toolchain")
+		req.Toolchain = tc
+	}
+
+	resp, err := con.Rpc.GenerateCpp(context.Background(), req)
 	ctrl <- true
 	<-ctrl
 
@@ -316,4 +348,18 @@ func handleHostReport(cmd *cobra.Command, con *console.SliverClient) bool {
 	}
 	con.PrintInfof("%s\n", text)
 	return true
+}
+
+// formatBytes renders a size the way a build report wants it: kilobytes below a megabyte.
+func formatBytes(n int64) string {
+	if n >= 1<<20 {
+		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
+	}
+	return fmt.Sprintf("%d KiB", (n+1023)/1024)
+}
+
+// isBeaconFor tells whether the command is the beacon variant, so the dry-run path can parse the same flags
+// the build path would.
+func isBeaconFor(cmd *cobra.Command) bool {
+	return cmd.Name() == "beacon" || strings.Contains(cmd.Use, "beacon")
 }

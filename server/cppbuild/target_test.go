@@ -1,6 +1,7 @@
 package cppbuild
 
 import (
+	"os"
 	"runtime"
 	"strings"
 	"testing"
@@ -127,4 +128,64 @@ func TestExtensionOverrideWins(t *testing.T) {
 	if got := tgt.extension(&clientpb.ImplantConfig{}); got != ".exe" {
 		t.Fatalf("default extension lost: got %q", got)
 	}
+}
+
+// TestPlanMatchesResolution is the trust anchor for --dry-run: the plan must name the same toolchain and the
+// same generator the real build would use, and it must not touch the disk. A dry run that describes a
+// different build is worse than no dry run at all.
+func TestPlanMatchesResolution(t *testing.T) {
+	opts := Options{SourceDir: "."}
+	tgt, err := resolveTarget(runtime.GOOS, runtime.GOARCH, FormatExe, opts)
+	if err != nil {
+		t.Fatalf("resolveTarget: %v", err)
+	}
+
+	before := countDirs(t, "build")
+	text, err := Plan(runtime.GOOS, runtime.GOARCH, "exe", opts)
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	after := countDirs(t, "build")
+
+	if !strings.Contains(text, tgt.toolchain) {
+		t.Errorf("plan does not name the resolved toolchain %q:\n%s", tgt.toolchain, text)
+	}
+	// The path must be real: an empty one prints as "msvc ()" and tells the operator nothing.
+	if p, _, ok := DiscoveredTool(tgt.toolchain); ok && p != "" {
+		if !strings.Contains(text, p) {
+			t.Errorf("plan does not show where %s lives (%q):\n%s", tgt.toolchain, p, text)
+		}
+	}
+	gen := generatorOf(tgt.configureArgs)
+	if gen != "" && !strings.Contains(text, gen) {
+		t.Errorf("plan does not name the generator %q:\n%s", gen, text)
+	}
+	if after != before {
+		t.Errorf("dry run created %d entries under build/ (before %d)", after, before)
+	}
+	t.Logf("plan:\n%s", text)
+}
+
+func countDirs(t *testing.T, dir string) int {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	return len(entries)
+}
+
+// TestRemediationTextTellsTheOperatorWhatToDoNext: guidance is only guidance if it ends with a command that
+// proves the fix worked.
+func TestRemediationTextTellsTheOperatorWhatToDoNext(t *testing.T) {
+	text := RemediationText()
+	for _, want := range []string{"environment:", "generate-cpp --doctor", "verify with"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("remediation text missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "unavailable") && !strings.Contains(text, "--tool-path") {
+		t.Errorf("text lists gaps but never mentions --tool-path:\n%s", text)
+	}
+	t.Logf("remediation:\n%s", text)
 }

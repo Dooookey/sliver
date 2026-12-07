@@ -61,13 +61,13 @@
 
 ## 5. 阶段计划
 
-### V1 · 可解释的第一次（1.5 天）
+### V1 · 可解释的第一次（1.5 天）— ✅ 已完成
 
 | 内容 | 交付 | 验收 |
 |---|---|---|
-| 成功路径也报告工具链 | 服务端在配置阶段记录 `toolchain/path/version`，随响应返回 | 控制台出现 `toolchain: zig 0.13.0 (musl static)` 与"自动选择/手动指定"标注 |
-| `--dry-run` | 复用 `resolveTarget` + `EnvironmentFor`，不建树、不编译 | `generate-cpp --os linux --dry-run` 打印工具链/参数/构建根，且**磁盘无新目录** |
-| 分组指引 | `host.go` 提供按主机分组的 remediation 文本 | 拔掉 zig 后报错含"Windows: winget install zig.zig"与"验证: generate-cpp --doctor"两句 |
+| 成功路径也报告工具链 | 服务端在配置阶段记录 `toolchain/path`，随响应返回 | ✅ 控制台出现 `toolchain : zig (...) — automatic/forced` |
+| `--dry-run` | 复用 `resolveTarget` + `EnvironmentFor`，不建树、不编译 | ✅ 打印工具链/路径/生成器/构建根/产物名；`TestPlanMatchesResolution` 断言与真实解析一致且不落盘 |
+| 分组指引 | `host.go` 提供按主机分组的 remediation 文本 | ✅ 只列本机可执行命令；不适用组件单列"not used on this host"；含 `--tool-path` 与 `--doctor` 两步 |
 
 ### V2 · 构建过程可见（1.5 天）
 

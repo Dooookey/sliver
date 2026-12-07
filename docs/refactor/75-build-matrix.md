@@ -153,6 +153,51 @@ linux/amd64        no                     zig: not found
 
 ---
 
+## 3.5 构建前先看计划；构建后看用了什么
+
+**`--dry-run`**：只解析，不建目录、不编译。它和真实构建共用同一套解析代码，所以计划里写的就是会执行的东西。
+
+```text
+sliver > generate-cpp --os linux --arch amd64 --dry-run
+plan for linux/amd64 (exe)
+  toolchain : zig (D:\dev\CMake\zig\zig.exe)
+  selected  : automatic (first usable in the catalog)
+  generator : Ninja
+  configure : cmake --fresh -S <src> -B <root>/linux-amd64-zig-<name>/build -G Ninja -DCMAKE_TOOLCHAIN_FILE=... -DSLIVER_ZIG_BIN=...
+  build root: <program dir>/builds
+  artifact  : <name> under <slivers dir>
+  note      : nothing was written; run without --dry-run to build
+```
+
+**构建成功后**，控制台会说明用了什么、产出了什么：
+
+```text
+[*] Generating new linux/amd64 C/C++ implant (EXECUTABLE)
+    toolchain : zig (D:\dev\CMake\zig\zig.exe) — automatic
+    artifact  : 591 KiB, sha256 1e416466f8d254e3…, 118432ms
+```
+
+`— automatic` 表示服务端按优先级选的；`— forced` 表示由 `--toolchain` 指定。
+这两个词就是"这次到底用了哪个工具链、是不是我要求的"的答案。
+
+**环境不完整时**的拒绝信息末尾会附分组指引（只列**本机可执行**的命令）：
+
+```text
+environment: windows/amd64
+  1 component(s) unavailable; each line is copy-pasteable
+
+[Windows]
+  zig                  winget install zig.zig (>= 0.13), or point SLIVER_ZIG_BIN / SLIVER_TOOL_PATHS at the directory that holds zig.exe
+
+  not used on this host (no action needed):
+  musl-gcc             linux component
+
+already installed somewhere else? point the server at the directory that contains it:
+  generate-cpp --tool-path <directory>      (persists; subdirectories are searched)
+verify with:
+  generate-cpp --doctor
+```
+
 ## 4. 构建发生在哪、什么时候清理
 
 ### 4.1 构建根目录选择链

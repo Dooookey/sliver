@@ -634,8 +634,8 @@ func RequireTarget(goos, goarch string) error {
 		if row.Available {
 			return nil
 		}
-		return fmt.Errorf("cppbuild: cannot build %s/%s on this %s host.\n  %s\n  see docs/refactor/73-build-env-guidance.md",
-			goos, goarch, runtime.GOOS, row.Detail)
+		return fmt.Errorf("cppbuild: cannot build %s/%s on this %s host.\n  %s\n\n%s",
+			goos, goarch, runtime.GOOS, row.Detail, RemediationText())
 	}
 	return fmt.Errorf("cppbuild: %s/%s is not a supported target", goos, goarch)
 }
@@ -736,6 +736,22 @@ func ToolPathRoots() []string {
 // discovered directory on. Same for ninja: `-G Ninja` needs ninja on PATH, which a server started from an
 // IDE does not have.
 func DiscoveredTool(toolchain string) (path string, dir string, ok bool) {
+	// MSVC and clang-cl are not found by name on PATH: one needs vswhere, the other lives in an install
+	// directory. Without these two branches the most common Windows channel reports an empty path, and the
+	// console announcement reads "toolchain : msvc ()" - which is how this was noticed.
+	switch toolchain {
+	case "msvc", "msvc-x86", "msvc-arm64":
+		if p, found := findMSVC(); found {
+			return p, filepath.Dir(p), true
+		}
+		return "", "", false
+	case "clang-cl", "clang-cl-xwin":
+		if p, found := findClangCL(); found {
+			return p, filepath.Dir(p), true
+		}
+		return "", "", false
+	}
+
 	names := map[string][]string{
 		"zig":         {"zig.exe", "zig"},
 		"mingw":       {"x86_64-w64-mingw32-gcc.exe", "x86_64-w64-mingw32-gcc"},
@@ -812,4 +828,77 @@ func singleConfig(generator string) bool {
 		return false
 	}
 	return true
+}
+
+// RemediationText answers "the environment is incomplete - now what?" in the operator's own terms.
+//
+// The refusal already names what is missing, but a list of missing tools is not guidance: every entry needs
+// the install command for *this* host, the place to put a directory that is already installed, and the one
+// command that proves the fix worked. Grouped by host because the commands are not interchangeable, and a
+// Linux one printed on Windows is noise.
+func RemediationText() string {
+	rep := ProbeHost()
+	var missing []Check
+	for _, c := range rep.Checks {
+		if c.Status != StatusPass && c.Fix != "" {
+			missing = append(missing, c)
+		}
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "environment: %s/%s\n", rep.HostOS, rep.HostArch)
+	if len(missing) == 0 {
+		b.WriteString("  every probed component is available\n")
+		return b.String()
+	}
+
+	fmt.Fprintf(&b, "  %d component(s) unavailable; each line is copy-pasteable\n\n", len(missing))
+	var applicable, notApplicable []Check
+	for _, c := range missing {
+		if componentHost(c.Name) == "any" || componentHost(c.Name) == rep.HostOS {
+			applicable = append(applicable, c)
+		} else {
+			notApplicable = append(notApplicable, c)
+		}
+	}
+	if len(applicable) > 0 {
+		if rep.HostOS == "windows" {
+			b.WriteString("[Windows]\n")
+		} else {
+			b.WriteString("[Linux]\n")
+		}
+		for _, c := range applicable {
+			fmt.Fprintf(&b, "  %-20s %s\n", c.Name, c.Fix)
+		}
+	} else {
+		fmt.Fprintf(&b, "  nothing to install for this %s host\n", rep.HostOS)
+	}
+	if len(notApplicable) > 0 {
+		// Listing "apt install gcc-aarch64-linux-gnu" on Windows is not guidance, it is noise: the command
+		// cannot run here and the component has no role on this host. They are named once, without a fix,
+		// so the report stays complete without pretending they are actionable.
+		b.WriteString("\n  not used on this host (no action needed):\n")
+		for _, c := range notApplicable {
+			fmt.Fprintf(&b, "  %-20s %s component\n", c.Name, componentHost(c.Name))
+		}
+	}
+	b.WriteString("\n")
+	b.WriteString("already installed somewhere else? point the server at the directory that contains it:\n")
+	b.WriteString("  generate-cpp --tool-path <directory>      (persists; subdirectories are searched)\n")
+	b.WriteString("verify with:\n")
+	b.WriteString("  generate-cpp --doctor\n")
+	return b.String()
+}
+
+// componentHost says which build host a component belongs to, so the guidance never prints a command the
+// operator's machine cannot run.
+func componentHost(name string) string {
+	switch {
+	case strings.HasPrefix(name, "aarch64"), name == "musl-gcc", name == "wine", name == "xwin",
+		name == "mingw-w64 (x86_64)":
+		return "linux"
+	case strings.HasPrefix(name, "msvc"):
+		return "windows"
+	}
+	return "any"
 }
