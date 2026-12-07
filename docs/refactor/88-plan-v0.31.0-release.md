@@ -173,6 +173,36 @@ go test ./server/generate/ -run Canary     -> ok
 **教训**：一行"无害的日志"可以改变运行时行为——因为它可能是测试的解析目标。
 改动植入体的任何启动输出前，先确认没有人解析它。
 
+## 4.7 T5 的两个门禁阻塞（未解决，记录现状）
+
+跑完整门禁时，除 T4 新增的 ASCII 步骤（通过）与真实植入体 harness（通过）之外，有两步失败，
+且**都不是 T4 引入的**——单独重跑与 T4 无关，症状如下。
+
+### B1 · `Go implant templates (generate)` 进程级退出
+
+```
+=== RUN   TestGoImplantTemplatesRender
+binaries_test.go:289: [mtls] EXE windows/amd64 - debug: false
+FAIL	github.com/bishopfox/sliver/server/generate	0.55s
+```
+
+**没有 `--- FAIL:` 行**，说明测试二进制是**进程级退出**（库代码里 `os.Exit`/`Fatal`），不是断言失败。
+最可能是数据库初始化：sliver 把状态放在 `~/.sliver`，本机拒绝子进程写用户目录，
+sqlite 于是报只读并以失败退出。
+
+已尝试：门禁里设 `SLIVER_ROOT_DIR`（仓库里 `server/c2/*_test.go` 明确记载这是本场景的正解）、
+`-count=1`（此前还会重放缓存失败）。仍失败。
+
+下一步：在 `server/db` 里定位初始化路径，确认它读的是哪个变量；或者给该测试一个显式的临时 DB 路径。
+
+### B2 · 门禁步骤缺少 `-count=1`（已修）
+
+`Go implant templates` 那一步没有 `-count=1`，Go 会把**旧的失败结果**重放出来，
+让人以为问题还在，而实际原因早已消失。已在门禁里补上，并注明原因。
+
+**结论**：v0.31.0 的发布门槛要求门禁全绿，因此 T5 完成前必须先解决 B1。
+在 B1 解决之前，本阶段的状态是"T4 完成、T5 受阻"，不能宣称门禁通过。
+
 ## 5. 风险
 
 | 风险 | 对策 |
