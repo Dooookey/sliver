@@ -7422,7 +7422,9 @@ type GenerateReq struct {
 	// without changing this, because a Debug build is a different artifact, not a louder one.
 	BuildType string `protobuf:"bytes,8,opt,name=BuildType,proto3" json:"BuildType,omitempty"`
 	// JSON asks the report modes for structured output instead of a table.
-	JSON          bool `protobuf:"varint,9,opt,name=JSON,proto3" json:"JSON,omitempty"`
+	JSON bool `protobuf:"varint,9,opt,name=JSON,proto3" json:"JSON,omitempty"`
+	// CppSource overrides where the implant-cpp tree is read from, for this request only.
+	CppSource     string `protobuf:"bytes,10,opt,name=CppSource,proto3" json:"CppSource,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7518,6 +7520,13 @@ func (x *GenerateReq) GetJSON() bool {
 		return x.JSON
 	}
 	return false
+}
+
+func (x *GenerateReq) GetCppSource() string {
+	if x != nil {
+		return x.CppSource
+	}
+	return ""
 }
 
 type GenerateStageReq struct {
@@ -17328,7 +17337,7 @@ const file_clientpb_client_proto_rawDesc = "" +
 	"\tRenameReq\x12\x1c\n" +
 	"\tSessionID\x18\x01 \x01(\tR\tSessionID\x12\x1a\n" +
 	"\bBeaconID\x18\x02 \x01(\tR\bBeaconID\x12\x12\n" +
-	"\x04Name\x18\x03 \x01(\tR\x04Name\"\x96\x02\n" +
+	"\x04Name\x18\x03 \x01(\tR\x04Name\"\xb4\x02\n" +
 	"\vGenerateReq\x12/\n" +
 	"\x06Config\x18\x01 \x01(\v2\x17.clientpb.ImplantConfigR\x06Config\x12\x12\n" +
 	"\x04Name\x18\x02 \x01(\tR\x04Name\x12\x16\n" +
@@ -17338,7 +17347,9 @@ const file_clientpb_client_proto_rawDesc = "" +
 	"\vSetToolPath\x18\x06 \x01(\tR\vSetToolPath\x12\x16\n" +
 	"\x06DryRun\x18\a \x01(\bR\x06DryRun\x12\x1c\n" +
 	"\tBuildType\x18\b \x01(\tR\tBuildType\x12\x12\n" +
-	"\x04JSON\x18\t \x01(\bR\x04JSON\"\x8c\x02\n" +
+	"\x04JSON\x18\t \x01(\bR\x04JSON\x12\x1c\n" +
+	"\tCppSource\x18\n" +
+	" \x01(\tR\tCppSource\"\x8c\x02\n" +
 	"\x10GenerateStageReq\x12\x18\n" +
 	"\aProfile\x18\x01 \x01(\tR\aProfile\x12\x12\n" +
 	"\x04Name\x18\x02 \x01(\tR\x04Name\x12$\n" +

@@ -560,6 +560,8 @@ message GenerateReq {
   string BuildType = 8;
   // JSON asks the report modes for structured output instead of a table.
   bool JSON = 9;
+  // CppSource overrides where the implant-cpp tree is read from, for this request only.
+  string CppSource = 10;
 }
 
 message GenerateStageReq {

@@ -344,7 +344,12 @@ func (o Options) withDefaults() Options {
 		o.SourceDir = os.Getenv(envSourceDir)
 	}
 	if o.SourceDir == "" {
-		o.SourceDir = defaultSourceDir()
+		// ResolveSourceDir also returns the paths it tried, so a failure can list them.
+		if found, _ := ResolveSourceDir(); found != "" {
+			o.SourceDir = found
+		} else {
+			o.SourceDir = "implant-cpp"
+		}
 	}
 	if o.CMake == "" {
 		o.CMake = os.Getenv(envCMake)
@@ -367,10 +372,23 @@ func (o Options) withDefaults() Options {
 func (o Options) validate() error {
 	info, err := os.Stat(o.SourceDir)
 	if err != nil || !info.IsDir() {
-		return fmt.Errorf("cppbuild: implant-cpp source dir not found: %s (set %s)", o.SourceDir, envSourceDir)
+		// Say what was tried. "not found: implant-cpp" sent one operator looking in the wrong place entirely,
+		// because the tree was unpacked under ~/sliver-implants/ and the server ran from somewhere else.
+		tried := sourceDirCandidates()
+		var b strings.Builder
+		fmt.Fprintf(&b, "cppbuild: implant-cpp source dir not found: %s\n", o.SourceDir)
+		if o.SourceDir != "" {
+			fmt.Fprintf(&b, "  (from %s or --cpp-src)\n", envSourceDir)
+		}
+		b.WriteString("  searched:\n")
+		for _, c := range tried {
+			fmt.Fprintf(&b, "    %s\n", c)
+		}
+		fmt.Fprintf(&b, "  fix: set %s=/path/to/implant-cpp, pass --cpp-src, or place the tree in one of the paths above\n", envSourceDir)
+		return errors.New(b.String())
 	}
 	if _, err := os.Stat(filepath.Join(o.SourceDir, "CMakeLists.txt")); err != nil {
-		return fmt.Errorf("cppbuild: %s is not a CMake project", o.SourceDir)
+		return fmt.Errorf("cppbuild: %s is not a CMake project (no CMakeLists.txt)", o.SourceDir)
 	}
 	if _, err := exec.LookPath(o.CMake); err != nil {
 		return fmt.Errorf("cppbuild: cmake not found in PATH: %w", err)
@@ -391,28 +409,64 @@ func sliversDir() string {
 	return filepath.Join(home, ".sliver", "slivers")
 }
 
-// defaultSourceDir looks for implant-cpp next to the working directory (server
-// runs from the repo root in dev) and next to the executable (installed server).
-func defaultSourceDir() string {
+// sourceDirCandidates lists every place the implant-cpp tree is looked for, in order. It is a function rather
+// than a literal so the failure message can print exactly what was tried - "not found: implant-cpp" tells an
+// operator nothing, and a Linux install that unpacked the tree under ~/sliver-implants/ is a normal layout.
+func sourceDirCandidates() []string {
 	candidates := []string{}
+	seen := map[string]bool{}
+	add := func(p string) {
+		if p == "" {
+			return
+		}
+		if abs, err := filepath.Abs(p); err == nil {
+			p = abs
+		}
+		if !seen[p] {
+			seen[p] = true
+			candidates = append(candidates, p)
+		}
+	}
+
 	if cwd, err := os.Getwd(); err == nil {
-		candidates = append(candidates,
-			filepath.Join(cwd, "implant-cpp"),
-			filepath.Join(cwd, "..", "implant-cpp"))
+		add(filepath.Join(cwd, "implant-cpp"))
+		add(filepath.Join(cwd, "..", "implant-cpp"))
 	}
 	if exe, err := os.Executable(); err == nil {
 		dir := filepath.Dir(exe)
-		candidates = append(candidates,
-			filepath.Join(dir, "implant-cpp"),
-			filepath.Join(dir, "..", "implant-cpp"))
+		add(filepath.Join(dir, "implant-cpp"))
+		add(filepath.Join(dir, "..", "implant-cpp"))
 	}
-	for _, c := range candidates {
-		if info, err := os.Stat(filepath.Join(c, "CMakeLists.txt")); err == nil && !info.IsDir() {
-			abs, _ := filepath.Abs(c)
-			return abs
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		// Observed in the field: the tree unpacked as ~/sliver-implants/sliver-implant-cpp, with the server
+		// started from an unrelated directory.
+		add(filepath.Join(home, "sliver-implants", "implant-cpp"))
+		add(filepath.Join(home, "sliver-implants", "sliver-implant-cpp"))
+		add(filepath.Join(home, "sliver-implant-cpp"))
+		add(filepath.Join(home, ".sliver", "implant-cpp"))
+		// Any other name under ~/sliver-implants that looks like the project.
+		if entries, err := os.ReadDir(filepath.Join(home, "sliver-implants")); err == nil {
+			for _, entry := range entries {
+				if entry.IsDir() {
+					add(filepath.Join(home, "sliver-implants", entry.Name()))
+				}
+			}
 		}
 	}
-	return "implant-cpp"
+	add("/usr/local/share/sliver/implant-cpp")
+	add("/opt/sliver/implant-cpp")
+	return candidates
+}
+
+// ResolveSourceDir returns the first candidate that is a CMake project, plus the list of paths tried.
+func ResolveSourceDir() (string, []string) {
+	candidates := sourceDirCandidates()
+	for _, c := range candidates {
+		if info, err := os.Stat(filepath.Join(c, "CMakeLists.txt")); err == nil && !info.IsDir() {
+			return c, candidates
+		}
+	}
+	return "", candidates
 }
 
 func boolFlag(v bool) string {

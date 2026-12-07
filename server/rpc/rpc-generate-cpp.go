@@ -120,6 +120,9 @@ func (rpc *Server) GenerateCpp(ctx context.Context, req *clientpb.GenerateReq) (
 	// BuildType selects the CMake configuration. An unknown value is not silently corrected: the operator
 	// asked for something specific and should hear that it is not a thing.
 	buildOpts := cppbuild.Options{}
+	// Per-request source override, so an operator whose tree lives outside the searched locations does not have
+	// to restart the server with SLIVER_CPP_SRC set.
+	buildOpts.SourceDir = strings.TrimSpace(req.GetCppSource())
 	switch strings.ToLower(req.BuildType) {
 	case "", "release":
 	case "debug":

@@ -60,6 +60,10 @@ func GenerateCppCmd(cmd *cobra.Command, con *console.SliverClient, args []string
 	if buildType == "" {
 		buildType = "release"
 	}
+	// Where the implant-cpp tree lives. Empty means "let the server search", which is the common case; the flag
+	// exists because the searched locations cannot cover every layout and restarting the server to export an
+	// environment variable is a poor answer in the middle of a session.
+	cppSource, _ := cmd.Flags().GetString("cpp-src")
 	// The server enables the runtime log for a Debug build as well, so the line has to say the same thing the
 	// artifact will actually do - reporting OFF while the binary logs would be worse than no line at all.
 	logState := "runtime log OFF"
@@ -82,6 +86,7 @@ func GenerateCppCmd(cmd *cobra.Command, con *console.SliverClient, args []string
 		Config:    config,
 		Toolchain: toolchain,
 		BuildType: buildType,
+		CppSource: cppSource,
 	})
 	ctrl <- true
 	<-ctrl
