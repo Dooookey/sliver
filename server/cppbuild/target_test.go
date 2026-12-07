@@ -1,4 +1,4 @@
-﻿package cppbuild
+package cppbuild
 
 import (
 	"runtime"

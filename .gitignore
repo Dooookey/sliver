@@ -61,3 +61,8 @@ dist/
 # Flag to show that go-assets.sh has been run
 .downloaded_assets
 /build/
+
+# Build root when the server runs from the repository root (see docs/refactor/72-build-pipeline-design.md).
+/builds/
+# Tool-path file the fallback writes next to the executable / working directory.
+sliver-cpp-tools.txt
