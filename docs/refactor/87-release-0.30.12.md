@@ -64,3 +64,6 @@ return strings.Join(parts, " 路 ")   // 原本应是 " · "
 
 - `[debug]` 行仍只在具体路径（传输、RPC、调度）触发；启动那行只是证明"日志已编入"，不代表每个动作都有日志；
 - Debug 产物约 3.6 MB、Release 约 600 KB，交付请用默认 Release。
+---
+
+> 下一步（V5 收口）见 `88-plan-v0.31.0-release.md`。

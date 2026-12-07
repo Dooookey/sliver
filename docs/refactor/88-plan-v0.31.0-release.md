@@ -1,0 +1,149 @@
+# 88 · v0.31.0 收口规划（V5）
+
+> 输入：`85` 的 V1–V4 已交付，`v0.30.10`～`v0.30.12` 三个热修也已完成并验证。
+> 本文把 `85` 的 V5 展开成可执行任务，并**并入本轮排障暴露的新欠账**（不并入就会变成"下个版本再说"的黑洞）。
+
+---
+
+## 1. 现在的位置
+
+| 阶段 | 版本 | 状态 |
+|---|---|---|
+| V1 可解释的第一次（工具链说明 / `--dry-run` / 分组指引） | v0.30.7 | ✅ |
+| V2 构建过程可见（阶段 / 日志落盘 / 失败三件套 / `--build-type`） | v0.30.8 | ✅ |
+| V3 默认与脚本化（musl、386、arm64-MinGW、`SLIVER_CPP_DEFAULT_TOOLCHAIN`、`--json`） | v0.30.9 | ✅ |
+| V4 溯源（`environment.json`、seed 从配置摘要推导、字节级复现测试） | v0.30.10 | ✅ |
+| 热修：zig Debug SIGILL（UBSan trap + ref10 负数左移） | v0.30.11 | ✅ 现场验证 |
+| 热修：Debug 不剥符号 / Debug 尺寸上限 / 控制台 ASCII | v0.30.12 | ✅ 现场验证 |
+| **V5 回归与发布** | 目标 v0.31.0 | ⬜ 本阶段 |
+
+实测确认的能力（操作者环境）：windows/amd64 与 linux/amd64 均能生成并上线；Debug 与 Release 都可运行；
+musl 静态产物约 600 KiB，Debug 约 3.6 MiB。
+
+---
+
+## 2. 本阶段任务（V5）
+
+### T1 · 完整矩阵进入 nightly（1.0 天）
+
+**现状**：`verify-build-matrix.ps1 -Profile full` 存在，但只手工跑过；`nightly.ps1` 目前只做 gates + soak。
+
+**做法**：
+- `nightly.ps1` 增加一步 `verify-build-matrix.ps1 -Profile full`，失败不阻断 soak，但记入汇总行；
+- 每通道输出 `{channel, bytes, sha256}` 写入 `build/nightly/<date>-matrix.json`；
+- 与**上一份**比较：大小变化 >5% 或哈希变化即标 `CHANGED`（不是失败，是提醒——工具链升级也会变）。
+
+**验收**：
+- [ ] nightly 跑完生成 matrix.json，含 ≥8 条通道；
+- [ ] 故意把某通道产物换掉 → 报告标 `CHANGED`；
+- [ ] 首次运行无上一份时标 `BASELINE`，不报错。
+
+### T2 · 文档漂移检查（0.5 天）
+
+**现状**：`75-build-matrix.md` 的通道表靠人工维护，本轮已出现两次漂移（zig 体积、arm64 结论）。
+
+**做法**：
+- `server/cppbuild` 导出 `CatalogJSON()`（复用 `catalog()`，输出 host/goos/goarch/toolchain/note）；
+- 新增 `cmd/catalog-dump`（sliver 仓库内，10 行）打印 JSON；
+- `tests/scripts/check-doc-drift.py`：读 JSON + 解析 `75` 篇表格行，比对**通道名集合**；
+- 接入 `check-all` 作为一步（秒级）。
+
+**验收**：
+- [ ] 从 `75` 删一行 → 检查失败并点名缺哪条；
+- [ ] 目录表加一行而文档没加 → 同样失败；
+- [ ] 措辞改动（不改通道名）不触发失败。
+
+### T3 · 命令验收断言细化（1.0 天）
+
+**现状**：`66` 篇「断言」列只有"有/无"，看不出**每条命令被几条检查覆盖**。
+
+**做法**：
+- `command_verification.py` 把 `MARKER` 映射改为"该 msg 对应的标记集合"，输出**断言条数**；
+- 条数为 1 的列一张"弱覆盖清单"（这些命令一旦回归最先漏）；
+- 不新增 harness 断言（那是下一阶段的事），先把可见度做出来。
+
+**验收**：
+- [ ] 63 条命令全部显示条数；
+- [ ] 条数与原"有/无"列一致（有 → ≥1）；
+- [ ] 弱覆盖清单可点击定位到 `inject-config-selftest.ps1` 的标记行。
+
+### T4 · ASCII 守卫进 CI（0.3 天）
+
+**现状**：GBK 写坏源码已发生 **三次**（`—`、`·`，以及注释里的中文乱码）。每次都是现场才发现。
+
+**做法**：
+- `tests/scripts/check-ascii.py`：扫描**面向控制台的文件**（`server/cppbuild/*.go`、`client/command/cppgen/*.go`、
+  `implant-cpp/src/**/*.c` 中 `LOG_*` 所在行），发现非 ASCII 即失败并打印行号；
+- 允许清单：注释中的中文（可选），但**字符串字面量**一律禁止；
+- 接入 `check-all`。
+
+**验收**：
+- [ ] 人为插入 `—` 到控制台字符串 → 检查失败；
+- [ ] 现有代码零告警；
+- [ ] 中文注释不触发（或明确允许）。
+
+### T5 · 发布前回归 + v0.31.0（0.7 天）
+
+**回归清单**（全部记录进发行说明）：
+
+| 项 | 命令 |
+|---|---|
+| 门禁 | `check-all.ps1`（24 步） |
+| cppbuild 单测 | `go test -tags "go_sqlite,server" ./server/cppbuild/`（50 例） |
+| Linux 通道 | `verify-linux-channels.sh`（gcc/clang/musl/mingw-x64/mingw-x86/aarch64/xwin） |
+| Windows 通道 | `verify-windows-channels.cmd`（msvc-ninja/clang-cl） |
+| 可复现 | `verify-reproducible.ps1` + `verify-reproducible.sh` |
+| 现场路径 | Debug 产物在 WSL 启动一次，确认无 SIGILL 且打印日志自证 |
+
+**验收**：
+- [ ] 六项全绿，结果写进 `89-release-0.31.0.md`；
+- [ ] 双仓库 tag `v0.31.0`，`ls-remote` 核对一致；
+- [ ] `85`/`87`/`88` 交叉引用无死链。
+
+**合计 3.5 人日**（约 2 个会话轮次）。
+
+---
+
+## 3. 本阶段不做（明确留到 v0.32）
+
+| 项 | 理由 |
+|---|---|
+| 交互式工具链选择（`85` 的 W2b） | 需改协议 + 客户端交互；`--toolchain`/`--tool-path` 已覆盖实操 |
+| `msvc-wine` 通道 | 本机与 WSL 都没有 wine，无法验证 |
+| 去掉 `--fresh` 做增量构建 | 增量会重新引入"改了默认值没生效"这类陈旧缓存问题，收益不抵风险 |
+| 批量多目标构建 | 需求未出现 |
+| 真正执行 arm64/aarch64 产物 | 本机无对应硬件；只做到形态校验 |
+
+---
+
+## 4. 从本轮排障提取的流程欠账（一并处理）
+
+| # | 现象 | 处置 |
+|---|---|---|
+| P1 | 我用 PowerShell 内联命令写多行内容，反复被引号/编码破坏（em dash、`·`、提交信息） | 计划写入文件（`build/*.py`）后执行；T4 的 ASCII 守卫把这类问题变成 CI 失败 |
+| P2 | `git add` 因包含子模块路径整条失败，导致一次提交丢失 | 提交前后都跑 `git status --short` 并核对；子模块路径单独提交 |
+| P3 | `gofmt -w` 全包会改动 70 个无关文件的行尾 | 只对改动文件 gofmt；提交前还原 `git status` 里的行尾噪音 |
+| P4 | 诊断脚本散落在 `build/`（不入库），下次排障要重写 | 把 `diag-sigill.sh`/`diag-timeout.sh` 收进 `tests/scripts/diag/` 并写用途注释 |
+| P5 | 测试用 `t.TempDir()` 在受限主机上不可用，必须用仓库内 scratch | 已在 `repoScratchDir` 中统一；补一句注释到测试模板 |
+
+---
+
+## 5. 风险
+
+| 风险 | 对策 |
+|---|---|
+| nightly 变慢（全矩阵约 15–20 分钟） | 只在 nightly 跑；门禁保持 25 分钟 |
+| 文档漂移检查误报（表格格式细微变化） | 只比通道名集合，不比措辞；解析失败要报"无法解析"而不是"无差异" |
+| ASCII 守卫误伤中文注释 | 只检查字符串字面量；注释单独规则 |
+| 发布回归占用整块时间 | 六项回归并行：cppbuild 单测 + 通道脚本可同时跑 |
+
+---
+
+## 6. 完成定义（v0.31.0）
+
+1. `check-all` 全绿，且**新增步骤**（文档漂移 + ASCII 守卫）在其中；
+2. nightly 能产出通道报告并与前一日比较；
+3. `66` 篇显示断言条数与弱覆盖清单；
+4. 六项回归全部通过并记录；
+5. 双仓库 `v0.31.0` tag 推送并核对；
+6. `89-release-0.31.0.md` 写清：能力矩阵、实测证据、已知限制、升级注意。

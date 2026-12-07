@@ -93,7 +93,7 @@
 | 环境快照（S8） | ✅ `environment.json` 与 `config.json` 并排；含工具链版本、cmake 版本、seed、配置摘要、产物 SHA-256 |
 | 复现校验 | ✅ `TestRebuildIsByteIdentical`（走 cppbuild 真实路径，连续两次构建哈希一致）；脚本侧 5 条通道另有验证 |
 
-### V5 · 回归与发布（1.5 天）
+### V5 · 回归与发布（1.5 天）— 展开见 `88-plan-v0.31.0-release.md`
 
 | 内容 | 验收 |
 |---|---|
