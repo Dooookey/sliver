@@ -86,12 +86,12 @@
 | `--json`（S7） | ✅ `version/host/arch/checks/targets` 五个键；`TestDoctorJSONIsParseable` 解析断言 |
 | 覆盖矩阵补齐（原 `84` N1） | ✅ 目录表 11 → **14** 行：musl、windows/386（MinGW i686）、windows/arm64（MinGW aarch64）；musl 与 mingw-x86 已实测产出 |
 
-### V4 · 可复现与溯源（1 天）
+### V4 · 可复现与溯源（1 天）— ✅ 已完成
 
 | 内容 | 验收 |
 |---|---|
-| 环境快照（S8） | `config.json` 旁生成 `environment.json`（工具链版本、cmake 版本、构建时间、seed、产物 SHA-256） |
-| 复现校验 | 用同一份 `environment.json` 重跑，产物 SHA-256 与记录一致（5 条通道已验证） |
+| 环境快照（S8） | ✅ `environment.json` 与 `config.json` 并排；含工具链版本、cmake 版本、seed、配置摘要、产物 SHA-256 |
+| 复现校验 | ✅ `TestRebuildIsByteIdentical`（走 cppbuild 真实路径，连续两次构建哈希一致）；脚本侧 5 条通道另有验证 |
 
 ### V5 · 回归与发布（1.5 天）
 

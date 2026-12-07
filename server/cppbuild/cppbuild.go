@@ -57,7 +57,7 @@ const (
 	// MaxImplantSizeBytes is a hard failure threshold. Anything above this means
 	// a build configuration mistake (debug build, dynamic runtime, LTO off).
 	MaxImplantSizeBytes = 5 << 20
-	// TargetImplantSizeBytes is the "KB 绾? goal: builds above it are logged as
+	// TargetImplantSizeBytes is the "KB 缁? goal: builds above it are logged as
 	// warnings so size regressions are visible in the server console and in CI.
 	TargetImplantSizeBytes = 512 << 10
 
@@ -124,7 +124,7 @@ func (a Artifact) StageSummary() string {
 	for _, st := range a.Stages {
 		parts = append(parts, fmt.Sprintf("%s %s", st.Name, st.Duration.Round(time.Millisecond)))
 	}
-	return strings.Join(parts, " · ")
+	return strings.Join(parts, " 路 ")
 }
 
 // stageClock records the phases of one build.
@@ -236,6 +236,10 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 	}
 	cppLog.Infof("C++ implant config: %s", cfgJSON)
 
+	// Derive the seed from the configuration digest: identical inputs get identical seeds, which is what makes
+	// two builds comparable, and the value is recorded instead of vanishing inside a configure run.
+	seed := seedFromConfig(cfgJSON)
+
 	configureArgs := []string{
 		// --fresh: a failed build keeps its tree (deliberate), but reusing its cache made a later run ignore
 		// changed toolchain defaults - observed when the zig channel moved from a gnu to a musl target and the
@@ -248,6 +252,7 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 		"-DSLIVER_CONFIG_JSON=" + cfgJSON,
 		"-DIMPLANT_FORMAT=" + string(format),
 		"-DIMPLANT_DEBUG_LOG=" + boolFlag(config.Debug),
+		"-DSLIVER_BUILD_SEED=" + seed,
 		"-DIMPLANT_GUI=" + boolFlag(isGUI(config)),
 		"-DBUILD_TESTING=OFF",
 	}
@@ -307,6 +312,22 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 	if sum, err := fileSHA256(fPath); err == nil {
 		info.SHA256 = sum
 	}
+	// Record what produced this artifact. Written next to config.json so the pair answers "what was built"
+	// and "with what"; a failure here is logged and does not fail a build that already succeeded.
+	env := newEnvironment(name, config.GOOS, config.GOARCH, string(format), opts.BuildType, config.IsBeacon,
+		build.GetID(), seed, opts.CMake, tgt.toolchain, toolEnv.ToolchainPath,
+		selectionOf(opts), cfgJSON)
+	env.ArtifactName = finalName
+	env.ArtifactSHA256 = info.SHA256
+	env.ArtifactBytes = info.Size
+	env.DurationMs = info.Duration.Milliseconds()
+	env.Stages = info.StageSummary()
+	if envPath, envErr := WriteEnvironment(artifactDir, env); envErr == nil {
+		cppLog.Infof("build environment recorded: %s", envPath)
+	} else {
+		cppLog.Warnf("could not record the build environment: %v", envErr)
+	}
+
 	buildSucceeded = true
 	return info, nil
 }
@@ -446,7 +467,7 @@ func runCMake(cmakeBin, dir, sourceDir, workTmp string, extraPath []string, logP
 	// to child processes, a node started earlier then fails with "Failed to run MSBuild command to get
 	// the value of VCTargetsPath", which says nothing about the real cause.
 	// English messages from cmake/MSBuild/compilers. Their output is returned to the client as text, and
-	// a Chinese-locale toolchain writes GBK into that stream, which arrives as mojibake ("闁倻鏁ゆ禍?.NET
+	// a Chinese-locale toolchain writes GBK into that stream, which arrives as mojibake ("闂侇偄鍊婚弫銈嗙?.NET
 	// Framework MSBuild"). Forcing the locale keeps the diagnostics readable and ASCII-searchable; it
 	// changes no build behaviour.
 	extraEnv := []string{

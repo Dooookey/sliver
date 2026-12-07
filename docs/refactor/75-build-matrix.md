@@ -276,7 +276,50 @@ sliver > generate-cpp --doctor --json
 }
 ```
 
+## 3.9 产物溯源：environment.json
+
+每次成功构建都会在产物旁写一份 `environment.json`（与 `config.json` 并排）：
+
+```
+~/.sliver/slivers/<os>/<arch>/<name>/
+    config.json          注入的构建配置
+    environment.json     这次构建用了什么
+    bin/<name>[.ext]     产物
+```
+
+内容（示例节选）：
+
+```json
+{
+  "schema": 1,
+  "implant": "AESTHETIC_SALOON",
+  "goos": "windows", "goarch": "amd64", "format": "exe",
+  "build_type": "Release", "beacon": false,
+  "host": "windows", "host_arch": "amd64",
+  "seed": "e89c149038cc481a",
+  "cmake": "cmake version 3.31.6-msvc6",
+  "toolchain": "msvc",
+  "toolchain_path": "...\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\cl.exe",
+  "toolchain_version": "MSVC 14.44.35207",
+  "toolchain_selection": "auto",
+  "config_sha256": "...",
+  "artifact_name": "AESTHETIC_SALOON.exe",
+  "artifact_sha256": "...",
+  "artifact_bytes": 724480,
+  "duration_ms": 49417,
+  "stages": "configure 13.5s · build 34.9s · collect 10ms",
+  "built_at": "2026-12-07T03:14:02Z"
+}
+```
+
+**为什么值得单独一个文件**：半年后问"这个二进制是谁编的"，发布说明答不了；
+要复现同样的字节，光有命令行也不够——需要工具链版本、配置摘要和 seed。
+
+`seed` 现在由**服务端从配置摘要推导**（前 16 位十六进制），并传给 cmake；
+之前它是在 configure 里随机生成的，只存在于那次配置过程中。
+
 ## 4. 构建发生在哪、什么时候清理
+
 
 ### 4.1 构建根目录选择链
 

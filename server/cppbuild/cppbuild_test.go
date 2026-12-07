@@ -1,6 +1,7 @@
 package cppbuild
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -241,4 +242,75 @@ func TestConfigureFailureNamesStageAndLogs(t *testing.T) {
 		t.Fatalf("log file %q is empty", logPath)
 	}
 	t.Logf("failure message:\n%s", msg)
+}
+
+// TestEnvironmentRecorded checks the provenance file: it must exist beside the artifact, parse, and describe
+// the same bytes that were produced. A record that disagrees with the artifact is worse than none.
+func TestEnvironmentRecorded(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping cmake build in -short mode")
+	}
+	requireCmake(t)
+	dir := repoScratchDir(t, "env-record")
+	t.Setenv(envSliversDir, dir)
+
+	config, build := testImplantConfig(t, clientpb.OutputFormat_EXECUTABLE)
+	artifact, err := CompileExecutable("cppbuild-env", build, config, nil)
+	if err != nil {
+		t.Fatalf("CompileExecutable: %v", err)
+	}
+
+	envPath := filepath.Join(dir, runtime.GOOS, runtime.GOARCH, "cppbuild-env", "environment.json")
+	env, err := readEnvironment(envPath)
+	if err != nil {
+		t.Fatalf("environment.json missing or unreadable at %s: %v", envPath, err)
+	}
+	if env.Schema != 1 {
+		t.Errorf("schema %d", env.Schema)
+	}
+	if env.ArtifactSHA256 != artifact.SHA256 {
+		t.Errorf("recorded hash %q does not match the artifact %q", env.ArtifactSHA256, artifact.SHA256)
+	}
+	if env.ArtifactBytes != artifact.Size {
+		t.Errorf("recorded size %d does not match the artifact %d", env.ArtifactBytes, artifact.Size)
+	}
+	if env.Toolchain == "" || env.ToolchainPath == "" {
+		t.Errorf("toolchain not recorded: %q %q", env.Toolchain, env.ToolchainPath)
+	}
+	if env.Seed == "" {
+		t.Error("seed not recorded; the record cannot explain a later rebuild")
+	}
+	if env.ConfigSHA256 == "" {
+		t.Error("config digest not recorded")
+	}
+	if env.CMake == "" {
+		t.Error("cmake version not recorded")
+	}
+	t.Logf("environment.json: toolchain=%s (%s) cmake=%q seed=%s stages=%q",
+		env.Toolchain, env.ToolchainVer, env.CMake, env.Seed, env.Stages)
+}
+
+// TestRebuildIsByteIdentical is the product-side reproducibility gate: same configuration in, same bytes out,
+// through the same code path the server uses - not through a shell script.
+func TestRebuildIsByteIdentical(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping cmake build in -short mode")
+	}
+	requireCmake(t)
+
+	var hashes []string
+	for i := 0; i < 2; i++ {
+		dir := repoScratchDir(t, fmt.Sprintf("rebuild-%d", i))
+		t.Setenv(envSliversDir, dir)
+		config, build := testImplantConfig(t, clientpb.OutputFormat_EXECUTABLE)
+		artifact, err := CompileExecutable("cppbuild-rebuild", build, config, nil)
+		if err != nil {
+			t.Fatalf("build %d: %v", i+1, err)
+		}
+		hashes = append(hashes, artifact.SHA256)
+	}
+	if hashes[0] != hashes[1] {
+		t.Fatalf("two builds of the same configuration differ:\n  %s\n  %s", hashes[0], hashes[1])
+	}
+	t.Logf("reproducible through cppbuild: %s", hashes[0])
 }
