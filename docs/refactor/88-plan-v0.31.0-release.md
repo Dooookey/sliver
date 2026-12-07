@@ -283,8 +283,21 @@ first diffs: offset 0x80: 211 vs 210
 此前只验证过 5 条通道的字节级复现（msvc / zig / gcc / mingw / aarch64），**恰好没包含 clang-cl + xwin**。
 这是 nightly 的第一份真实产出：不是"又一次通过"，而是"发现一条通道一直在悄悄变化"。
 
-**待查（v0.32）**：`offsets 0x80` 附近是 PE 头（COFF 头紧随其后），字节只差 1，像是某个计数/布局字段，
-而非时间戳（时间戳会差很多）。triage 方向：lld-link 的 deterministic 模式、`/Brepro` 是否被 lld-link 接受、
-以及资源段由 `llvm-rc` 生成时是否带时间戳。
+**定位过程（含一次错误结论，值得记录）**：
 
-**在修好之前**，nightly 会每天把这条标成 `CHANGED`——这是正确行为，不是噪音：它说明这条通道的产物不可复现。
+| 观测 | 结论 |
+|---|---|
+| 两次产物只有 **20 字节**不同：`0x80-0x83`（COFF `TimeDateStamp`）与 `0xD6F04-0xD6F43`（CodeView `RSDS` 的 PDB GUID） | 典型的"PE 非确定性"两件套 |
+| 我先假设 `SliverOptions.cmake` 的 `if(MSVC)` 分支对 clang-cl 不生效，于是改成 `if(MSVC OR FRONTEND_VARIANT)` | **错的**。复查 `bin/implant.exe` 自己的 `LINK_FLAGS`，`/Brepro /DEBUG:NONE /OPT:REF` 本来就在里面；我先前 grep 到的是**另一个目标**的规则行。该改动已还原，没有留下任何东西 |
+| 直接对比 Release 两次构建 | `d38808e948b8…` 两次相同 → **Release 可复现** |
+
+**真因**：`verify-linux-channels.sh` 从来没有传 `CMAKE_BUILD_TYPE`，CMake 默认进 **Debug**。Debug 产物带 PDB，
+其 `RSDS` GUID 每次链接都变（连同未抑制的时间戳），所以 nightly 把这条通道报成 `CHANGED`。
+不是链接器参数的问题，是**比较了不该比较的产物**。
+
+**修复**：通道验证默认构建 **Release**（`SLIVER_CHANNEL_BUILD_TYPE` 可覆盖为 Debug），理由写进脚本注释：
+Release 是交付物，也是唯一能在两次运行间比较字节的配置。
+
+**验证**：修复后连续两次完整矩阵 **8 条通道全部 `SAME`**，含 `xwin-x64`（678,912 字节，`/Brepro` + `/DEBUG:NONE`）。
+
+**Debug 产物说明**：不可字节比较属正常——它内含 PDB 签名。要比较 Debug 就必须放弃 PDB，那就不是 Debug 了。
