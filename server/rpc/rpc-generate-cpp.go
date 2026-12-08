@@ -185,6 +185,8 @@ func (rpc *Server) GenerateCpp(ctx context.Context, req *clientpb.GenerateReq) (
 		BuildDurationMs:         artifact.Duration.Milliseconds(),
 		BuildStages:             artifact.StageSummary(),
 		BuildToolchainSelection: artifact.Selection,
+		SourceDir:               artifact.SourceDir,
+		SourceCommit:            artifact.SourceCommit,
 	}, nil
 }
 

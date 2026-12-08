@@ -123,6 +123,15 @@ func GenerateCppCmd(cmd *cobra.Command, con *console.SliverClient, args []string
 	}
 	con.PrintInfof("  toolchain : %s (%s) - %s\n",
 		generated.GetBuildToolchain(), generated.GetBuildToolchainPath(), selected)
+	// Where the sources came from, and which revision. An operator reported the same compile error twice because
+	// SLIVER_CPP_SRC pointed at an independent clone that pulling the sliver repository never updates.
+	if src := generated.GetSourceDir(); src != "" {
+		revision := generated.GetSourceCommit()
+		if revision == "" {
+			revision = "not a git checkout"
+		}
+		con.PrintInfof("  source    : %s @ %s\n", src, revision)
+	}
 	if generated.GetBuildSizeBytes() > 0 {
 		hash := generated.GetBuildSHA256()
 		if len(hash) > 16 {

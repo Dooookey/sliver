@@ -7424,7 +7424,12 @@ type GenerateReq struct {
 	// JSON asks the report modes for structured output instead of a table.
 	JSON bool `protobuf:"varint,9,opt,name=JSON,proto3" json:"JSON,omitempty"`
 	// CppSource overrides where the implant-cpp tree is read from, for this request only.
-	CppSource     string `protobuf:"bytes,10,opt,name=CppSource,proto3" json:"CppSource,omitempty"`
+	CppSource string `protobuf:"bytes,10,opt,name=CppSource,proto3" json:"CppSource,omitempty"`
+	// SourceDir/SourceCommit report which implant-cpp tree the build actually used. An operator reported a
+	// compile error twice because the tree named by SLIVER_CPP_SRC was an independent clone that no git pull of
+	// the sliver repository would ever update.
+	SourceDir     string `protobuf:"bytes,11,opt,name=SourceDir,proto3" json:"SourceDir,omitempty"`
+	SourceCommit  string `protobuf:"bytes,12,opt,name=SourceCommit,proto3" json:"SourceCommit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7525,6 +7530,20 @@ func (x *GenerateReq) GetJSON() bool {
 func (x *GenerateReq) GetCppSource() string {
 	if x != nil {
 		return x.CppSource
+	}
+	return ""
+}
+
+func (x *GenerateReq) GetSourceDir() string {
+	if x != nil {
+		return x.SourceDir
+	}
+	return ""
+}
+
+func (x *GenerateReq) GetSourceCommit() string {
+	if x != nil {
+		return x.SourceCommit
 	}
 	return ""
 }
@@ -7649,8 +7668,13 @@ type Generate struct {
 	BuildStages string `protobuf:"bytes,10,opt,name=BuildStages,proto3" json:"BuildStages,omitempty"`
 	// Where the toolchain choice came from: "flag", "env" (SLIVER_CPP_DEFAULT_TOOLCHAIN) or "auto".
 	BuildToolchainSelection string `protobuf:"bytes,11,opt,name=BuildToolchainSelection,proto3" json:"BuildToolchainSelection,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// Which implant-cpp tree the build actually read. An operator hit the same compile error twice because the tree
+	// named by SLIVER_CPP_SRC is an independent clone: pulling the sliver repository updates the submodule, not it.
+	// Naming the directory and its commit turns that into a one-line diagnosis.
+	SourceDir     string `protobuf:"bytes,12,opt,name=SourceDir,proto3" json:"SourceDir,omitempty"`
+	SourceCommit  string `protobuf:"bytes,13,opt,name=SourceCommit,proto3" json:"SourceCommit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Generate) Reset() {
@@ -7756,6 +7780,20 @@ func (x *Generate) GetBuildStages() string {
 func (x *Generate) GetBuildToolchainSelection() string {
 	if x != nil {
 		return x.BuildToolchainSelection
+	}
+	return ""
+}
+
+func (x *Generate) GetSourceDir() string {
+	if x != nil {
+		return x.SourceDir
+	}
+	return ""
+}
+
+func (x *Generate) GetSourceCommit() string {
+	if x != nil {
+		return x.SourceCommit
 	}
 	return ""
 }
@@ -17337,7 +17375,7 @@ const file_clientpb_client_proto_rawDesc = "" +
 	"\tRenameReq\x12\x1c\n" +
 	"\tSessionID\x18\x01 \x01(\tR\tSessionID\x12\x1a\n" +
 	"\bBeaconID\x18\x02 \x01(\tR\bBeaconID\x12\x12\n" +
-	"\x04Name\x18\x03 \x01(\tR\x04Name\"\xb4\x02\n" +
+	"\x04Name\x18\x03 \x01(\tR\x04Name\"\xf6\x02\n" +
 	"\vGenerateReq\x12/\n" +
 	"\x06Config\x18\x01 \x01(\v2\x17.clientpb.ImplantConfigR\x06Config\x12\x12\n" +
 	"\x04Name\x18\x02 \x01(\tR\x04Name\x12\x16\n" +
@@ -17349,7 +17387,9 @@ const file_clientpb_client_proto_rawDesc = "" +
 	"\tBuildType\x18\b \x01(\tR\tBuildType\x12\x12\n" +
 	"\x04JSON\x18\t \x01(\bR\x04JSON\x12\x1c\n" +
 	"\tCppSource\x18\n" +
-	" \x01(\tR\tCppSource\"\x8c\x02\n" +
+	" \x01(\tR\tCppSource\x12\x1c\n" +
+	"\tSourceDir\x18\v \x01(\tR\tSourceDir\x12\"\n" +
+	"\fSourceCommit\x18\f \x01(\tR\fSourceCommit\"\x8c\x02\n" +
 	"\x10GenerateStageReq\x12\x18\n" +
 	"\aProfile\x18\x01 \x01(\tR\aProfile\x12\x12\n" +
 	"\x04Name\x18\x02 \x01(\tR\x04Name\x12$\n" +
@@ -17358,7 +17398,7 @@ const file_clientpb_client_proto_rawDesc = "" +
 	"\rRC4EncryptKey\x18\x05 \x01(\tR\rRC4EncryptKey\x12 \n" +
 	"\vPrependSize\x18\x06 \x01(\bR\vPrependSize\x12\x1c\n" +
 	"\tCompressF\x18\a \x01(\tR\tCompressF\x12\x1a\n" +
-	"\bCompress\x18\b \x01(\tR\bCompress\"\xd4\x03\n" +
+	"\bCompress\x18\b \x01(\tR\bCompress\"\x96\x04\n" +
 	"\bGenerate\x12\"\n" +
 	"\x04File\x18\x01 \x01(\v2\x0e.commonpb.FileR\x04File\x12 \n" +
 	"\vImplantName\x18\x02 \x01(\tR\vImplantName\x12&\n" +
@@ -17371,7 +17411,9 @@ const file_clientpb_client_proto_rawDesc = "" +
 	"\x0fBuildDurationMs\x18\t \x01(\x03R\x0fBuildDurationMs\x12 \n" +
 	"\vBuildStages\x18\n" +
 	" \x01(\tR\vBuildStages\x128\n" +
-	"\x17BuildToolchainSelection\x18\v \x01(\tR\x17BuildToolchainSelection\"\xc9\x01\n" +
+	"\x17BuildToolchainSelection\x18\v \x01(\tR\x17BuildToolchainSelection\x12\x1c\n" +
+	"\tSourceDir\x18\f \x01(\tR\tSourceDir\x12\"\n" +
+	"\fSourceCommit\x18\r \x01(\tR\fSourceCommit\"\xc9\x01\n" +
 	"\x18GenerateSpoofMetadataReq\x12&\n" +
 	"\x0eImplantBuildID\x18\x01 \x01(\tR\x0eImplantBuildID\x12 \n" +
 	"\vImplantName\x18\x02 \x01(\tR\vImplantName\x12\x1e\n" +

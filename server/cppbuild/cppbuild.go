@@ -105,10 +105,14 @@ type Artifact struct {
 	Forced        bool // true when the toolchain was named rather than picked automatically
 	// Selection is "flag", "env" or "auto" - the console prints it verbatim.
 	Selection string
-	Size      int64
-	SHA256    string
-	Duration  time.Duration
-	Stages    []Stage
+	// SourceDir/SourceCommit name the tree the build read. Operators point SLIVER_CPP_SRC at an independent
+	// clone, so 'which copy did this use?' is a real question with a one-line answer.
+	SourceDir    string
+	SourceCommit string
+	Size         int64
+	SHA256       string
+	Duration     time.Duration
+	Stages       []Stage
 }
 
 // Stage is one phase of a build with how long it took.
@@ -313,6 +317,8 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 		Selection:     selectionOf(opts),
 		Duration:      time.Since(started),
 		Stages:        clock.stages,
+		SourceDir:     opts.SourceDir,
+		SourceCommit:  sourceCommit(opts.SourceDir),
 	}
 	if st, err := os.Stat(fPath); err == nil {
 		info.Size = st.Size()
@@ -470,6 +476,43 @@ func ResolveSourceDir() (string, []string) {
 	return "", candidates
 }
 
+// sourceCommit returns the short commit of the implant-cpp tree, or "" when it is not a git checkout (a release
+// tarball is a legitimate way to get the tree) or git is missing. Best effort: the build must not depend on it.
+//
+// The repository root is checked explicitly. `git -C <dir> rev-parse HEAD` happily walks up and reports an
+// enclosing repository: pointed at a directory inside some other checkout it would name that checkout's commit,
+// which is worse than saying nothing.
+func sourceCommit(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	root, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return ""
+	}
+	reported := filepath.Clean(strings.TrimSpace(string(root)))
+	wanted := filepath.Clean(dir)
+	if abs, err := filepath.Abs(wanted); err == nil {
+		wanted = abs
+	}
+	same := strings.EqualFold(reported, wanted)
+	if !same {
+		// Symlinked checkouts report the resolved path, so compare the real ones before giving up.
+		if a, errA := filepath.EvalSymlinks(reported); errA == nil {
+			if b, errB := filepath.EvalSymlinks(wanted); errB == nil {
+				same = strings.EqualFold(a, b)
+			}
+		}
+	}
+	if !same {
+		return ""
+	}
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "--short=8", "HEAD").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
 func boolFlag(v bool) string {
 	if v {
 		return "ON"

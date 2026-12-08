@@ -562,6 +562,11 @@ message GenerateReq {
   bool JSON = 9;
   // CppSource overrides where the implant-cpp tree is read from, for this request only.
   string CppSource = 10;
+  // SourceDir/SourceCommit report which implant-cpp tree the build actually used. An operator reported a
+  // compile error twice because the tree named by SLIVER_CPP_SRC was an independent clone that no git pull of
+  // the sliver repository would ever update.
+  string SourceDir = 11;
+  string SourceCommit = 12;
 }
 
 message GenerateStageReq {
@@ -594,6 +599,11 @@ message Generate {
   string BuildStages = 10;
   // Where the toolchain choice came from: "flag", "env" (SLIVER_CPP_DEFAULT_TOOLCHAIN) or "auto".
   string BuildToolchainSelection = 11;
+  // Which implant-cpp tree the build actually read. An operator hit the same compile error twice because the tree
+  // named by SLIVER_CPP_SRC is an independent clone: pulling the sliver repository updates the submodule, not it.
+  // Naming the directory and its commit turns that into a one-line diagnosis.
+  string SourceDir = 12;
+  string SourceCommit = 13;
 }
 
 message GenerateSpoofMetadataReq {
