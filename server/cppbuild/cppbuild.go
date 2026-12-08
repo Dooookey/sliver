@@ -155,6 +155,7 @@ func CompileExecutable(name string, build *clientpb.ImplantBuild, config *client
 
 // CompileExecutableWithOptions is CompileExecutable with a caller-supplied configuration (build type).
 func CompileExecutableWithOptions(opts Options, name string, build *clientpb.ImplantBuild, config *clientpb.ImplantConfig, httpC2 *clientpb.HTTPC2ImplantConfig) (Artifact, error) {
+	ResetRejections() // one discovery pass per build, so the report describes this build
 	return compile(FormatExe, opts, name, build, config, httpC2)
 }
 
@@ -668,8 +669,19 @@ func Plan(goos, goarch, format string, opts Options) (string, error) {
 // buildFailure assembles the three things an operator needs after a failed phase: which phase, where the
 // tree is, and which file to open. The old message named only the tree, which is a directory, not an answer.
 func buildFailure(stage string, elapsed time.Duration, work workPaths, logPath string, err error) error {
-	return fmt.Errorf("cppbuild: %s stage failed after %s\n%w\n\nwhere to look:\n  build tree: %s\n  log       : %s\n  next      : read the log tail above; the tree is kept for inspection (remove it when done)\n",
+	msg := fmt.Sprintf("cppbuild: %s stage failed after %s\n%w\n\nwhere to look:\n  build tree: %s\n  log       : %s\n  next      : read the log tail above; the tree is kept for inspection (remove it when done)\n",
 		stage, elapsed.Round(time.Millisecond), err, work.root, logPath)
+	// A tool that was found but skipped explains failures that otherwise read as "the tool is not installed",
+	// and the two have different fixes. Observed in the field: CMake picked ninja.exe from a Windows directory
+	// on WSL and died with "CreateProcess: The system cannot find the path specified".
+	if skipped := HostRejections(); len(skipped) > 0 {
+		msg += "\nfound but not usable on this host:"
+		for _, entry := range skipped {
+			msg += "\n  " + entry
+		}
+		msg += "\ninstall the native package for this host (for example: apt install ninja-build cmake)\n"
+	}
+	return fmt.Errorf("%s", msg)
 }
 
 // selectionOf says where the toolchain choice came from, for the console line.

@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 )
 
 // CheckStatus is the verdict for one component.
@@ -51,11 +52,78 @@ type toolchainProbe struct {
 	check func() (bool, string)
 }
 
+// hostRejectReason explains why a discovered binary cannot run on this host, or "" when it can.
+//
+// The case that produced this: a server running inside WSL picked up ninja.exe from a Windows Visual Studio
+// directory that had been added to SLIVER_TOOL_PATHS. CMake accepted it as CMAKE_MAKE_PROGRAM and then failed
+// with "ninja: fatal: CreateProcess: The system cannot find the path specified" - a message that says nothing
+// about the actual mistake. A Windows executable (or script) is never the right answer on a non-Windows host.
+func hostRejectReason(path string) string {
+	if runtime.GOOS == "windows" {
+		return ""
+	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".exe", ".bat", ".cmd", ".ps1", ".com", ".msi", ".dll":
+		return "Windows binary (this host is " + runtime.GOOS + ")"
+	}
+	// An extensionless Windows binary is still a Windows binary; two bytes settle it.
+	if f, err := os.Open(path); err == nil {
+		var head [2]byte
+		if n, _ := f.Read(head[:]); n == 2 && head[0] == 'M' && head[1] == 'Z' {
+			f.Close()
+			return "Windows binary (this host is " + runtime.GOOS + ")"
+		}
+		f.Close()
+	}
+	return ""
+}
+
+var (
+	rejectedMu    sync.Mutex
+	rejectedTools []string
+)
+
+// noteRejected records a discovered tool that was skipped, so the operator can be told what was found and why it
+// was not used. Silence here looks like "the tool is not installed", which is a different problem with a
+// different fix.
+func noteRejected(path, reason string) {
+	rejectedMu.Lock()
+	defer rejectedMu.Unlock()
+	for _, entry := range rejectedTools {
+		if strings.HasPrefix(entry, path+" ") {
+			return
+		}
+	}
+	rejectedTools = append(rejectedTools, path+" - "+reason)
+}
+
+// HostRejections lists tools discovered but not usable on this host (most recent run wins).
+func HostRejections() []string {
+	rejectedMu.Lock()
+	defer rejectedMu.Unlock()
+	out := make([]string, len(rejectedTools))
+	copy(out, rejectedTools)
+	return out
+}
+
+// ResetRejections clears the record before a new discovery pass.
+func ResetRejections() {
+	rejectedMu.Lock()
+	defer rejectedMu.Unlock()
+	rejectedTools = nil
+}
+
 func lookTool(names ...string) (string, bool) {
 	for _, n := range names {
-		if p, err := exec.LookPath(n); err == nil {
-			return p, true
+		p, err := exec.LookPath(n)
+		if err != nil {
+			continue
 		}
+		if reason := hostRejectReason(p); reason != "" {
+			noteRejected(p, reason)
+			continue
+		}
+		return p, true
 	}
 	return "", false
 }
@@ -220,9 +288,14 @@ func findIn(dirs []string, names ...string) (string, bool) {
 		}
 		for _, n := range names {
 			candidate := filepath.Join(dir, n)
-			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-				return candidate, true
+			if info, err := os.Stat(candidate); err != nil || info.IsDir() {
+				continue
 			}
+			if reason := hostRejectReason(candidate); reason != "" {
+				noteRejected(candidate, reason)
+				continue
+			}
+			return candidate, true
 		}
 	}
 	return "", false
