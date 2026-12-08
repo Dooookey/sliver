@@ -273,7 +273,7 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 	configureArgs = append(configureArgs, toolEnv.ExtraArgs...)
 	configureLog := filepath.Join(work.logs, "configure.log")
 	if err := runCMake(opts.CMake, cmakeDir, opts.SourceDir, work.tmp, toolEnv.PathDirs, configureLog, configureArgs); err != nil {
-		return Artifact{}, buildFailure("configure", clock.current(), work, configureLog, err)
+		return Artifact{}, buildFailure("configure", clock.current(), work, configureLog, opts.SourceDir, err)
 	}
 	clock.mark("configure")
 	buildArgs := []string{"--build", cmakeDir, "--config", opts.BuildType}
@@ -282,7 +282,7 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 	}
 	buildLog := filepath.Join(work.logs, "build.log")
 	if err := runCMake(opts.CMake, cmakeDir, opts.SourceDir, work.tmp, toolEnv.PathDirs, buildLog, buildArgs); err != nil {
-		return Artifact{}, buildFailure("build", clock.current(), work, buildLog, err)
+		return Artifact{}, buildFailure("build", clock.current(), work, buildLog, opts.SourceDir, err)
 	}
 	clock.mark("build")
 
@@ -711,7 +711,7 @@ func Plan(goos, goarch, format string, opts Options) (string, error) {
 
 // buildFailure assembles the three things an operator needs after a failed phase: which phase, where the
 // tree is, and which file to open. The old message named only the tree, which is a directory, not an answer.
-func buildFailure(stage string, elapsed time.Duration, work workPaths, logPath string, err error) error {
+func buildFailure(stage string, elapsed time.Duration, work workPaths, logPath string, sourceDir string, err error) error {
 	// %w belongs to fmt.Errorf, not fmt.Sprintf: using it in a Sprintf printed the verb and the wrapped value
 	// literally ("%!w(*fmt.wrapError=&{...})"), which is how this reached an operator before anyone noticed.
 	var b strings.Builder
@@ -719,6 +719,15 @@ func buildFailure(stage string, elapsed time.Duration, work workPaths, logPath s
 	if excerpt := firstErrorExcerpt(logPath); excerpt != "" {
 		b.WriteString("\nfirst error in the log:\n")
 		b.WriteString(excerpt)
+	}
+	if sourceDir != "" {
+		// Which tree was compiled. A stale independent clone under SLIVER_CPP_SRC produced the same compile error
+		// twice; naming the directory and its revision in the failure is what would have ended that in one round.
+		revision := sourceCommit(sourceDir)
+		if revision == "" {
+			revision = "not a git checkout"
+		}
+		fmt.Fprintf(&b, "\nsource    : %s @ %s\n", sourceDir, revision)
 	}
 	fmt.Fprintf(&b, "\nwhere to look:\n  build tree: %s\n  log       : %s\n", work.root, logPath)
 	b.WriteString("  next      : read the log tail above; the tree is kept for inspection (remove it when done)\n")

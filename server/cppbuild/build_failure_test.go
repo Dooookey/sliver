@@ -15,7 +15,7 @@ func TestBuildFailureNamesSkippedTools(t *testing.T) {
 	noteRejected("/mnt/d/Visual Studio/Ninja/ninja.exe", "Windows binary (this host is linux)")
 
 	work := workPaths{root: "/tmp/build-tree"}
-	err := buildFailure("configure", 1500*time.Millisecond, work, "/tmp/build-tree/logs/configure.log",
+	err := buildFailure("configure", 1500*time.Millisecond, work, "/tmp/build-tree/logs/configure.log", "",
 		errors.New("cmake --fresh: exit status 1"))
 	if err == nil {
 		t.Fatal("buildFailure returned nil")
@@ -41,7 +41,7 @@ func TestBuildFailureNamesSkippedTools(t *testing.T) {
 func TestBuildFailureWithoutRejectionsStaysQuiet(t *testing.T) {
 	ResetRejections()
 	work := workPaths{root: "/tmp/build-tree"}
-	err := buildFailure("build", time.Second, work, "/tmp/log", errors.New("boom"))
+	err := buildFailure("build", time.Second, work, "/tmp/log", "", errors.New("boom"))
 	if strings.Contains(err.Error(), "found but not usable") {
 		t.Fatalf("empty rejection section printed:\n%s", err.Error())
 	}

@@ -53,7 +53,7 @@ func TestBuildFailureDoesNotLeakFormatVerbs(t *testing.T) {
 		t.Fatalf("write log: %v", err)
 	}
 
-	err := buildFailure("build", time.Second, workPaths{root: dir}, logPath,
+	err := buildFailure("build", time.Second, workPaths{root: dir}, logPath, "",
 		errors.New("cppbuild: cmake --build: exit status 1"))
 	msg := err.Error()
 

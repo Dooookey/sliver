@@ -79,3 +79,24 @@ git log --oneline -1        # 应包含 23ea0dc（隐式声明修复）
 2. 第二次：**构建用的树不是我以为的那棵** → 本版用 `source` 行把它变成构建输出的一部分（与之前的 `toolchain` 行同一思路）。
 
 共同点：**不要让"实际用了什么"只存在于人的记忆里**。
+
+---
+
+## 6. 追加（同一版本内）：失败信息也带 source 行
+
+成功时的 source : ... @ ... 已上线，但**失败时仍然只有日志路径**——而这正是需要它的时刻。
+现已补上：
+
+```
+cppbuild: build stage failed after 5.6s
+cppbuild: cmake --build: exit status 1
+
+first error in the log:
+  channel_http.c:812:12: error: static declaration of 'http_session_send_inner' follows non-static declaration
+
+source    : /home/dokey/sliver-implants/sliver-implant-cpp @ 23ea0dc
+where to look:
+  build tree: ...
+```
+
+同一个提交里两次报同一处错误的情形，会因为这一行而只需一轮。
