@@ -2,6 +2,7 @@ package generate
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/bishopfox/sliver/protobuf/clientpb"
 	"github.com/bishopfox/sliver/server/cppbuild"
@@ -25,6 +26,23 @@ type CppBuildResult struct {
 // verify the whole chain therefore has to call the same code the RPC calls, not a near copy of it.
 func GenerateCppImplant(name string, config *clientpb.ImplantConfig, buildOpts cppbuild.Options) (CppBuildResult, error) {
 	result := CppBuildResult{Config: config}
+
+	// The implant validates its own configuration at startup and rejects a zero reconnect interval, a zero
+	// max-connection-error count or an empty export list with exit code 2 and, on a GUI-subsystem build, no
+	// message at all. Those values are not the caller's business, so they are filled here rather than left for
+	// every caller - including tests - to remember. The numbers match the generate-cpp CLI defaults.
+	if config.ReconnectInterval <= 0 {
+		config.ReconnectInterval = 60 * int64(time.Second)
+	}
+	if config.PollTimeout <= 0 {
+		config.PollTimeout = 360 * int64(time.Second)
+	}
+	if config.MaxConnectionErrors <= 0 {
+		config.MaxConnectionErrors = 1000
+	}
+	if len(config.Exports) == 0 {
+		config.Exports = []string{"StartW"}
+	}
 
 	build, err := GenerateConfig(name, config)
 	if err != nil {

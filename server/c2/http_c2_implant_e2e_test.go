@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/bishopfox/sliver/protobuf/clientpb"
+	"github.com/bishopfox/sliver/server/assets"
 	"github.com/bishopfox/sliver/server/configs"
 	"github.com/bishopfox/sliver/server/cppbuild"
 	"github.com/bishopfox/sliver/server/db"
@@ -47,6 +48,12 @@ func TestHTTPC2ImplantConnectsToRealListener(t *testing.T) {
 	c2URL := fmt.Sprintf("http://127.0.0.1:%d", port)
 
 	// --- configuration the operator would have: an HTTP C2 profile and an implant config ----------
+	// The artifact normally lands under the user profile, which is not writable on every host - the same
+	// restriction that forced the gate's database into the workspace. Point it at the test temp dir instead of
+	// skipping the test.
+	// ImplantBuildSave refuses an artifact outside the app root ("invalid path ... is not a subdirectory"),
+	// so the directory has to live inside it - only its name is ours to choose.
+	t.Setenv("SLIVER_SLIVERS_DIR", filepath.Join(assets.GetRootAppDir(), "slivers"))
 	profileName := fmt.Sprintf("e2e-implant-%d", port)
 	httpC2Config := configs.GenerateDefaultHTTPC2Config()
 	httpC2Config.Name = profileName
@@ -56,13 +63,15 @@ func TestHTTPC2ImplantConnectsToRealListener(t *testing.T) {
 	t.Cleanup(func() { db.Session().Where("name = ?", profileName).Delete(&models.HttpC2Config{}) })
 
 	implantConfig := &clientpb.ImplantConfig{
-		ID:               fmt.Sprintf("e2e-implant-%d", port),
 		GOOS:             runtime.GOOS,
 		GOARCH:           runtime.GOARCH,
 		C2:               []*clientpb.ImplantC2{{URL: c2URL}},
 		IncludeHTTP:      true,
 		HTTPC2ConfigName: profileName,
 		Format:           clientpb.OutputFormat_EXECUTABLE,
+		// Debug makes the artifact a console binary with logging on. Without it the Windows build is a GUI
+		// subsystem program whose output goes nowhere, and a failed run reports an empty string.
+		Debug: true,
 	}
 	t.Cleanup(func() { db.Session().Delete(&models.ImplantConfig{}) })
 
@@ -100,11 +109,14 @@ func TestHTTPC2ImplantConnectsToRealListener(t *testing.T) {
 	// --- run the implant and wait for it to register a session -----------------------------------
 	cmd := exec.Command(artifact.Artifact.Path)
 	cmd.Dir = filepath.Dir(artifact.Artifact.Path)
-	var output []byte
-	outputCh := make(chan []byte, 1)
+	type exitReport struct {
+		out []byte
+		err error
+	}
+	outputCh := make(chan exitReport, 1)
 	go func() {
-		out, _ := cmd.CombinedOutput()
-		outputCh <- out
+		out, err := cmd.CombinedOutput()
+		outputCh <- exitReport{out: out, err: err}
 	}()
 	t.Cleanup(func() {
 		if cmd.Process != nil {
@@ -122,18 +134,13 @@ func TestHTTPC2ImplantConnectsToRealListener(t *testing.T) {
 			return
 		}
 		select {
-		case out := <-outputCh:
-			output = out
-			t.Fatalf("implant exited before establishing a session; output:\n%s", string(output))
+		case report := <-outputCh:
+			t.Fatalf("implant exited before establishing a session (%v); output:\n%s",
+				report.err, string(report.out))
 		case <-time.After(500 * time.Millisecond):
 		}
 		if time.Now().After(deadline) {
-			select {
-			case out := <-outputCh:
-				output = out
-			default:
-			}
-			t.Fatalf("no session after 60s against %s; implant output so far:\n%s", c2URL, string(output))
+			t.Fatalf("no session after 60s against %s", c2URL)
 		}
 	}
 }

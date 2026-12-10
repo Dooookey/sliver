@@ -141,3 +141,55 @@ Teardown: 杀掉植入体，清理
 | `src/platform/{posix,win32}/net.c` | 实现（纯字符串判定，无平台依赖） |
 
 验证：全功能构建（mtls+http+dns+wg）通过，1,660,416 字节。
+
+---
+
+## 7. 结果（阶段 A 与 B 均通过）
+
+### 阶段 A · Go 客户端打真实处理器链
+
+`server/c2/http_c2_e2e_test.go`。客户端只用文档里的线格式实现，一次通过：
+
+```
+--- PASS: TestHTTPC2SessionEstablishOverRealHandlers (1.62s)
+--- PASS: TestHTTPC2SessionStartRejectsUnknownKey (0.00s)   ← 反向用例
+```
+
+断言：`200` + 下发 cookie + 会话数恰好 1 + 轮询 `200/202/204`（204 时空 body）。
+反向用例确认"摘要不在库里 → 不建会话"，防止服务端变成来者不拒。
+
+**这一条同时回答了计划里的疑问**：C 侧的 `age_keyex.c` 与 Go 客户端逐字节一致，会话层没有协议缺口。
+
+### 阶段 B · 编译出的植入体打真实监听器
+
+`server/c2/http_c2_implant_e2e_test.go`（`SLIVER_CPP_HTTP_E2E=1` 才运行）：
+
+```
+artifact: ...\slivers\windows\amd64\e2e-implant-47718\bin\e2e-implant-47718.exe (756,224 bytes)
+implant registered 1 http session(s) against http://127.0.0.1:47718
+--- PASS: TestHTTPC2ImplantConnectsToRealListener (62.80s)
+```
+
+植入体经 **`generate.GenerateCppImplant`**（即 RPC 自己的路径，含 `ImplantBuildSave`）生成，
+监听器是真实 HTTP server，端口在构建前预留并烧进配置。
+
+**这证明了**：C 植入体 + 真实 sliver 监听器 + 明文 HTTP，会话可以建立。此前唯一"代码在但未验证"的部分被覆盖。
+
+### 跑通过程中修掉的四个真实缺陷
+
+| # | 症状 | 根因 | 修复 |
+|---|---|---|---|
+| B-1 | `implant-cpp source dir not found`，而人就在仓库里 | 源码搜索只看 cwd 与上一级；`go test` 与"从子目录启动的服务端"都在包/子目录里 | 候选路径向上走 4 层 |
+| B-2 | `invalid path ... is not a subdirectory of ...` | `ImplantBuildSave` 要求产物位于 app root 之内 | 测试把产物目录放到 `<root>/slivers` |
+| B-3 | `save implant build: record not found` | 配置里填了非 UUID 的 `ID` | 留空由服务端生成 |
+| B-4 | 植入体 `exit status 2`，**没有任何输出** | 配置自检要求 `ReconnectInterval/PollTimeout/MaxConnectionErrors/Exports` 非零；GUI 子系统产物又不打印 | **`GenerateCppImplant` 自己补默认值**（60s / 360s / 1000 / `StartW`） |
+
+B-4 是产品级修复而非测试技巧：任何调用方（含未来的 RPC 分支）都不会再产出一个"启动即退出、且不说为什么"的产物。
+
+### 仍未覆盖
+
+- **TLS 变体**：自签证书下的同一流程；
+- **send/recv 往返**：目前只断言"会话建立"，没有断言一条 RPC（如 `ls`）走完整条链；
+- **真实 server 进程**：用 `StartHTTPListener` 直接起监听器，未跑完整 `sliver-server`。
+
+这三项是阶段 C 的范围。
