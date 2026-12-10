@@ -173,3 +173,35 @@
 | `upload -d`（目录上传：`IsDirectory` + tar.gz）未实现，植入体会把归档写成单个文件 | 需要 tar 解包器，属批次外的新功能；断言目前只固定"文件上传"语义，目录上传仍是已知缺口 |
 | `mkdir a/b/c` 不建父目录（Go 是 `os.MkdirAll`） | 语义扩大，需单独评估；现在至少返回带原因的错误，不再"假成功" |
 | `command_verification.py` 的 `MARKER` 里 `LS` 被定义两次（前一处 `P0 RPCERR ok` 被后一处 `P2 MISC ok` 覆盖） | 属批次 5（`LS`），届时一并清理 |
+
+---
+
+## 8. `feat/implant-commands` 分支（批次 2：注册表）
+
+> 7 条命令：`REGISTRY_READ` `REGISTRY_WRITE` `REGISTRY_CREATE_KEY` `REGISTRY_SUBKEYS_LIST`
+> `REGISTRY_LIST_VALUES` `REGISTRY_DELETE_KEY` `REGISTRY_READ_HIVE`。Windows 专属，断言在 Windows
+> 上做真实往返；Linux 一侧由 ctest 断言「按名字拒绝」（`platform_units`）。
+
+| # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
+|---|---|---|---|---|
+| 39 | `registry read-hive -k HKLM\\SAM` 要么失败，要么**保存的根本不是 SAM** | 实现把 `RootHive` 整个保存，`RequestedHive` 只写进日志；也从不启用 `SeBackupPrivilege`（Go 植入体先 `SePrivEnable` 再 `RegSaveKey`） | 打开 `RootHive\\RequestedHive` 再保存；保存前启用 `SeBackupPrivilege`（新增 `sliver_priv_enable`）；错误信息点名请求的子键 | `P2 REGISTRY-HIVE ok`（返回 `regf` 或错误里必须出现 `HKLM` 与 `SAM`）+ `platform_units` 的 POSIX 拒绝断言 |
+| 40 | 门禁绿，但 peer 日志里明明有 `P2 REG FAIL: grep setup upload refused` | harness 只匹配裸的 `P2 FAIL`，而 62 处命令级失败是 `P2 <CMD> FAIL:`；只要同一块里还有别的行打印共享标记，整轮仍然是绿的 | 匹配 `P2 (?:[A-Z0-9\\-]+ )?FAIL`，命中即红并打印原行 | `inject-config-selftest` 本身（本批次修完后再跑，日志里不再有 FAIL 行） |
+| 41 | 旧注册表断言「读回的值必须相同」永远不会红也永远不会绿 | 它从 `RegistryRead` 的**字段 5**取值，而消息是 `Value=1 / Binary=2 / Type=8`；且 create/write/read/delete 被拒时只打印 `P2 REG NOTE`，共享标记由 list-subkeys 等行照常发出 | 每个命令一条专属断言，读 `Value(1)`/`Type(8)`/`Binary(2)`，拒绝即失败 | `P2 REGISTRY-READ ok` 等 7 条 |
+
+### 8.1 环境事实（不是缺陷，但会误判成本机缺陷）
+
+本机（DSH 沙箱）把子进程放在 **Low 完整性级别**：`whoami /groups` 在测试进程内显示
+`Mandatory Label\\Low Mandatory Level`，于是 `HKCU\\Software`（Medium 标签）上的写操作被
+`RegCreateKeyEx/RegOpenKeyEx(KEY_SET_VALUE) -> 5 (ACCESS_DENIED)` 拒绝，读却正常——这正是第一次跑
+批量断言时看到的「create/write/read/delete 全被拒，list-subkeys 正常」。
+
+Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\LowRegistry` 打了 Low
+标签，所以断言（和 `platform_units`）先试它，再退到 `Software`，并把最终使用的根打印在证据行里：
+绿不能读成"在正常主机上也验过 `Software`"。
+
+### 8.2 批次 2 未验证的部分
+
+| 项 | 原因 |
+|---|---|
+| `read-hive` 的**成功**分支（真的拿到某个子键的 hive 字节） | `RegSaveKeyEx` 需要 `SeBackupPrivilege`，本机非管理员拿不到；断言在该环境下固定的是"拒绝且点名子键"这一半 |
+| `HKCU\\Software` 作为写入根 | 同上（Low IL）；代码里保留了这条路径，但没有在本机跑过 |

@@ -18,8 +18,8 @@
 |---|---|
 | 路由总数 | 63 |
 | 验收表已列 | 63 |
-| **至少有一条专属断言** | **31** |
-| 只有共享断言（定位不到单条命令） | 32 |
+| **至少有一条专属断言** | **38** |
+| 只有共享断言（定位不到单条命令） | 25 |
 | 无断言 | 0 |
 
 共享标记意味着**一个检查代表多条命令**：它红了只能说明这一组出了问题，定位不到是哪条。
@@ -109,13 +109,13 @@
 
 | 客户端命令 | RPC (type) | 示例测试命令 | 通过标准 | 断言 |
 |---|---|---|---|---|
-| `registry read` | `REGISTRY_READ` (71) | `registry read -k HKLM\Software\X -v Y` | Windows：返回值内容；键值不存在时报错。Linux：明确不支持 | 1 条（含 1 个共享） |
-| `registry write` | `REGISTRY_WRITE` (72) | `registry write -k ... -v ... -d ...` | 写入后 read 能读回同样的值 | 1 条（含 1 个共享） |
-| `registry create` | `REGISTRY_CREATE_KEY` (73) | `registry create -k HKLM\Software\V66` | 创建的键出现在 list-subkeys | 1 条（含 1 个共享） |
-| `registry list-subkeys` | `REGISTRY_SUBKEYS_LIST` (88) | `registry list-subkeys -k HKLM\Software` | 返回子键名列表，含刚创建的 V66 | 1 条（含 1 个共享） |
-| `registry list-values` | `REGISTRY_LIST_VALUES` (89) | `registry list-values -k HKLM\Software\V66` | 返回值名列表，含刚写入的值 | 1 条（含 1 个共享） |
-| `registry delete` | `REGISTRY_DELETE_KEY` (97) | `registry delete -k HKLM\Software\V66` | 随后 list-subkeys 不再包含 V66 | 1 条（含 1 个共享） |
-| `registry read-hive` | `REGISTRY_READ_HIVE` (133) | `registry read-hive -k HKLM\SAM` | 返回 hive 字节（非空）；无权限时报错 | 1 条（含 1 个共享） |
+| `registry read` | `REGISTRY_READ` (71) | `registry read -k HKLM\Software\X -v Y` | Windows：Value 与 Type 都正确（字符串/数字/二进制分别验证）；键值不存在时报错。Linux：明确不支持 | 1 条（专属） |
+| `registry write` | `REGISTRY_WRITE` (72) | `registry write -k ... -v ... -d ...` | 写入后 read 能读回同样的值 | 1 条（专属） |
+| `registry create` | `REGISTRY_CREATE_KEY` (73) | `registry create -k HKLM\Software\V66` | 创建的键出现在 list-subkeys | 1 条（专属） |
+| `registry list-subkeys` | `REGISTRY_SUBKEYS_LIST` (88) | `registry list-subkeys -k HKLM\Software` | 返回子键名列表，含刚创建的 V66 | 1 条（专属） |
+| `registry list-values` | `REGISTRY_LIST_VALUES` (89) | `registry list-values -k HKLM\Software\V66` | 返回值名列表，含刚写入的值 | 1 条（专属） |
+| `registry delete` | `REGISTRY_DELETE_KEY` (97) | `registry delete -k HKLM\Software\V66` | 随后 list-subkeys 不再包含 V66 | 1 条（专属） |
+| `registry read-hive` | `REGISTRY_READ_HIVE` (133) | `registry read-hive -k HKLM\SAM` | 返回的是**请求的那个子键**的 hive（regf 头）或错误里点名该子键；无 SeBackupPrivilege 时报错。Linux：明确不支持 | 1 条（专属） |
 
 ## 扩展
 
@@ -142,10 +142,10 @@
 
 | 共享标记 | 覆盖命令数 | 命令 |
 |---|---|---|
-| `P2 MISC ok` | 17 | `RECONFIGURE`, `CURRENT_TOKEN_OWNER`, `REV_TO_SELF`, `CHMOD`, `GETPRIVS`, `STOP_SERVICE`, `INVOKE_GETSYSTEM`, `MEMFILES_RM`, `SCREENSHOT`, `SHELL_RESIZE`, `REGISTRY_READ_HIVE`, `MEMFILES_ADD`, `MEMFILES_LIST`, `CHTIMES`, `LS`, `MAKE_TOKEN`, `SHELL` |
-| `P2 REG ok` | 9 | `REGISTRY_READ`, `REGISTRY_CREATE_KEY`, `REGISTRY_SUBKEYS_LIST`, `REGISTRY_WRITE`, `REGISTRY_DELETE_KEY`, `GREP`, `TERMINATE`, `EXECUTE_CHILDREN`, `REGISTRY_LIST_VALUES` |
-| `P2 SVC ok` | 6 | `IFCONFIG`, `START_SERVICE_BY_NAME`, `SERVICES`, `MOUNT`, `REMOVE_SERVICE`, `SERVICE_DETAIL` |
-| `P2 EXECW ok` | 2 | `EXECUTE_WINDOWS`, `EXECUTE` |
+| `P2 MISC ok` | 16 | `INVOKE_GETSYSTEM`, `MEMFILES_ADD`, `STOP_SERVICE`, `MEMFILES_RM`, `GETPRIVS`, `SCREENSHOT`, `CHTIMES`, `SHELL_RESIZE`, `RECONFIGURE`, `CURRENT_TOKEN_OWNER`, `SHELL`, `REV_TO_SELF`, `CHMOD`, `LS`, `MAKE_TOKEN`, `MEMFILES_LIST` |
+| `P2 SVC ok` | 6 | `REMOVE_SERVICE`, `SERVICE_DETAIL`, `IFCONFIG`, `SERVICES`, `MOUNT`, `START_SERVICE_BY_NAME` |
+| `P2 REG ok` | 3 | `TERMINATE`, `GREP`, `EXECUTE_CHILDREN` |
+| `P2 EXECW ok` | 2 | `EXECUTE`, `EXECUTE_WINDOWS` |
 
 这些命令当前靠组标记兜底。给它们各自一条会失败的检查之前，回归只能定位到组。
 

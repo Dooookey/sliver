@@ -156,3 +156,25 @@ START_SERVICE, TASK, UNSET_ENV, KILL_SESSION。
 | `ENV` | 设置后 `env NAME` 只返回该变量且值正确；`unsetenv` 后消失 | 绿 | — |
 
 顺带修掉的、不在 63 条命令直线上的缺陷（都挡住了验证流程）：#31（mTLS 对 IP 全部握手失败）、#37（`cp` 目录被当成复制成功）、#38（`dns block retry` 用固定 20 s 窗口等一个约 16 s 的重试，门禁红而植入体其实在干活）。
+
+---
+
+## 8. 批次 2 结果（v0.33，已完成）
+
+7 条注册表命令各一条专属断言。`66` 的专属断言 31 → 38，仅共享 32 → 25。
+
+| 命令 | 断言固定的可观察事实 | 首跑 | 暴露的缺陷 |
+|---|---|---|---|
+| `REGISTRY_CREATE_KEY` | 创建后 `list-subkeys` 能看到；失败必须是带标签错误 | 绿 | #41（旧断言从不校验返回值） |
+| `REGISTRY_WRITE` | 写 STRING 与 DWORD 都不报错 | 绿 | #41 |
+| `REGISTRY_READ` | `Value`(1)、`Type`(8)、`Binary`(2) 三处都对：字符串回读一致、DWORD 为 `78563412` 且 Type=3 | 绿 | #41（旧断言读字段 5） |
+| `REGISTRY_LIST_VALUES` | 两个刚写入的名字都在列表里 | 绿 | — |
+| `REGISTRY_SUBKEYS` | 返回非空且包含刚创建的子键 | 绿 | — |
+| `REGISTRY_DELETE_KEY` | 删除后 `list-subkeys` 不再包含它 | 绿 | — |
+| `REGISTRY_READ_HIVE` | 要么返回 `regf` 开头的数据，要么错误里点名 `HKLM`/`SAM` | 绿（修复后首跑） | #39 |
+
+写入根在 Low IL 主机上退到 `HKCU\Software\Microsoft\Internet Explorer\LowRegistry`，证据行会写明
+用的是哪个根（见 97 §8.1）。
+
+顺带修掉的测试缺陷：#40（命令级 FAIL 行对门禁不可见），以及 grep 用例的上传在文件已存在时会失败
+（`upload` 现在和 Go 植入体一样拒绝无 overwrite 的覆盖）。
