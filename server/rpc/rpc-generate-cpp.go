@@ -20,7 +20,6 @@ package rpc
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -101,24 +100,8 @@ func (rpc *Server) GenerateCpp(ctx context.Context, req *clientpb.GenerateReq) (
 		config.Exports = []string{"StartW"}
 	}
 
-	// Official key/cert/WG material + DB record; unchanged.
-	build, err := generate.GenerateConfig(name, config)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-
-	// retrieve http c2 implant config
-	httpC2Config, err := db.LoadHTTPC2ConfigByName(req.Config.HTTPC2ConfigName)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-
-	var (
-		fPath    string
-		artifact cppbuild.Artifact
-	)
-	// BuildType selects the CMake configuration. An unknown value is not silently corrected: the operator
-	// asked for something specific and should hear that it is not a thing.
+	// BuildType selects the CMake configuration. An unknown value is not silently corrected: the operator asked
+	// for something specific and should hear that it is not a thing.
 	buildOpts := cppbuild.Options{}
 	// Per-request source override, so an operator whose tree lives outside the searched locations does not have
 	// to restart the server with SLIVER_CPP_SRC set.
@@ -131,34 +114,20 @@ func (rpc *Server) GenerateCpp(ctx context.Context, req *clientpb.GenerateReq) (
 		return nil, status.Errorf(codes.InvalidArgument, "unknown build type %q (release | debug)", req.BuildType)
 	}
 
-	switch req.Config.Format {
-	case clientpb.OutputFormat_SERVICE, clientpb.OutputFormat_EXECUTABLE:
-		artifact, err = cppbuild.CompileExecutableWithOptions(buildOpts, name, build, config, httpC2Config.ImplantConfig)
-	case clientpb.OutputFormat_SHARED_LIB:
-		artifact, err = cppbuild.CompileSharedLibraryWithOptions(buildOpts, name, build, config, httpC2Config.ImplantConfig)
-	case clientpb.OutputFormat_SHELLCODE:
-		artifact, err = cppbuild.CompileShellcode(name, build, config, httpC2Config.ImplantConfig)
-	case clientpb.OutputFormat_GO_ARCHIVE:
-		err = status.Error(codes.Unimplemented, "C/C++ implants have no c-archive format; use SHARED_LIB")
-	default:
-		err = status.Error(codes.InvalidArgument, fmt.Sprintf("invalid output format: %s", req.Config.Format))
-	}
-	fPath = artifact.Path
+	// Delegate the build and the database registration. They are one operation in practice: an implant the server
+	// cannot look up - HTTP and DNS sessions resolve the peer by public key digest - can never connect, so the
+	// registration must not be something a caller can forget. See generate.GenerateCppImplant.
+	result, err := generate.GenerateCppImplant(name, config, buildOpts)
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	artifact := result.Artifact
+	build := result.Build
+	fPath := artifact.Path
 
 	fileName := filepath.Base(fPath)
 	fileData, err := os.ReadFile(fPath)
 	if err != nil {
-		return nil, rpcError(err)
-	}
-
-	// Must happen before returning: the server only recognises an implant that
-	// has a matching ImplantBuild row (peer key digest lookup).
-	err = generate.ImplantBuildSave(build, config, fPath)
-	if err != nil {
-		rpcLog.Errorf("Failed to save C++ implant build: %s", err)
 		return nil, rpcError(err)
 	}
 

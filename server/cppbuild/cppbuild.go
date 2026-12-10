@@ -437,7 +437,12 @@ func sourceDirCandidates() []string {
 
 	if cwd, err := os.Getwd(); err == nil {
 		add(filepath.Join(cwd, "implant-cpp"))
-		add(filepath.Join(cwd, "..", "implant-cpp"))
+		// Walk up a few levels. A server started from a subdirectory - and every `go test` run in this repository,
+		// which executes with the package as its working directory - is already inside the tree; looking only at
+		// the immediate parent reports "not found" while the operator is standing in the repository.
+		for depth := 1; depth <= 4; depth++ {
+			add(filepath.Join(cwd, strings.Repeat(".."+string(os.PathSeparator), depth), "implant-cpp"))
+		}
 	}
 	if exe, err := os.Executable(); err == nil {
 		dir := filepath.Dir(exe)
