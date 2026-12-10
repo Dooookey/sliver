@@ -201,7 +201,15 @@ func StartHTTPListener(req *clientpb.HTTPListenerReq) (*SliverHTTPC2, error) {
 		TLSNextProto: make(map[string]func(*http.Server, *tls.Conn, http.Handler)),
 	}
 	if req.ACME {
-		req.Domain = filepath.Base(req.Domain) // I don't think we need this, but we do it anyways
+		// Let's Encrypt issues certificates for public DNS names only, and it needs to reach the host on port 80.
+		// Without a name the listener used to start anyway and fail every handshake: an operator reported exactly
+		// that - 'https --lport 8443 --lets-encrypt' with no --domain, then a client that could only report
+		// "the peer sent a fatal alert". Refusing here turns a silent, permanently broken listener into a message.
+		domain := strings.TrimSpace(req.Domain)
+		if err := validateACMEDomain(domain); err != nil {
+			return nil, err
+		}
+		req.Domain = filepath.Base(domain)
 		httpLog.Infof("Attempting to fetch let's encrypt certificate for '%s' ...", req.Domain)
 		acmeManager := certs.GetACMEManager(req.Domain)
 		acmeHTTPServer := &http.Server{Addr: ":80", Handler: acmeManager.HTTPHandler(nil)}
@@ -235,6 +243,31 @@ func StartHTTPListener(req *clientpb.HTTPListenerReq) (*SliverHTTPC2, error) {
 	}
 
 	return server, nil
+}
+
+// validateACMEDomain rejects the configurations ACME cannot serve, before a listener is started for them.
+//
+// The cases seen in practice: no --domain at all (an operator assumed --lets-encrypt was enough), and a private IP
+// address such as 172.30.231.143, which no certificate authority will issue for.
+func validateACMEDomain(domain string) error {
+	if domain == "" {
+		return fmt.Errorf("--lets-encrypt needs --domain: Let's Encrypt issues certificates for public DNS names, " +
+			"not for an address. Use a name that resolves to this host (port 80 must be reachable), or drop " +
+			"--lets-encrypt to use a self-signed certificate")
+	}
+	if net.ParseIP(domain) != nil {
+		return fmt.Errorf("--lets-encrypt cannot serve an IP address (%s): certificate authorities do not issue "+
+			"certificates for private or bare IP hosts. Pass --domain <public name>, provide --cert/--key, or drop "+
+			"--lets-encrypt to use a self-signed certificate", domain)
+	}
+	lower := strings.ToLower(domain)
+	if lower == "localhost" || strings.HasSuffix(lower, ".local") || strings.HasSuffix(lower, ".localhost") {
+		return fmt.Errorf("--lets-encrypt cannot issue a certificate for %q: it is not a public DNS name", domain)
+	}
+	if !strings.Contains(domain, ".") {
+		return fmt.Errorf("--lets-encrypt needs a fully qualified domain name, got %q", domain)
+	}
+	return nil
 }
 
 func getHTTPSConfig(req *clientpb.HTTPListenerReq) *tls.Config {
