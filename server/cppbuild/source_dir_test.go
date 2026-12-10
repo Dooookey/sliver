@@ -26,6 +26,9 @@ func setHome(t *testing.T, dir string) {
 // ~/sliver-implants/sliver-implant-cpp while the server ran from an unrelated directory. Before the candidate
 // list was widened, this only produced "implant-cpp source dir not found: implant-cpp".
 func TestResolveSourceDirFindsSliverImplantsLayout(t *testing.T) {
+	// Neutral working directory: the resolver walks up from it, and this repository itself contains implant-cpp,
+	// which would win before the home-based candidate these tests are about.
+	t.Chdir(t.TempDir())
 	home := t.TempDir()
 	setHome(t, home)
 
@@ -49,6 +52,7 @@ func TestResolveSourceDirFindsSliverImplantsLayout(t *testing.T) {
 // TestResolveSourceDirScansUnknownNamesUnderSliverImplants covers a directory name we cannot predict: anything
 // under ~/sliver-implants that holds a CMakeLists.txt is the project as far as this code is concerned.
 func TestResolveSourceDirScansUnknownNamesUnderSliverImplants(t *testing.T) {
+	t.Chdir(t.TempDir())
 	home := t.TempDir()
 	setHome(t, home)
 
