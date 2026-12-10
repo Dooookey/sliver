@@ -37,6 +37,7 @@
 | 25 | 改动植入体启动日志后真实 harness 失败 | 测试**解析**那行输出 | v0.30.12（回退） | 该行不再改动；自证改由控制台 `build:` 行承担 |
 | 26 | `https://` 植入体连明文 `http` 监听器失败 | scheme 与监听器类型不匹配 | —（诊断） | 错误信息直接提示 `use http://` |
 | 27 | `--lets-encrypt` + IP/无域名，握手永远失败 | ACME 只为公共域名签发，且无自签兜底 | v0.31.7 | `validateACMEDomain` 启动前拒绝；`-0x7780` 说明原因 |
+| 28 | 门禁的 `doc drift` 步骤失败，却只输出 "catalog dump failed" | 该步骤把 `go test` 的输出丢给了 `Out-Null` | v0.32.0 | 失败时打印最后 12 行；重跑即恢复（当时是 `catalog.json` 被短暂占用） |
 
 ---
 
