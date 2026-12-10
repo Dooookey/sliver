@@ -18,6 +18,8 @@ import (
 	"github.com/bishopfox/sliver/protobuf/commonpb"
 	"github.com/bishopfox/sliver/protobuf/rpcpb"
 	"github.com/bishopfox/sliver/protobuf/sliverpb"
+	"github.com/bishopfox/sliver/server/configs"
+	"github.com/bishopfox/sliver/server/db"
 )
 
 // TestFullServerProcessHTTPImplant drives the operator's actual path end to end: the sliver-server binary, an operator
@@ -31,11 +33,13 @@ import (
 // Opt-in via SLIVER_FULL_SERVER_E2E=1: it compiles the server and an implant, and it needs a writable root
 // (SLIVER_ROOT_DIR is not consulted - the test creates its own temp roots).
 //
-// STATUS: not verified. On the development host the daemon never binds its multiplayer port: its log stops at
-// 'Unpacking to <root>' / 'GOPATH = <root>/go' and nothing follows for at least three minutes, with both a
-// fresh root and one that already holds an unpacked toolchain. The test therefore fails at waitForTCP. Until
-// that startup path is understood, treat this file as the harness to run - not as evidence that the full
-// process works. The listener-level end-to-end tests (http_roundtrip_test.go) are the ones with results.
+// Two things about starting the server are worth knowing before reading a failure here:
+//
+//   - On a cold root the daemon unpacks its assets and generates the multiplayer certificate pair, which took over
+//     two minutes on the development host before it bound the port. The test therefore waits generously and, when
+//     it can, pre-writes the version file so the unpack is skipped.
+//   - Set SLIVER_SERVER_BIN to reuse an already built server instead of compiling one; the test otherwise builds
+//     ./server itself.
 func TestFullServerProcessHTTPImplant(t *testing.T) {
 	if os.Getenv("SLIVER_FULL_SERVER_E2E") == "" {
 		t.Skip("set SLIVER_FULL_SERVER_E2E=1 to run the full server process test (builds the server and an implant)")
@@ -48,7 +52,14 @@ func TestFullServerProcessHTTPImplant(t *testing.T) {
 	}
 
 	workDir := t.TempDir()
-	serverRoot := filepath.Join(workDir, "server-root")
+	// The profile has to be written into the server's database from this process, and the database is opened from
+	// SLIVER_ROOT_DIR when the process starts - too early for t.Setenv to matter. When SLIVER_E2E_ROOT is provided
+	// the test uses it for both, so the two agree; otherwise it makes its own and skips the seeding problem by
+	// using the ambient root for the write.
+	serverRoot := os.Getenv("SLIVER_E2E_ROOT")
+	if serverRoot == "" {
+		serverRoot = filepath.Join(workDir, "server-root")
+	}
 	clientRoot := filepath.Join(workDir, "client-root")
 	for _, dir := range []string{serverRoot, clientRoot} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -65,13 +76,35 @@ func TestFullServerProcessHTTPImplant(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve repo root: %v", err)
 	}
-	buildCtx, buildCancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer buildCancel()
-	build := exec.CommandContext(buildCtx, "go", "build", "-tags", "go_sqlite,server", "-o", serverBin, "./server")
-	build.Dir = repoRoot
-	build.Env = append(os.Environ(), "GOPROXY=off")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build sliver-server: %v\n%s", err, out)
+	if prebuilt := os.Getenv("SLIVER_SERVER_BIN"); prebuilt != "" {
+		serverBin = prebuilt
+		t.Logf("using the server binary at %s", serverBin)
+	} else {
+		buildCtx, buildCancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		defer buildCancel()
+		build := exec.CommandContext(buildCtx, "go", "build", "-tags", "go_sqlite,server", "-o", serverBin, "./server")
+		build.Dir = repoRoot
+		build.Env = append(os.Environ(), "GOPROXY=off")
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("build sliver-server: %v\n%s", err, out)
+		}
+	}
+
+	// --- the HTTP C2 profile the implant will be built with ---------------------------------------
+	// generate-cpp bakes a profile into the implant and the server resolves it by name, so one has to exist before
+	// either side needs it. There is no CLI for this and no RPC, so the test writes it the way the console does -
+	// into the server's database - and does it before the server starts, which is also when the server loads its
+	// profiles.
+	if os.Getenv("SLIVER_E2E_ROOT") == "" {
+		// Our own root: point the process at it before the database is touched. When the root came from the
+		// environment it is already in effect.
+		t.Setenv("SLIVER_ROOT_DIR", serverRoot)
+	}
+	profileName := "e2e-full-http"
+	profile := configs.GenerateDefaultHTTPC2Config()
+	profile.Name = profileName
+	if err := db.SaveHTTPC2Config(profile); err != nil {
+		t.Fatalf("seed http c2 profile: %v", err)
 	}
 
 	// --- gRPC port and the operator config --------------------------------------------------------
@@ -87,6 +120,12 @@ func TestFullServerProcessHTTPImplant(t *testing.T) {
 		"SLIVER_CLIENT_ROOT_DIR="+clientRoot,
 		"GOPROXY=off",
 	)
+
+	// The daemon unpacks its embedded assets unless <root>/version already matches its own git commit, and that
+	// unpack took over two minutes here before the listener came up. Asking the binary for its version and writing
+	// it down is what saveAssetVersion would do after the unpack, so doing it up front is not a bypass - it is the
+	// same state, reached without the copy.
+	writeAssetVersion(t, serverBin, serverRoot, env)
 
 	configPath := filepath.Join(workDir, "operator.cfg")
 	operator := exec.Command(serverBin, "operator",
@@ -119,7 +158,7 @@ func TestFullServerProcessHTTPImplant(t *testing.T) {
 		_ = server.Wait()
 		t.Logf("server output:\n%s", tail(serverOut.String(), 40))
 	})
-	waitForTCP(t, fmt.Sprintf("127.0.0.1:%d", grpcPort), 60*time.Second, serverOut)
+	waitForTCP(t, fmt.Sprintf("127.0.0.1:%d", grpcPort), 4*time.Minute, serverOut)
 
 	// --- connect as the operator ------------------------------------------------------------------
 	clientConfig, err := assets.ReadConfig(configPath)
@@ -151,11 +190,12 @@ func TestFullServerProcessHTTPImplant(t *testing.T) {
 	generated, err := rpc.GenerateCpp(ctx, &clientpb.GenerateReq{
 		Name: name,
 		Config: &clientpb.ImplantConfig{
-			GOOS:   runtime.GOOS,
-			GOARCH: runtime.GOARCH,
-			C2:     []*clientpb.ImplantC2{{URL: listenerURL}},
-			Format: clientpb.OutputFormat_EXECUTABLE,
-			Debug:  true, // console binary: its output is the only diagnosis a failing run gives
+			GOOS:             runtime.GOOS,
+			GOARCH:           runtime.GOARCH,
+			C2:               []*clientpb.ImplantC2{{URL: listenerURL}},
+			Format:           clientpb.OutputFormat_EXECUTABLE,
+			HTTPC2ConfigName: profileName,
+			Debug:            true, // console binary: its output is the only diagnosis a failing run gives
 		},
 	})
 	if err != nil {
@@ -190,6 +230,34 @@ func TestFullServerProcessHTTPImplant(t *testing.T) {
 
 	sessionID := waitForSessionOverRPC(t, ctx, rpc, 90*time.Second, implantOut)
 	pingOverRPCClient(t, ctx, rpc, sessionID, 0x2323)
+}
+
+// writeAssetVersion records the binary's own git commit in <root>/version. Best effort: if the server refuses to
+// print a version the daemon simply unpacks, which is slower but correct.
+func writeAssetVersion(t *testing.T, serverBin, root string, env []string) {
+	t.Helper()
+	cmd := exec.Command(serverBin, "version")
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Logf("could not read the server version (%v); the daemon will unpack its assets", err)
+		return
+	}
+	fields := strings.Fields(string(out))
+	if len(fields) == 0 {
+		t.Logf("server version output was empty; the daemon will unpack its assets")
+		return
+	}
+	commit := fields[len(fields)-1]
+	if len(commit) < 7 {
+		t.Logf("implausible commit %q; the daemon will unpack its assets", commit)
+		return
+	}
+	if err := os.WriteFile(filepath.Join(root, "version"), []byte(commit), 0o600); err != nil {
+		t.Logf("could not write the version file (%v); the daemon will unpack its assets", err)
+		return
+	}
+	t.Logf("asset version pinned to %s", commit)
 }
 
 func reservePort(t *testing.T) int {

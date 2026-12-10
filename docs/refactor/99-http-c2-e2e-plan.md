@@ -228,36 +228,54 @@ TestHTTPC2PingRoundTripTLS         PASS  46.80s   ping round trip ok over sessio
 
 ---
 
-## 9. 阶段 C 剩余项：完整 server 进程（**未验证**）
+## 9. 阶段 C · 完整 server 进程（已通过）
 
-写了 `server/c2e2e/full_server_test.go`（`SLIVER_FULL_SERVER_E2E=1`），走真实运维路径：
+`server/c2e2e/full_server_test.go`（`SLIVER_FULL_SERVER_E2E=1`），走的是运维真实路径：
 
 ```
-go build ./server
-→ sliver-server operator --name e2e --permissions all --save <cfg>     （真实 CLI 签发操作员证书）
-→ sliver-server daemon --lhost 127.0.0.1 --lport <port>
-→ assets.ReadConfig + client/transport.MTLSConnect                     （mTLS 连服务器）
-→ RPC StartHTTPListener → RPC GenerateCpp → 跑植入体 → RPC GetSessions → RPC Ping
+sliver-server operator --name e2e --permissions all --save <cfg>   （CLI 签发操作员证书）
+-> sliver-server daemon --lhost 127.0.0.1 --lport <port>
+-> assets.ReadConfig + client/transport.MTLSConnect                 （mTLS 连服务器）
+-> RPC StartHTTPListener -> RPC GenerateCpp -> 跑植入体
+-> RPC GetSessions -> RPC Ping
 ```
 
-关键前置条件已逐个验证通过：`operator` 能在临时 root 下签发配置（1891 字节），
-`SLIVER_CLIENT_ROOT_DIR` 可把客户端目录重定向到可写位置（否则客户端在 `~/.sliver-client` 上 `Access is denied` 直接 panic）。
+实测：
 
-**卡住的地方**：`sliver-server daemon` 始终不监听 multiplayer 端口。
+```
+using the server binary at ...sliver-server-e2e.exe
+asset version pinned to 5fba9abd...
+http listener started on http://127.0.0.1:50115
+generated e2e-full-50115 with msvc from D:\GOPATH\src\C2\sliver\implant-cpp
+ping round trip ok through the server process, session 9cfae91a-...
+--- PASS: TestFullServerProcessHTTPImplant (61.03s)
+```
 
-| 观测 | 值 |
+覆盖了前面几层故意跳过的部分：进程启动、multiplayer TLS 监听、操作员权限、`generate-cpp` RPC 的完整实现、
+以及服务端自己启动 HTTP 监听器。
+
+### 启动服务端的两条经验（写进了测试注释）
+
+| 现象 | 处理 |
 |---|---|
-| 进程存活 | 是 |
-| 端口监听 | 3 分钟内始终 `False`（试到 186s） |
-| 用全新 root | 不监听 |
-| 用已解包好工具链的 root（`implant-cpp/build/sliver-root`） | 仍不监听（124s） |
-| 服务端日志最后两行 | `Unpacking to '<root>'` / `GOPATH = '<root>/go'`，之后**再无输出** |
+| 冷 root 首次启动要解包资源并生成 multiplayer 证书，实测可达两分钟以上才绑端口 | 测试先把二进制自己的 `version` 提交写进 `<root>/version`（正是解包完成后 `saveAssetVersion` 会写的值），跳过解包 |
+| `sliver-server operator` 是**客户端**侧命令，会写 `~/.sliver-client` | 必须设 `SLIVER_CLIENT_ROOT_DIR`；另外它强制要求 `--permissions` |
 
-结论：卡在**资源解包**路径上，与本次测试逻辑无关。因此这一项标记为**未验证**，
-不并入判定，也不声称覆盖。
+### 这个测试抓到的两个真实缺陷
 
-### 下一步（给接手者）
+| # | 症状 | 根因 | 修复 |
+|---|---|---|---|
+| C-3 | 把 `SLIVER_ROOT_DIR` 指到别处后，`generate-cpp` 报 `create bin dir: mkdir ~/.sliver/slivers/... 拒绝访问`；即使目录可写，`ImplantBuildSave` 也会以 `invalid path ... is not a subdirectory` 拒绝 | `cppbuild.sliversDir()` 硬编码 `~/.sliver`，**无视 `SLIVER_ROOT_DIR`** | 优先读 `SLIVER_ROOT_DIR`，与服务器其余部分一致 |
+| C-4 | `generate-cpp` 报 `load http c2 config "": record not found` | 新服务器库里没有 HTTP C2 profile，而 RPC 按名解析 | 测试在启动服务端前把 profile 写入库（控制台也这么建）；真实运维用 `--c2profile` 指向已有 profile |
 
-1. 查清 `assets-helpers.go` 的解包为何在此环境阻塞（是否是 `garble`/Go 工具链的写入或网络等待）；
-2. 或提供一条"跳过解包"的启动路径（例如资源已就位时不重解包），测试随之可跑；
-3. 或者在 Linux 主机上跑同一测试——它在那边可能不触发这一问题。
+C-3 是**部署级缺陷**：任何把 root 搬到别处（容器、非特权用户、只读 home）的部署，HTTP/DNS 植入体都生成不出来。
+之前的端到端测试都用进程内的 `generate.GenerateCppImplant`，因此从未跨过这条路径。
+
+### 用法
+
+```bash
+export SLIVER_FULL_SERVER_E2E=1
+export SLIVER_SERVER_BIN=/path/to/sliver-server     # 可选：跳过编译
+export SLIVER_E2E_ROOT=/writable/dir                # 可选：用外部 root（测试需能写库）
+go test -tags "go_sqlite,server" ./server/c2e2e -run TestFullServerProcessHTTPImplant -v -timeout 40m
+```

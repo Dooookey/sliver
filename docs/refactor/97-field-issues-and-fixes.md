@@ -38,6 +38,8 @@
 | 26 | `https://` 植入体连明文 `http` 监听器失败 | scheme 与监听器类型不匹配 | —（诊断） | 错误信息直接提示 `use http://` |
 | 27 | `--lets-encrypt` + IP/无域名，握手永远失败 | ACME 只为公共域名签发，且无自签兜底 | v0.31.7 | `validateACMEDomain` 启动前拒绝；`-0x7780` 说明原因 |
 | 28 | 门禁的 `doc drift` 步骤失败，却只输出 "catalog dump failed" | 该步骤把 `go test` 的输出丢给了 `Out-Null` | v0.32.0 | 失败时打印最后 12 行；重跑即恢复（当时是 `catalog.json` 被短暂占用） |
+| 29 | 把 `SLIVER_ROOT_DIR` 指向别处后，`generate-cpp` 报 `create bin dir ... 拒绝访问` / `invalid path` | `cppbuild` 硬编码 `~/.sliver` 作为产物目录，无视 `SLIVER_ROOT_DIR` | 本分支 | 优先读 `SLIVER_ROOT_DIR`，并由完整 server 进程测试覆盖 |
+| 30 | `generate-cpp` 报 `load http c2 config "": record not found` | 新服务器库里没有 HTTP C2 profile，而 RPC 按名解析 | 本分支（文档） | 用 `--c2profile` 指向已有 profile；测试改为启动前建好 profile |
 
 ---
 

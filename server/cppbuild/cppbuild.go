@@ -409,6 +409,13 @@ func sliversDir() string {
 	if dir := os.Getenv(envSliversDir); dir != "" {
 		return dir
 	}
+	// Honour a relocated root. Without this the artifact was written under ~/.sliver even when SLIVER_ROOT_DIR
+	// pointed somewhere else, which then failed the registration that requires the file to live inside the root:
+	// "invalid path ... is not a subdirectory of ...". Observed when an end-to-end test ran the server with its own
+	// root on a host where the home directory is not writable.
+	if root := strings.TrimSpace(os.Getenv("SLIVER_ROOT_DIR")); root != "" {
+		return filepath.Join(root, "slivers")
+	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		home = os.TempDir()
