@@ -225,3 +225,39 @@ TestHTTPC2PingRoundTripTLS         PASS  46.80s   ping round trip ok over sessio
 
 - 完整 `sliver-server` 进程（现在用 `StartHTTPListener` 直接起监听器，依赖面更小）；
 - `--lets-encrypt` 变体（需要公网域名，离线环境无法验证）。
+
+---
+
+## 9. 阶段 C 剩余项：完整 server 进程（**未验证**）
+
+写了 `server/c2e2e/full_server_test.go`（`SLIVER_FULL_SERVER_E2E=1`），走真实运维路径：
+
+```
+go build ./server
+→ sliver-server operator --name e2e --permissions all --save <cfg>     （真实 CLI 签发操作员证书）
+→ sliver-server daemon --lhost 127.0.0.1 --lport <port>
+→ assets.ReadConfig + client/transport.MTLSConnect                     （mTLS 连服务器）
+→ RPC StartHTTPListener → RPC GenerateCpp → 跑植入体 → RPC GetSessions → RPC Ping
+```
+
+关键前置条件已逐个验证通过：`operator` 能在临时 root 下签发配置（1891 字节），
+`SLIVER_CLIENT_ROOT_DIR` 可把客户端目录重定向到可写位置（否则客户端在 `~/.sliver-client` 上 `Access is denied` 直接 panic）。
+
+**卡住的地方**：`sliver-server daemon` 始终不监听 multiplayer 端口。
+
+| 观测 | 值 |
+|---|---|
+| 进程存活 | 是 |
+| 端口监听 | 3 分钟内始终 `False`（试到 186s） |
+| 用全新 root | 不监听 |
+| 用已解包好工具链的 root（`implant-cpp/build/sliver-root`） | 仍不监听（124s） |
+| 服务端日志最后两行 | `Unpacking to '<root>'` / `GOPATH = '<root>/go'`，之后**再无输出** |
+
+结论：卡在**资源解包**路径上，与本次测试逻辑无关。因此这一项标记为**未验证**，
+不并入判定，也不声称覆盖。
+
+### 下一步（给接手者）
+
+1. 查清 `assets-helpers.go` 的解包为何在此环境阻塞（是否是 `garble`/Go 工具链的写入或网络等待）；
+2. 或提供一条"跳过解包"的启动路径（例如资源已就位时不重解包），测试随之可跑；
+3. 或者在 Linux 主机上跑同一测试——它在那边可能不触发这一问题。
