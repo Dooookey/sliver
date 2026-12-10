@@ -1,0 +1,140 @@
+# 97 · 现场问题总账（构建流水线分支）
+
+> 范围：`feat/build-pipeline` 从 `3ada6201` 到 `v0.32.0`。
+> 收录这段时间里**每一个**由现场反馈或自测暴露的问题：症状 → 根因 → 修复 → 版本 → 现在由什么防线挡住。
+> 各条的详细过程在对应的发行说明里（`86`、`87`、`90`～`96`）。
+
+---
+
+## 1. 一览
+
+| # | 症状 | 根因 | 修复版本 | 现有防线 |
+|---|---|---|---|---|
+| 1 | `cmake -S: exit status 1`，MSBuild 抱怨 `VCTargetsPath` | 构建子进程的 TEMP 落在不可写位置 | v0.30.x | 构建树内 TEMP + `MSBUILDDISABLENODEREUSE` |
+| 2 | zig 报 `AccessDenied` / `unable to make temporary file` | zig 缓存与临时目录指向用户目录 | v0.30.x | 缓存/TEMP 重定向进构建树，包装器写入绝对路径 |
+| 3 | `--doctor` 说 zig 可用，构建却说找不到 zig | 探测与构建用了两套搜索 | v0.30.8 | `EnvironmentFor` 把探测结果作为 `-DSLIVER_ZIG_BIN` 传入 |
+| 4 | `cl.exe ... - broken` | 给 Visual Studio 生成器传了 `CMAKE_MAKE_PROGRAM` | v0.30.8 | 仅单配置生成器才传 |
+| 5 | zig 的 gnu 目标产物仍是动态链接 | 目标三元组用了 gnu | v0.30.9 | 默认改 musl |
+| 6 | 改了默认值构建却不生效 | 复用了旧的 CMakeCache | v0.30.8 | 每次 `--fresh` |
+| 7 | **Debug 植入体一运行就 SIGILL** | zig 在 Debug 下开 UBSan（trap 模式），ref10 的负数左移是 UB | v0.30.11 | zig 工具链加 `-fno-sanitize=undefined` |
+| 8 | Debug 产物被剥符号、且撞 5 MiB 上限 | `IMPLANT_STRIP` 默认 ON，尺寸上限只有发布档 | v0.30.11 | Debug 不剥符号；Debug 上限 32 MiB |
+| 9 | 控制台出现 `鈥?`、`路` | 源码里的非 ASCII 字面量被 GBK 写坏 | v0.30.12 / v0.31.0 | **ASCII 守卫**（门禁第 25 步） |
+| 10 | `--build-type=debug` 却没有调试输出 | `IMPLANT_DEBUG_LOG` 只跟 `--debug` 走 | v0.30.12 | Debug 构建同时开日志，控制台如实显示 |
+| 11 | 源码树放在 `~/sliver-implants/` 找不到 | 只搜 cwd 与可执行文件旁 | v0.31.1 | 扩大候选 + `--cpp-src` + 报错列出全部搜索路径 |
+| 12 | **同一行编译错误报了两次** | 修在子模块，`SLIVER_CPP_SRC` 指向另一份独立 clone | v0.31.5 | 成功/失败都打印 `source : 目录 @ 提交` |
+| 13 | 构建失败信息是 `%!w(*fmt.wrapError=…)` | 在 `fmt.Sprintf` 里用了 `%w` | v0.31.3 | 单测断言消息里不得出现 `%!` |
+| 14 | 失败信息只显示日志尾部（全是成功行） | ninja 并行，错误在更早处 | v0.31.3 | 从日志提取**第一条错误**+上下文 |
+| 15 | Linux/WSL 上 CMake 选中 Windows 的 `ninja.exe` | 工具探测只看文件存在，不看能否在本机运行 | v0.31.2 | 宿主兼容过滤 + 失败时列出被跳过的工具 |
+| 16 | `implicit declaration of 'http_session_send_inner'` | GCC 14 把隐式声明当错误；GCC 13 只警告 | v0.31.4 | 前置声明 + `-Werror=implicit-function-declaration` + MSVC `/we4013` |
+| 17 | `implicit declaration of 'session_flush_locked'`（同类第三次） | 这些文件**从未被编译**（transport 按 config 开关裁剪） | v0.31.6 | 扫描器（门禁第 28 步）+ 全功能构建 + `TestHTTPTransportCompiles` |
+| 18 | DNS 解析器签名不匹配（`char[][64]` vs `char[][128]`） | 步长不一致，写入偏移错位 | v0.31.6 | 同上（`-Werror=incompatible-pointer-types` 抓出） |
+| 19 | `xwin-x64` 每次构建字节都不同 | 比的是 **Debug** 产物（PDB 的 RSDS GUID 每次变） | v0.31.0 | 通道验证默认构建 Release；矩阵记录并比对摘要 |
+| 20 | 命令验收表声称 63/63 全覆盖 | 前缀启发式把"一个标记覆盖 17 条命令"算成已验证 | v0.31.0 | 专属/共享断言分列 + 弱覆盖清单 |
+| 21 | 文档通道表与代码目录表分叉 | 两处人工维护 | v0.31.0 | 文档漂移检查（门禁第 26 步） |
+| 22 | 门禁里 DB 测试报 `readonly database` | 状态目录在不可写的用户目录 | v0.31.0 | 门禁设 `SLIVER_ROOT_DIR` 到工作区 |
+| 23 | generate 步骤失败但无测试名 | 空根目录没有 CA，`certs.go` 直接 `Fatalf` | v0.31.0 | `TestProvisionGateRoot` + Go 工具链目录联接 |
+| 24 | 门禁重放旧的失败结果 | 缺 `-count=1` | v0.31.0 | 已补 |
+| 25 | 改动植入体启动日志后真实 harness 失败 | 测试**解析**那行输出 | v0.30.12（回退） | 该行不再改动；自证改由控制台 `build:` 行承担 |
+| 26 | `https://` 植入体连明文 `http` 监听器失败 | scheme 与监听器类型不匹配 | —（诊断） | 错误信息直接提示 `use http://` |
+| 27 | `--lets-encrypt` + IP/无域名，握手永远失败 | ACME 只为公共域名签发，且无自签兜底 | v0.31.7 | `validateACMEDomain` 启动前拒绝；`-0x7780` 说明原因 |
+
+---
+
+## 2. 三类反复出现的问题
+
+把 27 条按根因归类，真正反复的只有三类。每一类都已经从"靠人发现"转成"机器拦截"。
+
+### 2.1 「我的环境比现场宽松」
+
+| 表现 | 现场更严的地方 | 现在的拦截 |
+|---|---|---|
+| #16 #17 #18 | GCC 14 把隐式声明/指针类型当错误，本机 GCC 13 只警告 | `-Werror=implicit-function-declaration`、`-Werror=incompatible-pointer-types`、MSVC `/we4013` |
+| #17 | 现场编译 http/dns/wg，本机只编 mtls | 全功能构建脚本 + `TestHTTPTransportCompiles` + 源码扫描器 |
+| #11 #15 | 现场有 `/mnt/d` 混入的 Windows 工具与独立源码副本 | 宿主兼容过滤、多路径搜索、`source:` 行 |
+
+**做法**：把现场的严格性搬到本机能跑的地方；本机跑不了的（如 GCC 14），用静态检查代替。
+
+### 2.2 「实际用了什么只存在于人的记忆里」
+
+#3 探测与构建两套搜索、#6 陈旧缓存、#12 编的是另一棵树、#19 比的是另一份配置、#20 覆盖率是高估。
+
+**做法**：凡"选了哪个"都打印出来——`toolchain:`、`source:`、`build:`、`stages:`；凡"和上次比"的都有报告（矩阵 JSON）。
+
+### 2.3 「报告本身是坏的」
+
+#13 `%!w` 结构体转储、#14 只看日志尾部、#15 不说跳过了什么、#16 空括号、#27 `rc=-0x7780 ()`。
+
+**做法**：失败信息必须回答**三个问题**——哪一步、哪个文件哪一行、下一步做什么。每条都有单测守着。
+
+---
+
+## 3. 现在的门禁包含什么
+
+`check-all.ps1`，28 步，最近一次结果：**CHECK-ALL PASSED**。
+
+除常规单测与真实植入体 harness 外，与本次工作直接相关的四步：
+
+| 步骤 | 拦什么 |
+|---|---|
+| `ascii guard (console literals)` | 控制台字符串里的非 ASCII（#9） |
+| `doc drift (channel table)` | 手册通道表与代码目录表分叉（#21） |
+| `forward declarations (implicit decls)` | 静态函数在声明前被调用（#16 #17） |
+| `build-channel matrix (quick)` | 通道产物形态与字节（#19 的同类） |
+
+`nightly.ps1` 另外跑**完整矩阵**（8 条通道，逐条记录字节与 SHA-256，与上一份比对）。
+
+---
+
+## 4. 已知限制（交接时必须知道）
+
+| 限制 | 说明 |
+|---|---|
+| HTTP(S) C2 在 C 运行时仍是骨架 | 会话层代码在，但只对自建 stub 验证过，**未与真实 sliver 监听器做过端到端互通** |
+| `--lets-encrypt` 需要公网域名 | IP、内网、无 `--domain` 一律启动即拒绝（v0.31.7） |
+| Debug 产物不可字节比较 | 内含 PDB 签名；比较用 Release |
+| 交互式工具链选择 | 需改协议，`--toolchain` / `--tool-path` 已覆盖实操 |
+| `msvc-wine` 通道 | 本机无 wine，无法验证 |
+| arm64/aarch64 | 只做形态校验，无硬件执行 |
+| 增量构建 | 仍用 `--fresh`，避免陈旧缓存类问题 |
+
+---
+
+## 5. 版本链
+
+| 版本 | 内容 |
+|---|---|
+| v0.30.7 ～ v0.30.10 | V1 可解释的第一次 / V2 过程可见 / V3 默认与脚本化 / V4 溯源 |
+| v0.30.11 | zig Debug SIGILL（UBSan trap）、Debug 不剥符号 |
+| v0.30.12 | Debug 日志、控制台 ASCII |
+| v0.31.0 | ASCII 守卫、文档漂移检查、断言条数、矩阵进 nightly（T4/T2/T3/T1） |
+| v0.31.1 | 源码树搜索扩大、`--cpp-src`、报错列出搜索路径 |
+| v0.31.2 | 拒绝不能在本机运行的工具 |
+| v0.31.3 | 失败信息提取第一条错误、修 `%w` |
+| v0.31.4 | 隐式声明修复 + GCC 14 平价 |
+| v0.31.5 | 打印实际使用的源码树与提交 |
+| v0.31.6 | 五处前置声明、全功能构建、DNS 签名 |
+| v0.31.7 | ACME 域名校验、fatal alert 说明 |
+| **v0.32.0** | 本文档（问题总账），**无功能改动**；分支收口 |
+
+---
+
+## 6. 文档索引
+
+| 文件 | 内容 |
+|---|---|
+| `66-command-verification.md` | 63 条命令的验收表（含断言条数与弱覆盖） |
+| `75-build-matrix.md` | 手工通道矩阵 |
+| `83-build-pipeline-audit.md` | 流水线审计（含一处结论纠正） |
+| `85-vision-and-plan.md` | 五阶段愿景 V1–V5 |
+| `86-release-0.30.11.md` | SIGILL 定位全过程（栈、指令、UB 证据） |
+| `87-release-0.30.12.md` | Debug 日志与 ASCII 根因 |
+| `88-plan-v0.31.0-release.md` | V5 任务展开、门禁阻塞、两次自我纠正 |
+| `89-release-0.31.0.md` | v0.31.0 发行说明（六项回归实测） |
+| `90-release-0.31.1.md` | 找不到源码树 |
+| `91-release-0.31.2.md` | Windows 工具被用于 Linux 构建 |
+| `92-release-0.31.3.md` | `%w` 与日志尾巴 |
+| `93-release-0.31.4.md` | GCC 14 隐式声明 |
+| `94-release-0.31.5.md` | "你改的是哪一棵树" |
+| `95-release-0.31.6.md` | 从不编译的文件是根因 |
+| `96-release-0.31.7.md` | `--lets-encrypt` 与 IP |
+| **`97-field-issues-and-fixes.md`** | 本文（总账） |
