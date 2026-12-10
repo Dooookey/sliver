@@ -193,3 +193,35 @@ B-4 是产品级修复而非测试技巧：任何调用方（含未来的 RPC �
 - **真实 server 进程**：用 `StartHTTPListener` 直接起监听器，未跑完整 `sliver-server`。
 
 这三项是阶段 C 的范围。
+
+---
+
+## 8. 阶段 C 结果（往返 + TLS）
+
+### 判据从"通了"升级为"能干活"
+
+阶段 B 只证明会话建立。阶段 C 加了 `server/c2e2e`（独立包，因为 `server/c2` 的测试不能引入 `server/transport`——
+`transport` → `rpc` → `c2` 会形成 import cycle），并把断言推进到**一条真实 RPC**：
+
+```
+TestHTTPC2PingRoundTripPlaintext   PASS  47.16s   ping round trip ok over session 361db9ed-…
+TestHTTPC2PingRoundTripTLS         PASS  46.80s   ping round trip ok over session 8fb0d3be-…
+```
+
+每个用例都：预留端口 → 经 `generate.GenerateCppImplant`（RPC 的同一路径，含入库）生成植入体 →
+真实 `StartHTTPListener` 在该端口服务 → 启动产物 → 等 `core.Sessions` 出现（**注册信封**到达，不是传输层会话）→
+起进程内 gRPC → `Ping` → 断言 nonce 回显。
+
+**这证明**：命令能穿过 HTTP 传输——请求走植入体的 poll 出去，应答走 POST 回来。明文与自签 TLS 两条都通。
+
+### 顺带修掉的两处
+
+| # | 问题 | 处理 |
+|---|---|---|
+| C-1 | 客户端每次生成 HTTP 植入体都警告"HTTP C2 未实现、真实监听器会回 404" | 已**删除**：该结论不成立。换成就实际踩过两次的提示——`https://` 必须配 `https` 监听器 |
+| C-2 | 这条链路只在手工跑时验证 | 进 `nightly.ps1` 新步骤 `http e2e`（`-SkipHttpE2E` 可跳过），结论并入日志行 |
+
+### 剩余
+
+- 完整 `sliver-server` 进程（现在用 `StartHTTPListener` 直接起监听器，依赖面更小）；
+- `--lets-encrypt` 变体（需要公网域名，离线环境无法验证）。

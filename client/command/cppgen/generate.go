@@ -44,14 +44,22 @@ func GenerateCppCmd(cmd *cobra.Command, con *console.SliverClient, args []string
 			config.GOOS, config.GOARCH, config.Format)
 	}
 
-	// The C runtime speaks the Sliver wire protocol, but not yet the HTTP C2
-	// wire format: a real listener expects the profile-selected encoder plus a
-	// session cipher (age key exchange -> CipherContext), and answers 404 to a
-	// raw framed envelope. Say so instead of letting the artifact look usable.
+	// HTTP(S) used to be warned about here as unimplemented: the C runtime had no encoder or session cipher, so a
+	// real listener answered 404. That is no longer true - the session layer exists and is verified end to end
+	// against a real listener over both plaintext and TLS (server/c2e2e, SLIVER_CPP_HTTP_E2E=1) - so the warning
+	// is gone. What remains worth saying is the mistake that actually reached operators twice: the URL scheme has
+	// to match the listener's type.
 	if config.IncludeHTTP && len(config.C2) > 0 {
-		con.PrintWarnf("HTTP(S) C2 is not implemented yet in the C runtime " +
-			"(no encoder/session-cipher layer): the implant will be answered with " +
-			"404 by a real listener. Use --mtls.\n")
+		for _, c2 := range config.C2 {
+			if c2 == nil {
+				continue
+			}
+			if strings.HasPrefix(c2.URL, "https://") {
+				con.PrintInfof("  note      : https:// needs an https listener (one started with a certificate); " +
+					"a plain `http` listener will refuse the TLS handshake\n")
+				break
+			}
+		}
 	}
 
 	// Say which configuration is being built and what --debug actually did. Until now --debug looked like
