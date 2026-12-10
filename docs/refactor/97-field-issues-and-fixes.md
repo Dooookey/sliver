@@ -205,3 +205,30 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 |---|---|
 | `read-hive` 的**成功**分支（真的拿到某个子键的 hive 字节） | `RegSaveKeyEx` 需要 `SeBackupPrivilege`，本机非管理员拿不到；断言在该环境下固定的是"拒绝且点名子键"这一半 |
 | `HKCU\\Software` 作为写入根 | 同上（Low IL）；代码里保留了这条路径，但没有在本机跑过 |
+
+---
+
+## 9. `feat/implant-commands` 分支（批次 3：进程与执行）
+
+> 4 条命令：`TERMINATE` `EXECUTE_CHILDREN` `EXECUTE` `EXECUTE_WINDOWS`。此前 `EXECUTE` 与
+> `EXECUTE_WINDOWS` 共用一个 `P2 EXECW ok`（它断言的是"长命令期间会话仍应答"），两条命令各自的
+> 退出码与输出都没人验过；`TERMINATE`/`EXECUTE_CHILDREN` 则共用 `P2 REG ok` 的"有应答"。
+
+| # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
+|---|---|---|---|---|
+| 42 | `execute --background` 启动的子进程继承了管道的读端已被关闭的那一端：Windows 上写入报 `ERROR_NO_DATA`，POSIX 上子进程写一行就吃 `SIGPIPE` 死掉 | 后台分支用交互式 `sliver_child_spawn()` 起进程，然后立刻 `sliver_child_free()`；free 会关掉子进程 stdout/stderr 管道的读端 | 新增 `sliver_child_spawn_detached()`（Win32：NUL 标准流 + 不保留句柄；POSIX：`setsid` + `/dev/null`），后台分支改用它 | `P2 EXECUTE-CHILDREN ok`（子进程在 execute-children 里可见且可被 terminate）；POSIX 侧的 SIGPIPE 语义没有本机可跑的断言，已在 §9.2 说明 |
+| 43 | 断言里"用 `ps` 查子进程的父 pid"在本机永远查不到：`ps` 只返回 142～226 个进程，而系统里有 331 个 | **不是缺陷**：沙箱给植入体进程的表本身是过滤过的——让植入体自己跑 `tasklist` 只看到 21 行。`ps` 与微软自带工具看到的是同一份过滤视图 | 断言改为条件式：`ps` 能看到该 pid 时必须等于植入体 pid，看不到就在证据行写明"本机 ps 只看到 N 个进程，父 pid 检查跳过" | `P2 EXECUTE-CHILDREN ok` 的证据行；环境事实记在此处 |
+| — | `EXECUTE` 与 `EXECUTE_WINDOWS` 共用一个标记 | 两条命令的退出码/输出从未被分别断言，`exit 7` 的 `Status` 只在旧的对数行里打印过 | 各自一条断言：stdout 内容、`Status`（含 `exit 7` → 7）、`Pid != 0` | `P2 EXECUTE ok`、`P2 EXECUTE-WINDOWS ok` |
+
+### 9.1 为什么 #42 没有"先红"
+
+它是读代码时发现的，不是断言跑红的：本机的 `cmd /c ping` 写入失败后仍会继续跑，所以断言看到的子进程
+在两个版本里都活着。修复仍然保留，因为 POSIX 上这不是"写入失败"而是 `SIGPIPE` 直接杀进程，而本机没有
+能跑 Linux 植入体的环境。**这条按"已修、未由红变绿"记录，不当成验证过的修复。**
+
+### 9.2 批次 3 未验证的部分
+
+| 项 | 原因 |
+|---|---|
+| POSIX 上后台子进程不再被 `SIGPIPE` 杀死 | 本机只跑 Windows 植入体；posix 侧只有 `-Werror` 编译与 ctest |
+| `EXECUTE_CHILDREN` 的"父 pid 是植入体" | 见 #43：本机沙箱过滤进程表，`ps` 看不到该子进程；有可见时才断言 |

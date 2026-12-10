@@ -18,8 +18,8 @@
 |---|---|
 | 路由总数 | 63 |
 | 验收表已列 | 63 |
-| **至少有一条专属断言** | **38** |
-| 只有共享断言（定位不到单条命令） | 25 |
+| **至少有一条专属断言** | **42** |
+| 只有共享断言（定位不到单条命令） | 21 |
 | 无断言 | 0 |
 
 共享标记意味着**一个检查代表多条命令**：它红了只能说明这一组出了问题，定位不到是哪条。
@@ -41,23 +41,23 @@
 | `chown <path>` | `CHOWN` (111) | `chown root:root /tmp/c.txt` | 有权限时成功并返回；无权限时返回带标签错误（win32/errno），不静默成功 | 1 条（专属） |
 | `download <path>` | `DOWNLOAD` (7) | `download /tmp/c.txt` | 返回文件字节，长度与源文件一致（受 MaxBytes 限制时截断并注明） | 1 条（专属） |
 | `upload <local> <remote>` | `UPLOAD` (9) | `upload ./local.txt /tmp/up.txt` | 返回目标路径；`download /tmp/up.txt` 回读与本地逐字节一致（控制台始终 gzip，植入体必须解压）；目标已存在且未带 overwrite 时报错 | 1 条（专属） |
-| `grep <pattern> <path>` | `GREP` (129) | `grep root /etc/passwd` | 返回命中行与行号；不存在的模式返回空结果而非报错 | 1 条（含 1 个共享） |
+| `grep <pattern> <path>` | `GREP` (129) | `grep root /etc/passwd` | 返回命中行与行号；不存在的模式返回空结果而非报错 | 1 条（专属） |
 
 ## 进程
 
 | 客户端命令 | RPC (type) | 示例测试命令 | 通过标准 | 断言 |
 |---|---|---|---|---|
 | `ps` | `PS` (18) | `ps` | PID/PPID/Owner/CmdLine/Arch 均非空；Arch 为 x86_64/arm64 之一 | 1 条（专属） |
-| `terminate <pid>` | `TERMINATE` (45) | `terminate <ps 里的 pid>` | 目标进程消失；返回 pid；不存在的 pid 报错 | 1 条（含 1 个共享） |
-| `execute-children` | `EXECUTE_CHILDREN` (136) | `execute-children` | 返回子进程列表；父 pid 与当前植入体一致 | 1 条（含 1 个共享） |
+| `terminate <pid>` | `TERMINATE` (45) | `terminate <ps 里的 pid>` | 目标进程消失；返回 pid；不存在的 pid 报错 | 1 条（专属） |
+| `execute-children` | `EXECUTE_CHILDREN` (136) | `execute-children` | 返回子进程列表；父 pid 与当前植入体一致 | 1 条（专属） |
 | `procdump <pid>` | `PROCESS_DUMP` (24) | `procdump <pid>` | 返回 minidump，前 4 字节为 MDMP（P2 PROCDUMP）；无权限时报错 | 1 条（专属） |
 
 ## 执行
 
 | 客户端命令 | RPC (type) | 示例测试命令 | 通过标准 | 断言 |
 |---|---|---|---|---|
-| `execute <path> [args]` | `EXECUTE` (44) | `execute -o /bin/echo hi` | 异步返回 stdout='hi'、status=0、pid>0 | 1 条（含 1 个共享） |
-| `execute -o <cmd>` | `EXECUTE_WINDOWS` (70) | `execute -o cmd.exe /c echo hi` | stdout 含 hi；ping 在长命令期间仍有应答（P2 EXECW 断言） | 2 条（含 1 个共享） |
+| `execute <path> [args]` | `EXECUTE` (44) | `execute -o /bin/echo hi` | 异步返回 stdout 含 hi、status=0、pid>0；`cmd /c exit 7` 的 Status 必须是 7（退出码原样上报） | 1 条（专属） |
+| `execute -o <cmd>` | `EXECUTE_WINDOWS` (70) | `execute -o cmd.exe /c echo hi` | stdout 含 hi；ping 在长命令期间仍有应答（P2 EXECW 断言） | 3 条（专属） |
 | `shell` | `SHELL` (20) | `shell` | 进入交互 shell；`whoami` 在同一条通道返回；`exit` 后回到控制台 | 1 条（含 1 个共享） |
 | `（shell 内部）` | `SHELL_RESIZE` (135) | `（shell 内）窗口缩放` | 无输出、通道不中断；随后的 shell 命令仍可用 | 1 条（含 1 个共享） |
 | `execute -t / task` | `TASK` (2) | `execute -t <b64>` | 空请求被拒（把 Pid 与 Data 都要求的错误原文打出来，P2 TASK） | 1 条（专属） |
@@ -142,10 +142,8 @@
 
 | 共享标记 | 覆盖命令数 | 命令 |
 |---|---|---|
-| `P2 MISC ok` | 16 | `INVOKE_GETSYSTEM`, `MEMFILES_ADD`, `STOP_SERVICE`, `MEMFILES_RM`, `GETPRIVS`, `SCREENSHOT`, `CHTIMES`, `SHELL_RESIZE`, `RECONFIGURE`, `CURRENT_TOKEN_OWNER`, `SHELL`, `REV_TO_SELF`, `CHMOD`, `LS`, `MAKE_TOKEN`, `MEMFILES_LIST` |
-| `P2 SVC ok` | 6 | `REMOVE_SERVICE`, `SERVICE_DETAIL`, `IFCONFIG`, `SERVICES`, `MOUNT`, `START_SERVICE_BY_NAME` |
-| `P2 REG ok` | 3 | `TERMINATE`, `GREP`, `EXECUTE_CHILDREN` |
-| `P2 EXECW ok` | 2 | `EXECUTE`, `EXECUTE_WINDOWS` |
+| `P2 MISC ok` | 16 | `STOP_SERVICE`, `GETPRIVS`, `CURRENT_TOKEN_OWNER`, `RECONFIGURE`, `MEMFILES_RM`, `MEMFILES_ADD`, `SHELL`, `SHELL_RESIZE`, `CHTIMES`, `MAKE_TOKEN`, `LS`, `SCREENSHOT`, `INVOKE_GETSYSTEM`, `MEMFILES_LIST`, `REV_TO_SELF`, `CHMOD` |
+| `P2 SVC ok` | 6 | `MOUNT`, `SERVICES`, `IFCONFIG`, `REMOVE_SERVICE`, `SERVICE_DETAIL`, `START_SERVICE_BY_NAME` |
 
 这些命令当前靠组标记兜底。给它们各自一条会失败的检查之前，回归只能定位到组。
 
