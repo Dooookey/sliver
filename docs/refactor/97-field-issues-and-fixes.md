@@ -158,6 +158,7 @@
 | 35 | 目标文件已存在时 `upload` 不带 `-o` 会**追加**内容，且报 `WrittenFiles=1` | 实现用 `fopen(overwrite ? "wb" : "ab")`，把"未要求覆盖"当成"追加"；Go 植入体用 `os.Create` 并明确拒绝未带 overwrite 的覆盖 | 目标存在且未带 overwrite 时返回 `<path> exists, but the overwrite flag was not set` | `P2 UPLOAD ok` 的 no-overwrite 断言 |
 | 36 | `rm -r C:\`（或 `/`）会真的递归删除卷根 | `rm` 没有 Go 植入体的卷根保护（`cowardly refusing to remove volume root without force`） | 新增平台函数 `sliver_fs_is_volume_root`，`rm` 在非 force 时拒绝 | `P2 RM ok`（对当前盘卷根发**非递归**请求，要求错误里出现 `force`）+ `platform_units` 单测 |
 | 37 | `cp <目录> <目标>` 在 POSIX 上"成功"，目标是个空文件 | `sliver_fs_copy` 的 `fread` 循环把读错误当成 EOF（POSIX 上目录能打开、读取失败），0 字节被当成复制完成 | 循环后检查 `ferror(in)` 并返回错误 | `platform_units` 单测 `copying a directory fails`（两个平台都跑） |
+| 38 | 门禁里 `dns block retry (drop 3)` 红：`STUB DNS RESULT ok` 缺失，看上去像植入体丢了任务结果 | 该用例连丢 3 个块请求，植入体要走完 3 次内部尝试（各 3 s）再重问，约 16 s 后才发送结果；脚本固定 `Start-Sleep -Seconds 20`，只剩约 4 s 给上传。植入体日志停在传输中途，说明它在干活，是**窗口**不对 | 改为等 stub 报出 `STUB DNS RESULT ok`（最少 5 s，上限 45 s），超时仍然失败 | `dns-stub-selftest -DropBlock 3` 本身；与 reconnect 检查同一套「等事件、时钟只兜底」的写法 |
 
 ### 7.1 批次 1 里没有红的断言
 
