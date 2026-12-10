@@ -18,8 +18,8 @@
 |---|---|
 | 路由总数 | 63 |
 | 验收表已列 | 63 |
-| **至少有一条专属断言** | **22** |
-| 只有共享断言（定位不到单条命令） | 41 |
+| **至少有一条专属断言** | **31** |
+| 只有共享断言（定位不到单条命令） | 32 |
 | 无断言 | 0 |
 
 共享标记意味着**一个检查代表多条命令**：它红了只能说明这一组出了问题，定位不到是哪条。
@@ -30,17 +30,17 @@
 | 客户端命令 | RPC (type) | 示例测试命令 | 通过标准 | 断言 |
 |---|---|---|---|---|
 | `ls [path]` | `LS` (5) | `ls /tmp` | 列出条目；每项 Name 非空，Mode 有值；同一路径再跑一次结果稳定 | 2 条（含 1 个共享） |
-| `pwd` | `PWD` (12) | `pwd` | 输出绝对路径；`cd /tmp` 后 `pwd` 显示 /tmp | 1 条（含 1 个共享） |
-| `cd <path>` | `CD` (11) | `cd /tmp` | 返回 chdir 后的 cwd，且随后 `pwd` 与之一致；不存在的路径返回带标签错误 | 1 条（含 1 个共享） |
-| `rm [-r] <path>` | `RM` (14) | `mkdir /tmp/v66 && rm /tmp/v66` | 返回同一路径；删除后 `ls /tmp` 不再出现 | 1 条（含 1 个共享） |
-| `mkdir <path>` | `MKDIR` (16) | `mkdir /tmp/v66dir` | 返回路径且 `ls /tmp` 能看到；重复创建同名目录报错而不是假成功 | 1 条（含 1 个共享） |
-| `cp <src> <dst>` | `CP` (127) | `cp /tmp/a.txt /tmp/b.txt` | 返回任务结果；`ls` 能看到 b.txt 且内容与 a.txt 一致 | 1 条（含 1 个共享） |
-| `mv <src> <dst>` | `MV` (98) | `mv /tmp/b.txt /tmp/c.txt` | 返回任务结果；b.txt 消失、c.txt 存在 | 1 条（含 1 个共享） |
+| `pwd` | `PWD` (12) | `pwd` | 输出绝对路径；`cd /tmp` 后 `pwd` 显示 /tmp | 1 条（专属） |
+| `cd <path>` | `CD` (11) | `cd /tmp` | 返回 chdir 后的 cwd，且随后 `pwd` 与之一致；不存在的路径返回带标签错误，并带系统原因（errno/GetLastError） | 1 条（专属） |
+| `rm [-r] <path>` | `RM` (14) | `mkdir /tmp/v66 && rm /tmp/v66` | 返回同一路径；删除后 `ls /tmp` 不再出现；非空目录不带 -r 时报错；卷根不带 force 时拒绝 | 1 条（专属） |
+| `mkdir <path>` | `MKDIR` (16) | `mkdir /tmp/v66dir` | 返回路径且 `ls /tmp` 能看到；同名目录已存在视为成功（对齐 Go 的 os.MkdirAll），但同名路径是文件时报错 | 1 条（专属） |
+| `cp <src> <dst>` | `CP` (127) | `cp /tmp/a.txt /tmp/b.txt` | 返回任务结果；`ls` 能看到 b.txt 且内容与 a.txt 一致 | 1 条（专属） |
+| `mv <src> <dst>` | `MV` (98) | `mv /tmp/b.txt /tmp/c.txt` | 返回任务结果；b.txt 消失、c.txt 存在 | 1 条（专属） |
 | `chmod <mode> <path>` | `CHMOD` (109) | `chmod 600 /tmp/c.txt` | 返回结果；`ls -l` 权限位变为 600 | 1 条（含 1 个共享） |
 | `chtimes <path>` | `CHTIMES` (113) | `chtimes /tmp/c.txt` | 返回结果；mtime 被更新 | 1 条（含 1 个共享） |
 | `chown <path>` | `CHOWN` (111) | `chown root:root /tmp/c.txt` | 有权限时成功并返回；无权限时返回带标签错误（win32/errno），不静默成功 | 1 条（专属） |
-| `download <path>` | `DOWNLOAD` (7) | `download /tmp/c.txt` | 返回文件字节，长度与源文件一致（受 MaxBytes 限制时截断并注明） | 1 条（含 1 个共享） |
-| `upload <local> <remote>` | `UPLOAD` (9) | `upload ./local.txt /tmp/up.txt` | 返回目标路径；`download /tmp/up.txt` 内容与本地一致 | 1 条（含 1 个共享） |
+| `download <path>` | `DOWNLOAD` (7) | `download /tmp/c.txt` | 返回文件字节，长度与源文件一致（受 MaxBytes 限制时截断并注明） | 1 条（专属） |
+| `upload <local> <remote>` | `UPLOAD` (9) | `upload ./local.txt /tmp/up.txt` | 返回目标路径；`download /tmp/up.txt` 回读与本地逐字节一致（控制台始终 gzip，植入体必须解压）；目标已存在且未带 overwrite 时报错 | 1 条（专属） |
 | `grep <pattern> <path>` | `GREP` (129) | `grep root /etc/passwd` | 返回命中行与行号；不存在的模式返回空结果而非报错 | 1 条（含 1 个共享） |
 
 ## 进程
@@ -82,7 +82,7 @@
 
 | 客户端命令 | RPC (type) | 示例测试命令 | 通过标准 | 断言 |
 |---|---|---|---|---|
-| `env [name]` | `ENV` (66) | `env PATH` | 只返回 PATH 一行；`env` 返回全部且有 PATH | 1 条（含 1 个共享） |
+| `env [name]` | `ENV` (66) | `env PATH` | 只返回 PATH 一行；`env` 返回全部且有 PATH | 1 条（专属） |
 | `setenv <k> <v>` | `SET_ENV` (68) | `setenv SLIVER_V66 1` | 随后 `execute -o env` 的子进程能看到 SLIVER_V66=1 | 1 条（专属） |
 | `unsetenv <k>` | `UNSET_ENV` (85) | `unsetenv SLIVER_V66` | 子进程看不到该变量 | 1 条（专属） |
 
@@ -142,10 +142,9 @@
 
 | 共享标记 | 覆盖命令数 | 命令 |
 |---|---|---|
-| `P2 MISC ok` | 17 | `MEMFILES_LIST`, `SHELL_RESIZE`, `CURRENT_TOKEN_OWNER`, `REGISTRY_READ_HIVE`, `SCREENSHOT`, `MEMFILES_ADD`, `RECONFIGURE`, `GETPRIVS`, `SHELL`, `LS`, `CHMOD`, `INVOKE_GETSYSTEM`, `MEMFILES_RM`, `STOP_SERVICE`, `CHTIMES`, `MAKE_TOKEN`, `REV_TO_SELF` |
-| `P2 REG ok` | 9 | `GREP`, `REGISTRY_SUBKEYS_LIST`, `REGISTRY_CREATE_KEY`, `TERMINATE`, `EXECUTE_CHILDREN`, `REGISTRY_DELETE_KEY`, `REGISTRY_WRITE`, `REGISTRY_READ`, `REGISTRY_LIST_VALUES` |
-| `P2 FILES ok` | 9 | `DOWNLOAD`, `CD`, `ENV`, `CP`, `UPLOAD`, `MKDIR`, `PWD`, `MV`, `RM` |
-| `P2 SVC ok` | 6 | `SERVICE_DETAIL`, `IFCONFIG`, `SERVICES`, `REMOVE_SERVICE`, `MOUNT`, `START_SERVICE_BY_NAME` |
+| `P2 MISC ok` | 17 | `RECONFIGURE`, `CURRENT_TOKEN_OWNER`, `REV_TO_SELF`, `CHMOD`, `GETPRIVS`, `STOP_SERVICE`, `INVOKE_GETSYSTEM`, `MEMFILES_RM`, `SCREENSHOT`, `SHELL_RESIZE`, `REGISTRY_READ_HIVE`, `MEMFILES_ADD`, `MEMFILES_LIST`, `CHTIMES`, `LS`, `MAKE_TOKEN`, `SHELL` |
+| `P2 REG ok` | 9 | `REGISTRY_READ`, `REGISTRY_CREATE_KEY`, `REGISTRY_SUBKEYS_LIST`, `REGISTRY_WRITE`, `REGISTRY_DELETE_KEY`, `GREP`, `TERMINATE`, `EXECUTE_CHILDREN`, `REGISTRY_LIST_VALUES` |
+| `P2 SVC ok` | 6 | `IFCONFIG`, `START_SERVICE_BY_NAME`, `SERVICES`, `MOUNT`, `REMOVE_SERVICE`, `SERVICE_DETAIL` |
 | `P2 EXECW ok` | 2 | `EXECUTE_WINDOWS`, `EXECUTE` |
 
 这些命令当前靠组标记兜底。给它们各自一条会失败的检查之前，回归只能定位到组。

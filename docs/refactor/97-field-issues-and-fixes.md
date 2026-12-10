@@ -141,3 +141,34 @@
 | `95-release-0.31.6.md` | 从不编译的文件是根因 |
 | `96-release-0.31.7.md` | `--lets-encrypt` 与 IP |
 | **`97-field-issues-and-fixes.md`** | 本文（总账） |
+
+---
+
+## 7. `feat/implant-commands` 分支（批次 1）
+
+> 范围：`docs/refactor/100-plan-implant-commands.md` 的批次 1（文件与环境，9 条命令）。
+> 每条都按"写断言 → 先看到红 → 修实现 → 转绿"走；没有红的断言也记在这里，写明它固定的是什么事实。
+
+| # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
+|---|---|---|---|---|
+| 31 | **所有拨 IP 的 mTLS 会话握手失败**（`tls: handshake failed rc=-0x5d80`），真实植入体 harness 从第一步就红 | `451bcaa` 为了"不给 IP 发 SNI"改成按条件**不调用** `mbedtls_ssl_set_hostname()`；mbedTLS 3.6.8 在 `authmode=REQUIRED` 且该函数从未被调用时直接返回 `MBEDTLS_ERR_SSL_CERTIFICATE_VERIFICATION_WITHOUT_HOSTNAME`，ClientHello 都发不出去 | 对 IP 显式调用 `mbedtls_ssl_set_hostname(ssl, NULL)`：标记"已调用"、不发 SNI、不做 CN 校验，证书链仍按固定 CA 验证（与 Go 植入体一致） | 门禁新增一步 `tls handshake (client dials an IP literal)`（约 15 秒，先重编 implant 再握手；打印被测二进制的构建时间） |
+| 32 | `mkdir <已存在的文件>` 返回成功，操作员看到"已创建" | `mkdir(2)`/`CreateDirectoryA` 对"已存在的文件"和"已存在的目录"都报 EEXIST，实现把两者都当成功（本意只是对齐 Go 的 `os.MkdirAll`） | 只有"已存在的**目录**"算成功；路径是文件时返回带标签错误 | `P2 MKDIR ok`（文件碰撞断言）+ `platform_units` 单测 `mkdir over an existing file fails` |
+| 33 | `cd`/`rm`/`mkdir` 失败只说 `...: failed`，不说原因；同类 `cp`/`mv`/`chmod`/`chtimes` 都带原因 | 三个 handler 没调 `sliver_fs_error_message`，平台层也没记录 `errno`/`GetLastError` | 平台层在 chdir/remove/mkdir 失败时记录错误码；三个 handler 输出 `命令 路径: 系统原因`；Win32 的 FormatMessage 文本去掉尾部 CRLF | `P2 CD ok`（要求错误含路径，且**不是**以 `failed` 结尾）+ `P2 MKDIR ok` 的失败文本 |
+| 34 | **控制台上传的文件在目标端是 gzip 流**：`upload` 之后 `download` 回读与本地不一致 | 控制台始终 `Encoder="gzip"`（`client/command/filesystem/upload.go`），植入体从未读取 `UploadReq.Encoder`（字段 2），把压缩后的字节直接落盘 | 解码 `Encoder`：`gzip` 走 `sliver_gzip_decompress`（上限 `SLIVER_UPLOAD_MAX_BYTES`，防解压炸弹），解码失败返回错误 | `P2 UPLOAD ok`（gzip 载荷 → 明文落盘 + 回读比对），原有 raw 路径断言保留 |
+| 35 | 目标文件已存在时 `upload` 不带 `-o` 会**追加**内容，且报 `WrittenFiles=1` | 实现用 `fopen(overwrite ? "wb" : "ab")`，把"未要求覆盖"当成"追加"；Go 植入体用 `os.Create` 并明确拒绝未带 overwrite 的覆盖 | 目标存在且未带 overwrite 时返回 `<path> exists, but the overwrite flag was not set` | `P2 UPLOAD ok` 的 no-overwrite 断言 |
+| 36 | `rm -r C:\`（或 `/`）会真的递归删除卷根 | `rm` 没有 Go 植入体的卷根保护（`cowardly refusing to remove volume root without force`） | 新增平台函数 `sliver_fs_is_volume_root`，`rm` 在非 force 时拒绝 | `P2 RM ok`（对当前盘卷根发**非递归**请求，要求错误里出现 `force`）+ `platform_units` 单测 |
+| 37 | `cp <目录> <目标>` 在 POSIX 上"成功"，目标是个空文件 | `sliver_fs_copy` 的 `fread` 循环把读错误当成 EOF（POSIX 上目录能打开、读取失败），0 字节被当成复制完成 | 循环后检查 `ferror(in)` 并返回错误 | `platform_units` 单测 `copying a directory fails`（两个平台都跑） |
+
+### 7.1 批次 1 里没有红的断言
+
+`PWD` `DOWNLOAD` `CP` `MV` `ENV` 五次断言写好后**第一次跑就是绿的**：它们固定的可观察事实（绝对路径、字节数 + `Stop` + 截断说明、`BytesWritten` + 目标内容 + 源仍在、源消失 + 目标内容、键值 + unset 后消失）在当前实现上本来就成立。
+
+`100` 第 2 节写"断言写好后先确认它在当前实现上是失败的——否则这条断言没有价值"，这句话**过强**：它把"断言的价值"绑在"当前有缺陷"上。上面五条的价值是回归网——没有它们，`cd` 截断路径、`mv` 退化成复制、`download` 静默截断都不会有人发现。真实判据应该是"断言能否指出哪条命令、哪个字段不对"，这一批九条都满足。
+
+### 7.2 同批次发现、但明确不在这批修的问题
+
+| 现象 | 为什么不修 |
+|---|---|
+| `upload -d`（目录上传：`IsDirectory` + tar.gz）未实现，植入体会把归档写成单个文件 | 需要 tar 解包器，属批次外的新功能；断言目前只固定"文件上传"语义，目录上传仍是已知缺口 |
+| `mkdir a/b/c` 不建父目录（Go 是 `os.MkdirAll`） | 语义扩大，需单独评估；现在至少返回带原因的错误，不再"假成功" |
+| `command_verification.py` 的 `MARKER` 里 `LS` 被定义两次（前一处 `P0 RPCERR ok` 被后一处 `P2 MISC ok` 覆盖） | 属批次 5（`LS`），届时一并清理 |
