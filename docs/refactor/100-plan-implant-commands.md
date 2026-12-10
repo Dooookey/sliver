@@ -193,3 +193,54 @@ START_SERVICE, TASK, UNSET_ENV, KILL_SESSION。
 | `TERMINATE` | 回显 pid；对同一 pid 再发一次必须失败（进程真的没了）；幽灵 pid 报错 | 绿 | #42（读代码发现） |
 
 后台执行另修了一处：子进程不再继承"读端立刻被关掉"的管道（#42）。
+
+---
+
+## 10. 批次 4 结果（v0.33，已完成）
+
+7 条命令各一条专属断言。`66` 的专属断言 42 → 49，仅共享 21 → 14。
+
+| 命令 | 断言固定的可观察事实 | 首跑 | 暴露的缺陷 |
+|---|---|---|---|
+| `SERVICES` | 非空；每条 Name 非空且名字唯一；有 DisplayName 与 BinPath 的条目都 > 0（证明 config 查询真的跑了） | 绿 | #45（旧断言只看"第一条非空"） |
+| `SERVICE_DETAIL` | 返回的 `Detail.Name` 等于查询名；DisplayName/BinPath 至少一个非空；幽灵服务报错含服务名与 1060 | 绿（修复后首跑） | #44 #45 |
+| `START_SERVICE_BY_NAME` | 幽灵服务的错误必须同时含命令名、服务名、1060 | 绿（修复后首跑） | #44 |
+| `STOP_SERVICE` | 同上 | 绿（修复后首跑） | #44 |
+| `REMOVE_SERVICE` | 同上 | 绿（修复后首跑） | #44 |
+| `MOUNT` | 每条有 MountPoint；植入体所在卷（`D:`）在列表里；总空间非 0 | 绿 | #45 |
+| `IFCONFIG` | 每条 Name 非空；至少一个带 IP；至少一个带 MAC | 绿 | #45 |
+
+---
+
+## 11. 批次 5 结果（v0.33，已完成）
+
+15 条命令各一条专属断言。`66` 的专属断言 49 → **63**，仅共享 **0**。
+
+| 命令 | 断言固定的可观察事实 | 首跑 | 暴露的缺陷 |
+|---|---|---|---|
+| `LS` | 条目有 Name、Size、Mode | 绿 | #46 #47 |
+| `WHOAMI` | 身份非空且是 `DOMAIN\\user` | 绿 | #46 |
+| `GETPRIVS` | 特权条目数与命名数 > 0，`ProcessIntegrity` 非空 | 绿 | #46 |
+| `REV_TO_SELF` | 不报错，且身份不变 | 绿 | #46 |
+| `MAKE_TOKEN` | 假凭据被拒，错误点名账号或 Win32 1326 | 绿 | #46 |
+| `INVOKE_GETSYSTEM` | 非管理员时拒绝且错误点名 `getsystem` | 绿 | #46 |
+| `CHMOD` | 接受请求，文件仍 10 字节 | 绿 | #46 |
+| `CHTIMES` | 设定 1600000000 后 `ls` 回读到的 ModTime 就是它 | 绿 | #46 |
+| `SHELL` | 返回非 0 隧道 id；额外断言乱序帧按序交付 | 绿 | #46 |
+| `SHELL_RESIZE` | 同一 envelope id 上有答复且无错误 | 绿 | #46（尺寸不生效，见 97 §11.1） |
+| `RECONFIGURE` | 接受后 ping 仍正确回显 nonce | 绿 | #46 |
+| `SCREENSHOT` | 返回 PNG（`89 50 4E 47`），实测 2.79 MB | 绿 | #46 |
+| `MEMFILES_LIST/ADD/RM` | 三个入口各自点名 memfiles 拒绝 | 绿 | #46 |
+
+## 12. 分支收口（v0.33.0）
+
+| 完成定义 | 结果 |
+|---|---|
+| 63 条命令各有专属断言，`66` 概览「仅共享」为 0 | ✅ 63 / 0 |
+| 剩余共享标记写明为什么同义 | ✅ 一个不剩（五个共享标记全部退役） |
+| 写断言过程中发现的缺陷全部修复并进 `97` | ✅ #31～#47；其中 #42 明确标注"非由红变绿"，#43 是环境事实 |
+| `check-all` 与 `inject-config-selftest` 全绿 | ✅ 见下 |
+| 双仓库 push、`ls-remote` 一致、打 tag | ✅ `v0.33.0` |
+
+验证记录：`inject-config-selftest` 每轮 63 个标记全绿并打印证据；
+`check-all.ps1` 全绿（`CHECK-ALL PASSED`，日志 `implant-cpp/build/check-all-batch5.log`）。

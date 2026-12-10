@@ -18,8 +18,8 @@
 |---|---|
 | 路由总数 | 63 |
 | 验收表已列 | 63 |
-| **至少有一条专属断言** | **42** |
-| 只有共享断言（定位不到单条命令） | 21 |
+| **至少有一条专属断言** | **63** |
+| 只有共享断言（定位不到单条命令） | 0 |
 | 无断言 | 0 |
 
 共享标记意味着**一个检查代表多条命令**：它红了只能说明这一组出了问题，定位不到是哪条。
@@ -29,15 +29,15 @@
 
 | 客户端命令 | RPC (type) | 示例测试命令 | 通过标准 | 断言 |
 |---|---|---|---|---|
-| `ls [path]` | `LS` (5) | `ls /tmp` | 列出条目；每项 Name 非空，Mode 有值；同一路径再跑一次结果稳定 | 2 条（含 1 个共享） |
+| `ls [path]` | `LS` (5) | `ls /tmp` | 列出条目；每项 Name 非空，Mode 有值；同一路径再跑一次结果稳定 | 2 条（专属） |
 | `pwd` | `PWD` (12) | `pwd` | 输出绝对路径；`cd /tmp` 后 `pwd` 显示 /tmp | 1 条（专属） |
 | `cd <path>` | `CD` (11) | `cd /tmp` | 返回 chdir 后的 cwd，且随后 `pwd` 与之一致；不存在的路径返回带标签错误，并带系统原因（errno/GetLastError） | 1 条（专属） |
 | `rm [-r] <path>` | `RM` (14) | `mkdir /tmp/v66 && rm /tmp/v66` | 返回同一路径；删除后 `ls /tmp` 不再出现；非空目录不带 -r 时报错；卷根不带 force 时拒绝 | 1 条（专属） |
 | `mkdir <path>` | `MKDIR` (16) | `mkdir /tmp/v66dir` | 返回路径且 `ls /tmp` 能看到；同名目录已存在视为成功（对齐 Go 的 os.MkdirAll），但同名路径是文件时报错 | 1 条（专属） |
 | `cp <src> <dst>` | `CP` (127) | `cp /tmp/a.txt /tmp/b.txt` | 返回任务结果；`ls` 能看到 b.txt 且内容与 a.txt 一致 | 1 条（专属） |
 | `mv <src> <dst>` | `MV` (98) | `mv /tmp/b.txt /tmp/c.txt` | 返回任务结果；b.txt 消失、c.txt 存在 | 1 条（专属） |
-| `chmod <mode> <path>` | `CHMOD` (109) | `chmod 600 /tmp/c.txt` | 返回结果；`ls -l` 权限位变为 600 | 1 条（含 1 个共享） |
-| `chtimes <path>` | `CHTIMES` (113) | `chtimes /tmp/c.txt` | 返回结果；mtime 被更新 | 1 条（含 1 个共享） |
+| `chmod <mode> <path>` | `CHMOD` (109) | `chmod 600 /tmp/c.txt` | 返回结果；`ls -l` 权限位变为 600 | 1 条（专属） |
+| `chtimes <path>` | `CHTIMES` (113) | `chtimes /tmp/c.txt` | 返回结果；mtime 被更新 | 1 条（专属） |
 | `chown <path>` | `CHOWN` (111) | `chown root:root /tmp/c.txt` | 有权限时成功并返回；无权限时返回带标签错误（win32/errno），不静默成功 | 1 条（专属） |
 | `download <path>` | `DOWNLOAD` (7) | `download /tmp/c.txt` | 返回文件字节，长度与源文件一致（受 MaxBytes 限制时截断并注明） | 1 条（专属） |
 | `upload <local> <remote>` | `UPLOAD` (9) | `upload ./local.txt /tmp/up.txt` | 返回目标路径；`download /tmp/up.txt` 回读与本地逐字节一致（控制台始终 gzip，植入体必须解压）；目标已存在且未带 overwrite 时报错 | 1 条（专属） |
@@ -58,8 +58,8 @@
 |---|---|---|---|---|
 | `execute <path> [args]` | `EXECUTE` (44) | `execute -o /bin/echo hi` | 异步返回 stdout 含 hi、status=0、pid>0；`cmd /c exit 7` 的 Status 必须是 7（退出码原样上报） | 1 条（专属） |
 | `execute -o <cmd>` | `EXECUTE_WINDOWS` (70) | `execute -o cmd.exe /c echo hi` | stdout 含 hi；ping 在长命令期间仍有应答（P2 EXECW 断言） | 3 条（专属） |
-| `shell` | `SHELL` (20) | `shell` | 进入交互 shell；`whoami` 在同一条通道返回；`exit` 后回到控制台 | 1 条（含 1 个共享） |
-| `（shell 内部）` | `SHELL_RESIZE` (135) | `（shell 内）窗口缩放` | 无输出、通道不中断；随后的 shell 命令仍可用 | 1 条（含 1 个共享） |
+| `shell` | `SHELL` (20) | `shell` | 进入交互 shell；`whoami` 在同一条通道返回；`exit` 后回到控制台 | 2 条（专属） |
+| `（shell 内部）` | `SHELL_RESIZE` (135) | `（shell 内）窗口缩放` | 无输出、通道不中断；随后的 shell 命令仍可用 | 1 条（专属） |
 | `execute -t / task` | `TASK` (2) | `execute -t <b64>` | 空请求被拒（把 Pid 与 Data 都要求的错误原文打出来，P2 TASK） | 1 条（专属） |
 | `ssh <host> <cmd>` | `SSH_COMMAND` (86) | `ssh user@host whoami` | 返回命令输出；连接失败给出错误（P2 SSH） | 1 条（专属） |
 | `execute-assembly <file>` | `INVOKE_EXECUTE_ASSEMBLY` (34) | `execute-assembly ./asm.exe` | 空请求被拒；`--process` 报『not implemented』（P2 EXECASSEMBLY） | 2 条（专属） |
@@ -70,12 +70,12 @@
 
 | 客户端命令 | RPC (type) | 示例测试命令 | 通过标准 | 断言 |
 |---|---|---|---|---|
-| `whoami` | `CURRENT_TOKEN_OWNER` (100) | `whoami` | Windows：返回 user/domain；Linux：返回 username/uid/gid | 1 条（含 1 个共享） |
-| `getprivs` | `GETPRIVS` (87) | `getprivs` | Windows：令牌特权列表非空；Linux：返回 euid/capabilities | 1 条（含 1 个共享） |
-| `make-token -u -d -p` | `MAKE_TOKEN` (64) | `make-token -u user -d DOMAIN -p pass` | Windows：返回令牌；密码错报错。Linux：明确报不支持 | 1 条（含 1 个共享） |
+| `whoami` | `CURRENT_TOKEN_OWNER` (100) | `whoami` | Windows：返回 user/domain；Linux：返回 username/uid/gid | 1 条（专属） |
+| `getprivs` | `GETPRIVS` (87) | `getprivs` | Windows：令牌特权列表非空；Linux：返回 euid/capabilities | 1 条（专属） |
+| `make-token -u -d -p` | `MAKE_TOKEN` (64) | `make-token -u user -d DOMAIN -p pass` | Windows：返回令牌；密码错报错。Linux：明确报不支持 | 1 条（专属） |
 | `impersonate <token>` | `IMPERSONATE` (26) | `impersonate <make-token 返回的 token>` | `whoami` 变为目标用户；未知用户报错（P2 IMPERSONATE） | 1 条（专属） |
-| `rev2self` | `REV_TO_SELF` (31) | `rev2self` | `whoami` 恢复为原用户；Linux 明确报不支持 | 1 条（含 1 个共享） |
-| `getsystem` | `INVOKE_GETSYSTEM` (32) | `getsystem` | Windows：`whoami` 变为 SYSTEM；权限不足时报错而非静默。Linux 不支持 | 1 条（含 1 个共享） |
+| `rev2self` | `REV_TO_SELF` (31) | `rev2self` | `whoami` 恢复为原用户；Linux 明确报不支持 | 1 条（专属） |
+| `getsystem` | `INVOKE_GETSYSTEM` (32) | `getsystem` | Windows：`whoami` 变为 SYSTEM；权限不足时报错而非静默。Linux 不支持 | 1 条（专属） |
 | `runas <user> <pass>` | `RUNAS` (28) | `runas user DOMAIN pass` | 空参数被拒并给出『Username and ProcessName are required』（P2 RUNAS） | 1 条（专属） |
 
 ## 环境
@@ -90,7 +90,7 @@
 
 | 客户端命令 | RPC (type) | 示例测试命令 | 通过标准 | 断言 |
 |---|---|---|---|---|
-| `ifconfig` | `IFCONFIG` (42) | `ifconfig` | 至少一块网卡，名称/地址/掩码/MTU 非空 | 1 条（含 1 个共享） |
+| `ifconfig` | `IFCONFIG` (42) | `ifconfig` | 至少一块网卡，名称/地址/掩码/MTU 非空 | 1 条（专属） |
 | `netstat` | `NETSTAT` (49) | `netstat` | 至少出现本机监听连接；字段含本地/远端/状态/pid | 1 条（专属） |
 | `portfwd add -r host:port` | `PORTFWD` (80) | `portfwd add -r 127.0.0.1:8080` | 本地端口可连；隧道 ID 非空；`portfwd rm` 后端口关闭 | 1 条（专属） |
 
@@ -98,12 +98,12 @@
 
 | 客户端命令 | RPC (type) | 示例测试命令 | 通过标准 | 断言 |
 |---|---|---|---|---|
-| `services` | `SERVICES` (130) | `services` | Windows：服务列表（Name/DisplayName/Status）；Linux：systemd 单元列表 | 1 条（含 1 个共享） |
-| `service-detail <name>` | `SERVICE_DETAIL` (131) | `service-detail <name>` | 返回该服务详情；不存在的服务报错 | 1 条（含 1 个共享） |
+| `services` | `SERVICES` (130) | `services` | Windows：服务列表（Name/DisplayName/Status）；Linux：systemd 单元列表 | 1 条（专属） |
+| `service-detail <name>` | `SERVICE_DETAIL` (131) | `service-detail <name>` | 返回该服务详情；不存在的服务报错 | 1 条（专属） |
 | `start-service` | `START_SERVICE` (60) | `start-service -n V66 -b <path>` | 空参数被拒（P2 STARTSERVICE）；正常时服务状态为 running | 1 条（专属） |
-| `start-service-by-name <name>` | `START_SERVICE_BY_NAME` (132) | `start-service-by-name <name>` | 服务状态变为 running；不存在的名字报错 | 1 条（含 1 个共享） |
-| `stop-service <name>` | `STOP_SERVICE` (62) | `stop-service <name>` | Windows：状态变为 stopped；Linux 当前实现明确拒绝 | 1 条（含 1 个共享） |
-| `remove-service <name>` | `REMOVE_SERVICE` (63) | `remove-service <name>` | 服务从 `services` 列表消失 | 1 条（含 1 个共享） |
+| `start-service-by-name <name>` | `START_SERVICE_BY_NAME` (132) | `start-service-by-name <name>` | 服务状态变为 running；不存在的名字报错且错误点名该服务与 SCM 码 1060 | 1 条（专属） |
+| `stop-service <name>` | `STOP_SERVICE` (62) | `stop-service <name>` | Windows：状态变为 stopped；不存在的名字报错且点名 SCM 码。Linux：dispatcher 按名字拒绝 | 1 条（专属） |
+| `remove-service <name>` | `REMOVE_SERVICE` (63) | `remove-service <name>` | 服务从 `services` 列表消失；名字不存在时错误必须点名该服务与 SCM 码 1060 | 1 条（专属） |
 
 ## 注册表
 
@@ -129,23 +129,18 @@
 
 | 客户端命令 | RPC (type) | 示例测试命令 | 通过标准 | 断言 |
 |---|---|---|---|---|
-| `mount` | `MOUNT` (134) | `mount` | 返回挂载点列表，至少含根分区 | 1 条（含 1 个共享） |
-| `screenshot` | `SCREENSHOT` (47) | `screenshot` | Windows：返回 PNG 字节（头部 89 50 4E 47）；Linux：明确报不支持 | 1 条（含 1 个共享） |
-| `reconfigure` | `RECONFIGURE` (83) | `reconfigure --reconnect 5s` | 返回新配置；植入体按新间隔重连 | 1 条（含 1 个共享） |
+| `mount` | `MOUNT` (134) | `mount` | 返回挂载点列表，至少含根分区 | 1 条（专属） |
+| `screenshot` | `SCREENSHOT` (47) | `screenshot` | Windows：返回 PNG 字节（头部 89 50 4E 47）；Linux：明确报不支持 | 1 条（专属） |
+| `reconfigure` | `RECONFIGURE` (83) | `reconfigure --reconnect 5s` | 返回新配置；植入体按新间隔重连 | 1 条（专属） |
 | `migrate -p <pid|name>` | `INVOKE_MIGRATE` (37) | `migrate -p explorer.exe` | 名字解析成功；不存在的名字返回『no process named』（P2 MIGRATE-NAME） | 2 条（专属） |
 | `（服务端内部）` | `KILL_SESSION` (4) | `kill` | 应答后植入体退出，会话从列表消失（peer 日志 KILL ok） | 1 条（专属） |
-| `memfiles list` | `MEMFILES_LIST` (115) | `memfiles list` | 明确报不支持（当前实现），不返回空列表冒充成功 | 1 条（含 1 个共享） |
-| `memfiles add` | `MEMFILES_ADD` (116) | `memfiles add name data` | 明确报不支持 | 1 条（含 1 个共享） |
-| `memfiles rm` | `MEMFILES_RM` (118) | `memfiles rm name` | 明确报不支持 | 1 条（含 1 个共享） |
+| `memfiles list` | `MEMFILES_LIST` (115) | `memfiles list` | 明确报不支持（当前实现），不返回空列表冒充成功 | 1 条（专属） |
+| `memfiles add` | `MEMFILES_ADD` (116) | `memfiles add name data` | 明确报不支持 | 1 条（专属） |
+| `memfiles rm` | `MEMFILES_RM` (118) | `memfiles rm name` | 明确报不支持 | 1 条（专属） |
 
 ## 2. 弱覆盖：只被共享标记代表的命令
 
-| 共享标记 | 覆盖命令数 | 命令 |
-|---|---|---|
-| `P2 MISC ok` | 16 | `STOP_SERVICE`, `GETPRIVS`, `CURRENT_TOKEN_OWNER`, `RECONFIGURE`, `MEMFILES_RM`, `MEMFILES_ADD`, `SHELL`, `SHELL_RESIZE`, `CHTIMES`, `MAKE_TOKEN`, `LS`, `SCREENSHOT`, `INVOKE_GETSYSTEM`, `MEMFILES_LIST`, `REV_TO_SELF`, `CHMOD` |
-| `P2 SVC ok` | 6 | `MOUNT`, `SERVICES`, `IFCONFIG`, `REMOVE_SERVICE`, `SERVICE_DETAIL`, `START_SERVICE_BY_NAME` |
-
-这些命令当前靠组标记兜底。给它们各自一条会失败的检查之前，回归只能定位到组。
+- 无（每条命令都有各自独立的标记）
 
 ## 未列入上表的请求
 

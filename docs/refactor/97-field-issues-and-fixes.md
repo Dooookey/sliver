@@ -232,3 +232,53 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 |---|---|
 | POSIX 上后台子进程不再被 `SIGPIPE` 杀死 | 本机只跑 Windows 植入体；posix 侧只有 `-Werror` 编译与 ctest |
 | `EXECUTE_CHILDREN` 的"父 pid 是植入体" | 见 #43：本机沙箱过滤进程表，`ps` 看不到该子进程；有可见时才断言 |
+
+---
+
+## 10. `feat/implant-commands` 分支（批次 4：服务与系统）
+
+> 7 条命令：`SERVICES` `SERVICE_DETAIL` `START_SERVICE_BY_NAME` `STOP_SERVICE` `REMOVE_SERVICE`
+> `MOUNT` `IFCONFIG`。此前 6 条共用 `P2 SVC ok`，`STOP_SERVICE` 还在 `P2 MISC ok` 里；动作类只断言
+> 过"幽灵服务被拒"，而错误文本不说明原因。
+
+| # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
+|---|---|---|---|---|
+| 44 | `start-service-by-name` / `stop-service` / `remove-service` / `service-detail` 失败时只说 "cannot start/stop/remove/query"，**服务不存在（1060）和权限不足（5）读起来一样** | 平台层把 `GetLastError()` 丢了，handler 也没把服务名写进错误 | 新增 `sliver_service_last_error`，四处失败路径都记录 SCM/系统码；handler 输出 `命令 服务名: …（win32 码）` | `P2 START-SERVICE-BY-NAME ok` / `P2 STOP-SERVICE ok` / `P2 REMOVE-SERVICE ok` / `P2 SERVICE-DETAIL ok` 都要求错误里同时出现**命令名、服务名、1060** |
+| 45 | `P2 SVC ok` 覆盖 6 条命令：`SERVICES`/`SERVICE_DETAIL`/`IFCONFIG`/`MOUNT` 只断言"有应答"，`START_SERVICE_BY_NAME`/`REMOVE_SERVICE` 只断言"幽灵被拒" | 共享标记 + 弱断言；`SERVICE-DETAIL` 连返回的名字是否就是查的那个都没比对 | 每条一条专属断言：列表要求名字唯一且 DisplayName/BinPath 真的填了；详情要求 `Detail.Name` 等于查询名；挂载要求每个条目有 MountPoint 且**植入体所在卷**在列表里、总空间非 0；网卡要求名字非空、至少一个带地址、至少一个带 MAC | `P2 SERVICES ok`、`P2 SERVICE-DETAIL ok`、`P2 MOUNT ok`、`P2 IFCONFIG ok` |
+
+### 10.1 批次 4 未验证的部分
+
+| 项 | 原因 |
+|---|---|
+| 真实服务的 start/stop/remove 成功路径 | 本机是 Low 完整性、非管理员，且对真实服务做启停/删除会改变系统状态；断言只做"幽灵服务必须被明确拒绝并给出原因"这一半 |
+| Linux 侧的服务动作 | POSIX 由 dispatcher 按名字拒绝（`unsupported.c`），本批没有改它；ctest 已覆盖注册表同类事实，服务未加断言（POSIX 服务实现是 stub） |
+
+---
+
+## 11. `feat/implant-commands` 分支（批次 5：令牌与杂项，收口）
+
+> 15 条命令：`LS` `CHMOD` `CHTIMES` `CURRENT_TOKEN_OWNER` `GETPRIVS` `REV_TO_SELF` `MAKE_TOKEN`
+> `INVOKE_GETSYSTEM` `SHELL` `SHELL_RESIZE` `SCREENSHOT` `RECONFIGURE` `MEMFILES_LIST`
+> `MEMFILES_ADD` `MEMFILES_RM`。这一批清掉了最后一个共享标记 `P2 MISC ok`。
+
+| # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
+|---|---|---|---|---|
+| 46 | 15 条命令共用一个 `P2 MISC ok`：只要有一条打了 ok，其余 14 条的失败都看不见；块内 5 处失败还被写成 `P2 MISC NOTE`（`shell` 被拒、`screenshot` 被拒、`read-hive` 被拒……），永远不会让门禁变红 | 共享标记 + "环境可能不支持，所以只记 NOTE"的写法；`SHELL` 真正的断言 `P2 SHELL order ok` 甚至没登记进 `MARKER`，所以它既不算专属也不算共享 | 每条命令一条专属断言（15 个新标记），失败即 FAIL；`SHELL` 登记 `P2 SHELL ok` 主标记 + `P2 SHELL order ok` 作为额外标记 | `inject-config-selftest` 的 15 个新标记 + 批次 2 起生效的"命令级 FAIL 必红"检查 |
+| 47 | `command_verification.py` 里 `MARKER` 有**两个 `"LS"` 键**（先 `P0 RPCERR ok`、后 `P2 MISC ok`），前者是死代码 | 手工追加映射时的重复键，Python 后值覆盖前值，不报错 | 只保留一个有意义的映射（`P2 LS ok`），`P0 RPCERR ok` 走 `EXTRA_MARKERS` | `66` 的专属/共享统计（重复键会让统计与事实不符） |
+
+### 11.1 明确记录、不修的行为
+
+| 现象 | 说明 |
+|---|---|
+| `SHELL_RESIZE` 只回一个空响应，**不会真的改窗口尺寸** | 管道式 shell 没有窗口概念，ConPTY 未实现。断言只固定"同一 envelope id 上有答复且无错误"，不假装尺寸生效 |
+| `CHMOD` 在 Windows 上是空操作 | NTFS 无 POSIX 权限位；断言固定"接受请求且文件内容不被破坏"（10 字节仍是 10 字节） |
+| `MEMFILES_*` 明确不支持 | 断言固定"三个入口都点名 memfiles 拒绝"，防止将来悄悄返回空列表冒充成功 |
+
+### 11.2 分支收口数据
+
+| 项 | 数值 |
+|---|---|
+| 66 概览「至少一条专属断言」 | **63 / 63** |
+| 66 概览「仅被共享标记覆盖」 | **0** |
+| 剩余共享标记 | 无（`P2 MISC ok`、`P2 SVC ok`、`P2 REG ok`、`P2 FILES ok`、`P2 EXECW ok` 全部退役） |
+| 本分支记入本文件的缺陷 | #31 ～ #47，共 17 条（含 3 条环境事实/测试缺陷） |
