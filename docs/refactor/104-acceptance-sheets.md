@@ -830,3 +830,18 @@ Linux `/home/dokey/sliver-implants/w33up/up-1.txt`）。
 
 **验收结果（2026-12-11，双端 PASS）**：`chmod <path> 0444` 后 `ls` 显示 `-r--r--r--`、`upload --overwrite` 被拒
 （`拒绝访问。`）；改回 `0644` 后 `-rw-rw-rw-` 且写入成功；不存在的路径报完整路径 + 原因；Linux 侧权限位真实变化。
+
+---
+
+## 13. `chown`（MSG 111 → 112）
+
+> **语法（核对自 `client/command/filesystem/chown.go`，`ExactArgs(3)`）**：`chown <path> <uid> <gid> [--recursive]`
+
+| 项 | 官方 | 我方 |
+|---|---|---|
+| Windows 注册 | 官方 Windows 侧没有 `chownHandler`（收到回"未知消息类型"） | **有意更强**：账号名 → SID → `SetNamedSecurityInfo`（需 `SeRestorePrivilege`），失败报平台错误 |
+| `--recursive` | 遍历整棵树 | 本轮补上：逐项 chown + 失败计数 |
+| 错误文本 | 平台错误原文 | `chown: cannot change the owner/group (<tag> N)`；递归时 `… N item(s) could not be changed (<tag> N)`，tag 按平台是 `win32`/`errno` |
+
+**验收结果（2026-12-11，双端 PASS）**：非递归 6 例（自改成功、不存在账号 `win32 1332`、系统文件 `win32 5`、Linux `errno 1`、数字 uid）；
+递归 3 例（成功、失败计数 3 项、tag 正确）。

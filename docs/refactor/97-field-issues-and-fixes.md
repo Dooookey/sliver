@@ -380,3 +380,12 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | 76 | Windows 上 `chmod 0444` 毫无效果 | 平台层读出属性又原样写回（空转） | 解析 mode，`0200` 位控制 `FILE_ATTRIBUTE_READONLY`（`os.Chmod` 语义），改用 `SetFileAttributesW` | 真机：`-r--r--r--` + 覆盖上传被拒 |
 | 77 | Linux 上 `chmod` 报 `No error information` | 平台层解析失败时不记 `errno` | 失败记录 `EINVAL`；mode 接受 `0644`/`0o644`/`0x1a4`/十进制 | 真机权限位变化 |
 | 78 | 参数写反时报 `file operation failed (see the implant log)` | 解码失败只回 -1；且 mode 缓冲放不下长路径时解码直接失败 | 解码失败回带 usage 的文本；mode 不像权限时给提示 | 真机：`chmod: cannot parse the request (usage: chmod <path> <mode>)` |
+
+---
+
+## 23. 逐命令验收（`chown`，2026-12-11）
+
+| # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
+|---|---|---|---|---|
+| 79 | `chown --recursive` 直接回 `recursive is not supported yet` | 只用单层 `sliver_chown` | 遍历目录逐项 chown，失败计数 | 真机：`3 item(s) could not be changed` |
+| 80 | Linux 上错误标签写成 `win32/errno 1` | 文本里写死了两个平台的词 | 新增 `sliver_fs_error_tag()`（`win32` / `errno`） | 真机：Windows `win32 1332`、Linux `errno 1` |
