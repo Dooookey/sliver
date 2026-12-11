@@ -8,8 +8,8 @@
 > - 「控制台输入」列原样复制，尖括号 `<>` 是占位符；
 > - 「期望输出」是**逐字或格式级**的对照，能逐字就逐字；
 > - 「实测」列由你回填：`= 期望` 或贴上你看到的原文。
-> - **命令名必须真实存在**：写单子前先在 `client/command/**` 的 cobra 定义里核对一遍（`Use:` 与
->   `AddCommand`）。2026-12-11 的教训：`setenv`/`unsetenv` 在官方控制台里其实是 `env set` / `env unset`
+> - **命令名与参数顺序必须真实存在**：写单子前先在 `client/command/**` 的 cobra 定义里核对 `Use:`、
+>   `AddCommand` **和每个位置参数的顺序**（`chmod <path> <mode>`、`head --lines N`、`env set K V` 都是踩过的坑）。2026-12-11 的教训：`setenv`/`unsetenv` 在官方控制台里其实是 `env set` / `env unset`
 >   两个子命令，写成顶层命令会直接 `unknown command`。
 
 ---
@@ -813,3 +813,20 @@ Linux `/home/dokey/sliver-implants/w33up/up-1.txt`）。
 **验收结果（2026-12-11，双端 PASS）**：`cp` 成功后源保留、`ls` 大小一致；`mv` 后源消失；
 `cp /NoSuchDir_w33/x.txt …` → `cp C:/NoSuchDir_w33/x.txt -> C:/Users/Dokey/Desktop/cp/y.txt: 系统找不到指定的路径。`
 （Linux：`No such file or directory`），`mv` 同。
+
+---
+
+## 12. `chmod`（MSG 109 → 110）
+
+> **语法（核对自 `client/command/filesystem/chmod.go`）**：`chmod <path> <octal-mode>` —— **路径在前**。
+> 写反时植入体回 `chmod: cannot parse the request (usage: chmod <path> <mode>)`。
+
+| 项 | 官方（`os.Chmod`） | 我方（本轮后） |
+|---|---|---|
+| Windows 语义 | 只有写位映射到 `FILE_ATTRIBUTE_READONLY` | 同（原来完全空转） |
+| POSIX | `chmod(2)` + `Recursive` | 同（本轮补：失败记录 `errno`、接受 `0644`/`0o644`/`0x1a4`/十进制） |
+| 参数写反 | 平台层报 `stat 0644: …` | 明确 usage 提示 |
+| 路径编码（Windows） | UTF-8 | `SetFileAttributesW` |
+
+**验收结果（2026-12-11，双端 PASS）**：`chmod <path> 0444` 后 `ls` 显示 `-r--r--r--`、`upload --overwrite` 被拒
+（`拒绝访问。`）；改回 `0644` 后 `-rw-rw-rw-` 且写入成功；不存在的路径报完整路径 + 原因；Linux 侧权限位真实变化。
