@@ -235,3 +235,11 @@ Linux 侧：`env` 有 `USER=dokey`、`HOME=/home/dokey`；`env PATH` 一行且�
 ### ⑦ 判定
 
 - 5 条全满足 → `env: PASS`；否则 `env: FAIL <条号> <原文>`。
+
+### ⑧ 验收结果
+
+| 端 | 结论 | 证据摘要（2026-12-11） |
+|---|---|---|
+| Windows（VM，管理员） | **PASS** | `env` 列出 47 个变量（含 `USERNAME=Dokey`、`COMPUTERNAME=DESKTOP-MD1B0D6`）；`env PATH` 单行且与系统一致；`env username` → `username=Dokey`（**大小写不敏感命中 + 键回显小写**）；`env SLIVER_W33_UNSET` → `SLIVER_W33_UNSET=`；`env "NAME WITH SPACE"` → `NAME WITH SPACE=` |
+| Linux（WSL） | **PASS** | `env` 列出全部变量（含 `USER=dokey`、`HOME=/home/dokey`）；`env PATH` 单行；**`env user` → `user=`（POSIX 区分大小写，未命中 `USER`）**；`env SLIVER_W33_UNSET` → `SLIVER_W33_UNSET=` |
+
