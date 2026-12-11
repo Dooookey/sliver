@@ -720,3 +720,45 @@ Linux 同 1–7（路径换 `/home/dokey/w33up`）。
 
 一次复测的教训：首轮 Linux 失败是**目标目录不存在**（官方对普通文件上传也不建父目录，只有 `IsDirectory` 才 `MkdirAll`），植入体行为正确，缺的是错误文本里的 errno。
 
+---
+
+## 9. `mkdir`（MSG 16 → 17）
+
+### ① 会话与前置
+
+`use <ID>`。准备：一个**真实文件**用来当"中间挡路"的反例（Windows `C:/Users/Dokey/Desktop/w33-ls.txt`，
+Linux `/home/dokey/sliver-implants/w33up/up-1.txt`）。
+
+### ② 技术对照
+
+| 项 | 官方（`os.MkdirAll`） | 我方（本轮后） |
+|---|---|---|
+| 父目录不存在 | 一次建完整条路径 | 同（`sliver_fs_mkdirs`） |
+| 已存在目录 | 成功（幂等） | 同 |
+| 末级/中间级是文件 | 报错并带原因 | 同（记录 `ERROR_ALREADY_EXISTS`/`errno`） |
+| 失败文本 | `mkdir <path>: <reason>`，路径完整 | 同（1280 缓冲） |
+
+### ③ 命令与参数 / ④ 对照表
+
+| # | 控制台输入 | 期望输出 | 判定 | 实测 |
+|---|---|---|---|---|
+| 1 | `mkdir C:/Users/Dokey/Desktop/w33mk/a/b/c` | `[*] …`；`ls …/w33mk/a/b` 里有 `c`（`<dir>`） | 一次建三层 | **PASS** |
+| 2 | `mkdir C:/Users/Dokey/Desktop/w33mk`（已存在） | 成功 | 幂等 | **PASS** |
+| 3 | `mkdir C:/Users/Dokey/Desktop/w33mk/a/b/c`（再建） | 成功 | 幂等 | **PASS** |
+| 4 | `mkdir C:/Users/Dokey/Desktop/w33-ls.txt/x`（中间是真实文件） | 明确错误且路径完整：`系统找不到指定的路径。` | 与 Go `MkdirAll` 同情形文案一致 | **PASS** |
+| 5 | Linux：`mkdir /home/dokey/w33mk/a/b/c` + `ls` | 同 1 | 一次建三层 | **PASS** |
+| 6 | Linux：`mkdir …/up-1.txt/x`（真实文件） | `Not a directory` | 与 Go 一致 | **PASS** |
+
+### ⑦ 判定
+
+- 1–6 全满足 → `mkdir: PASS`；否则 `mkdir: FAIL <条号> <原文>`。
+
+### ⑧ 验收结果
+
+| 端 | 结论 | 证据摘要（2026-12-11） |
+|---|---|---|
+| Windows（VM，管理员） | **PASS** | 一次建三层 `a/b/c`；重复建、建已存在目录都成功；`mkdir …/w33-ls.txt/x` → `系统找不到指定的路径。` |
+| Linux（WSL） | **PASS** | 同上；`mkdir …/up-1.txt/x` → `Not a directory` |
+
+**单子写错一次的记录**：首轮"第 4 条"用的 `w33-up-1.txt` 在桌面上并不是文件，`MkdirAll` 正确地把它连同 `x`
+一起建成了目录；换成真实文件后两端都按预期报错。
