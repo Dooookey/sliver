@@ -352,3 +352,13 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | 66 | 目录上传不支持 | `IsDirectory`(6) 没解码 | 加字段 + ustar 解包器 `sliver_tar_extract`（含 pax/GNU 长名） | `uploadEdges` 的 tar.gz 目录用例（2 个文件） |
 | 67 | 重复上传目录后文件内容翻倍 | 解包时用追加模式写 | 成员已存在且无 `Overwrite` → **跳过并计数** | `uploadEdges` + 真机 `0 written, 2 skipped` |
 | 68 | 回包 `Path` 是请求里的相对路径；失败文本 `No error information` | 官方回 `filepath.Abs`；`fopen` 失败没记录 errno | 回绝对路径；`fileio.c` 每个打开失败都记录 `errno`/`GetLastError` | 真机：`write failed (No such file or directory)` |
+
+---
+
+## 20. 逐命令验收（`rm`，2026-12-11）
+
+| # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
+|---|---|---|---|---|
+| 72 | `rm` 回包 `Path` 是请求字符串；失败文本前缀是 `rm` 且路径被截断 | 未取绝对路径；256 缓冲 + `%.*s` 取 1/3 | 回 `abspath`；1280 缓冲；前缀改 `remove`（`os.Remove` 的文案） | `P2 RM ok` + 真机 `remove …: 目录不是空的。` |
+| 73 | 卷根拒绝文案带 `rm <路径>:` 前缀 | 官方是纯文本（`errors.New`） | 逐字对齐 | 真机 `cowardly refusing to remove volume root without force` |
+| 74 | `rm C:\` 被控制台吃成 `rm C:` → Windows 把它当"当前目录"并真的去删（桌面） | 别名解析；官方同样会中招 | **有意差异**：`X:` 形式按卷根拒绝 | 真机 `rm "C:/"` 与 `rm C:` 均被拒绝 |
