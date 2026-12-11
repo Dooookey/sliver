@@ -282,3 +282,13 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | 66 概览「仅被共享标记覆盖」 | **0** |
 | 剩余共享标记 | 无（`P2 MISC ok`、`P2 SVC ok`、`P2 REG ok`、`P2 FILES ok`、`P2 EXECW ok` 全部退役） |
 | 本分支记入本文件的缺陷 | #31 ～ #47，共 17 条（含 3 条环境事实/测试缺陷） |
+
+---
+
+## 12. 逐命令验收阶段（2026-12-11 起，一命令一验收）
+
+| # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
+|---|---|---|---|---|
+| 48 | `env <未设置的变量>` 控制台**什么都不打印** | 实现按名字过滤后一个都没匹配上就返回 0 项；官方 `getEnvHandler` 返回一项 `{Key: Name, Value: ""}`，控制台打印 `NAME=` | 请求带名字时恒返回一项：值取自平台查找，查不到为空 | `P2 ENV ok`（"after unsetenv and for a never-set name the answer is `<name>=`"） |
+| 49 | Windows 上 `env username`（小写）查不到值；且返回的 Key 是环境里的原始大小写而非操作员输入的名字 | 用 `strcmp` 比较名字（区分大小写）；匹配后用 `vars[i].key` 作为 Key | 新增 `sliver_env_key_equal`（Win32 `_stricmp`、POSIX `strcmp`），Key 回显请求里的名字 | `P2 ENV ok` 的 Windows 小写用例 + `platform_units` 的 `env key compare` 单测 |
+| 50 | `cd` 失败时错误里的路径被截断到约 85 字节（我自己在批次 1 修 #33 时引入的回归：256 字节缓冲 + `%.*s` 取 1/3） | 格式化时给路径和原因各留了缓冲的三分之一 | 缓冲 1280 字节、路径完整输出 | `P2 CD ok` 的 106 字节路径断言（错误里必须能读到 `tail-marker-w33`） |
