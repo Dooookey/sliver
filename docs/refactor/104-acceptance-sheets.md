@@ -525,5 +525,116 @@ success 文案"的断言。**这一条需要重新下发植入体再验**（旧�
 本轮共修 5 处缺陷：`#54` ANSI 名称致 `invalid UTF-8`、`#55` 缺失目录无错误、`#56` 无 glob/过滤、
 `#57` 写路径仍走 ANSI（归 upload）、`#58` 错误码为 0 显示"操作成功完成"。
 
+---
+
+## 7. `download`（MSG 7 → 8；控制台入口 `download` / `cat` / `head` / `tail`）
+
+> 这条是**同一个 RPC 的四个控制台入口**：`cat` 用 `RestrictedToFile=true` 取整个文件、`head`/`tail` 用
+> `Start`/`Stop`/`MaxBytes`/`MaxLines` 取区间、`download` 落盘。按一个 RPC 验收，四条命令分别给用例。
+
+### ① 会话与前置
+
+`use <ID>`；准备三个文件：小文本（`w33-dl.txt`，3 行）、无换行二进制（`w33-dl.bin`，含 0 字节）、
+大文件（`w33-dl-big.bin`，> 7 MiB，用于验证截断提示）。
+
+### ② 技术对照（review 用，官方 `downloadHandler` + `prepareDownload`）
+
+| 项 | 官方 | 我方现状 | 结论 |
+|---|---|---|---|
+| 目标存在 + 是文件 | 读取 → gzip → `Encoder="gzip"` | 读取原始字节、无 `Encoder`（客户端两种都支持） | 可保留，需在文档写明 |
+| `RestrictedToFile` 且目标是目录 | 报错 `cannot complete command because target <path> is a directory` | **没有检查**：`cat <目录>` 会返回 `IsDir=1` 的"成功"响应 | **需修** |
+| 目标是目录（非 restricted） | `readMultipleFiles` → tar.gz 递归打包，客户端解包 | 不支持（只回 `IsDir=1`） | **待你定**（见下） |
+| glob（`download "<dir>/<pat>"`） | `filepath.Glob(path+filter)`，0 匹配 → `no files match pattern` | 按单文件处理，报"不存在" | **需修** |
+| `MaxBytes` | `readSingleFile` 按字节截断 | 支持 | 一致 |
+| `MaxLines` | `readSingleFile` 按行截断（`head -n`/`tail -n` 依赖） | **未实现** | **需修** |
+| 超过单条消息上限 | 无分块续传（官方同样一条） | 有上限 + **明确截断错误**（`only the first N bytes were sent`） | 我方更明确，保留 |
+| `Start`/`Stop` | 支持区间 | 支持 | 一致 |
+
+**计划改动（等你确认后动手）**：① `RestrictedToFile` + 目录 → 官方文案；② 无匹配 → `no files match pattern`；
+③ `MaxLines` 按行截断（含 `tail` 的负偏移语义）；④ 目录下载是否做 tar.gz。
+
+### ③ 命令与参数
+
+| # | 控制台输入（原样复制） | 参数说明 |
+|---|---|---|
+| 1 | `cat w33-dl.txt` | 单参数文件；`RestrictedToFile=true` |
+| 2 | `head -n 2 w33-dl.txt` | 取前 2 行（`-n` 行数） |
+| 3 | `tail -n 2 w33-dl.txt` | 取末 2 行 |
+| 4 | `cat C:/Users/Dokey/Desktop`（**目录**） | 反例：必须报"target … is a directory" |
+| 5 | `download w33-dl-big.bin` | 大文件：应给出截断说明（或完整下载，取决于上限） |
+| 6 | `cat C:/NoSuchDir_w33/w33-dl.txt` | 反例：明确错误 |
+
+### ④ 验收对照表（Windows）
+
+| # | 控制台输入 | 期望输出 | 判定标准 | 实测（回填） |
+|---|---|---|---|---|
+| 1 | `cat w33-dl.txt` | 文件三行原样打印 | 内容逐字节一致 | |
+| 2 | `head -n 2 w33-dl.txt` | 只前两行 | 行数 = 2 | |
+| 3 | `tail -n 2 w33-dl.txt` | 只后两行 | 行数 = 2 且是末尾两行 | |
+| 4 | `cat <目录>` | `cannot complete command because target … is a directory` | 有明确错误，不返回目录内容 | |
+| 5 | `cat <不存在>` | 明确错误（No such file / 系统找不到） | 有错误文本 | |
+| 6 | `download w33-dl-big.bin` | 落盘成功；若超上限要打印"只发了前 N 字节" | 本地文件大小/内容与说明一致 | |
+
+Linux 同 1–6（路径换 `/home/dokey/…`）。
+
+### ⑤ 不允许出现
+
+- `cat <目录>` 返回"成功"或空内容；
+- `head -n`/`tail -n` 返回整个文件（说明 `MaxLines` 没生效）；
+- 大文件被静默截断而没有说明；
+- 不存在路径返回空内容而不是错误。
+
+### ⑥ 不通过时的定位
+
+| 现象 | 先查什么 |
+|---|---|
+| `head -n` 返回整文件 | `sliver_download_req_decode` 是否解析 `MaxLines`(6) |
+| `cat <目录>` 成功 | `RestrictedToFile`(4) 是否被读取与判断 |
+| 内容乱码 | `Encoder` 字段（当前我们发原始字节，客户端按 `Encoder==""` 处理） |
+
+### ⑦ 判定
+
+- 1–6 全满足 → `download: PASS`；否则 `download: FAIL <条号> <原文>`。
+
+### ⑧-2 实现与自测（2026-12-11，第二轮）
+
+你第一轮真机测试暴露的问题与修法：
+
+| 现象 | 根因 | 修复 |
+|---|---|---|
+| `download <目录>` → `No files downloaded` | tar 遍历把「磁盘路径」和「归档前缀」混成一个变量，顶层文件被拼成 `/名字` | root 与 prefix 分开 |
+| 下载的 `.tar.gz` 打不开 | ① size/mtime 用 `%llo` 写成十六进制；② 写字节用了 `sliver_buf_put_bytes(buf,0,…)`（会插 protobuf tag）；③ 格式化宽度类型不匹配 | 八进制 + `sliver_buf_append` 原始追加 + 修正类型 |
+| `download <不存在>` → `操作成功完成。` / `No error information` | 用 `sliver_fs_is_dir()` 判存在性，它不记录错误码 | 改用 `sliver_fs_stat()`（记录 `GetLastError`/`errno`） |
+| `head -n 2` / `head -c 5` 不对 | **控制台语法**：`-n` 是 `--name`（loot 名）、`-c` 是 `--colorize-output` | 正确写法是 `head --lines 2 <file>` / `head --bytes 5 <file>` |
+
+**新增防线**：`tests/unit/test_tar.c`（`test_tar: PASS`）——逐字段校验 ustar 头（名字/typeflag/magic/八进制 size/校验和/两个零块）、按块走完整归档（含子目录）、以及 gzip 往返后归档不变；
+harness `downloadEdges` 覆盖：目录 tar.gz 能被 Go `archive/tar` 打开、`MaxLines=+2/-2`、`RestrictedToFile`+目录报错、`*.zzz` 无匹配报错（`injected-config selftest passed`）。
+
+### ⑨-2 更正后的验收单（替换上面的 ③④）
+
+| # | 控制台输入 | 期望输出 | 判定 | 实测 |
+|---|---|---|---|---|
+| 1 | `cat w33-dl.txt` | 三行原样 | 内容一致 | |
+| 2 | `head --lines 2 w33-dl.txt` | 只有前两行 | 行数=2 | |
+| 3 | `tail --lines 2 w33-dl.txt` | 只有后两行 | 行数=2 且为末尾两行 | |
+| 4 | `head --bytes 5 w33-dl.txt` | 5 字节，无报错 | 长度=5 | |
+| 5 | `cat C:/Users/Dokey/Desktop` | `cannot complete command because target … is a directory` | 明确错误 | |
+| 6 | `cat C:/NoSuchDir_w33/x.txt` | 明确错误（`系统找不到…` / `No such file or directory`） | 有错误文本，**不是**"操作成功完成" | |
+| 7 | `download C:/Users/Dokey/Desktop` | 控制台打印 `Wrote N bytes (M file(s) successfully…)`，本地得到 `.tar.gz`；**解压软件能打开**，里面有桌面上的文件 | 归档可解、文件齐全 | |
+| 8 | `download "C:/Users/Dokey/Desktop/*.txt"` | 命中多个 → `.tar.gz`（3 个 txt）；命中**一个** → 直接是那个文件（官方语义） | 与命中数一致 | |
+
+### ⑨-3 验收结果
+
+| 端 | 结论 | 证据摘要（2026-12-11） |
+|---|---|---|
+| Windows（VM，管理员） | **PASS** | 大目录 → `directory is larger than the 6 MiB per-message limit; download a subdirectory or use a pattern`，**会话不掉线**（随后 `pwd` 正常）；小目录 `w33dir` → `Wrote 2560 bytes (2 files successfully)`，归档可解；`head --bytes 5` → `ABCDE`；此前 `cat`/`head --lines`/`tail --lines`/`cat <目录>` 报错/`cat <不存在>` 报错/`*.txt` 单命中直传 均已通过 |
+| Linux（WSL） | **PASS** | 同上（大目录拒绝且会话存活、小目录归档 2560 字节、`head --bytes 5` → `ABCDE`） |
+
+**已知差异（有意保留）**：超大目录我们**提前拒绝并说明原因**，官方是把整目录塞进一条消息、在传输层失败（会话随之断开）。
+
+**转入后续实现（你已确认不计入本条）**：**大文件/大目录下载**需要分块续传或流式，官方协议里没有分块下载，所以这属于自定义扩展而非对齐项，已记入 `105` 的待办。
 
 
+**目录下载**（`download <目录>`）官方是 tar.gz 递归打包。要不要本轮做？
+- 做：多 1～2 轮（需要内置 tar 写出与 gzip；客户端会自动解包）。
+- 不做：本轮只做 ①–③，目录下载记为"已知差异"，跟 `upload` 的目录上传一起排。

@@ -328,3 +328,15 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
 |---|---|---|---|---|
 | 58 | `ls C:/NoSuchDir_w33/x.txt` → `ls C:/NoSuchDir_w33: 操作成功完成。` | 平台层新加的 `sliver_fs_stat`/`sliver_fs_list` 失败时**没有调用 `sliver_fs_set_error()`**，错误码还是上一次成功操作留下的 0；`FormatMessageW(0)` 就是"操作成功完成" | 失败时记录 `GetLastError()`（Win32）/`errno`（POSIX） | `P2 LS ok` 的 missing-dir 断言新增"错误文本不得是 success 文案" |
+
+---
+
+## 17. 逐命令验收（`download`，2026-12-11）
+
+| # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
+|---|---|---|---|---|
+| 59 | `download <目录>` → `No files downloaded from the implant` | tar 遍历把磁盘路径与归档前缀混成一个变量，顶层成员被拼成 `/名字` | `root` 与 `prefix` 分开 | `test_tar`（按块走完归档）+ harness `downloadEdges` |
+| 60 | 下载的 `.tar.gz` 解压软件打不开 | ① size/mtime 用 `%llo` 写成十六进制；② 用 `sliver_buf_put_bytes(buf,0,…)` 写原始字节（会插 protobuf tag） | 八进制 + `sliver_buf_append` | `test_tar` 逐字段校验头与校验和 |
+| 61 | `download <不存在>` → `操作成功完成。` / `No error information` | 用 `sliver_fs_is_dir()` 判存在性，它不记录错误码 | 改用 `sliver_fs_stat()` | harness 的 missing-dir 断言（并要求错误文本不是 success 文案） |
+| 62 | `download <大目录>` 几秒后**会话断连** | 打包成 35.8 MB 单条消息，超过 `SLIVER_FRAME_MAX_ENVELOPE`(8 MiB)，写帧失败即断链 | tar 遍历按 `SLIVER_DOWNLOAD_MAX_BYTES`(6 MiB) 提前停止并返回可执行错误 | `test_tar` 的截断标记 + 真机验证"会话存活" |
+| 63 | `head -n/-c` 行为不对（**不是植入体问题**） | 控制台 `-n`=`--name`、`-c`=`--colorize-output`；正确是 `--lines`/`--bytes` | 验收单更正 | 验收单模板新增"命令名/参数核对"步骤（第 2 次踩到） |
