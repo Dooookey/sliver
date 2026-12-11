@@ -337,3 +337,85 @@ Linux 侧：同 1–7（第 3 条用 `sh -c 'echo $SLIVER_T1'`；POSIX 上 `sete
 
 `env set` 的实现（值上限、堆化环境列表、错误文本）已按本单自测证据通过，等本次 PASS 后合入。
 
+---
+
+## 5. `env unset`（MSG 85 → 85，双端）
+
+### ① 会话与前置
+
+`use <ID>`。用唯一名字避免撞系统变量：`SLIVER_U1`。
+
+### ② 技术对照（review 用）
+
+| 项 | 官方（`unsetEnvHandler`） | 我方（本次改动后） |
+|---|---|---|
+| 请求/响应 | `UnsetEnvReq{Name=1}` → `UnsetEnv{Response=9}` | 同 |
+| 语义 | `os.Unsetenv(Name)`：删除；**名字本来不存在也算成功**（no-op） | 同（Win32 `SetEnvironmentVariable(name, NULL)` / POSIX `unsetenv`） |
+| 大小写 | 由 OS 决定：Windows 不敏感，POSIX 敏感 | 同 |
+| 控制台输出 | `Successfully unset <name>` | 同 |
+| 空/缺 Name | Go 侧系统错误 | `unsetenv: malformed request (needs Name=1, non-empty, < 1024 bytes)` |
+| 失败原因 | 系统错误原文 | `unsetenv <name>: cannot unset the variable (win32/errno N)` |
+
+**本次改动**：① 失败带平台错误码；② 解析失败不再只说 "missing variable name"，而是点名字段与上限；
+③ 尺寸与 `env set` 统一（Name < 1024）。
+
+### ③ 命令与参数
+
+| # | 控制台输入（原样复制） | 参数说明 |
+|---|---|---|
+| 1 | `env set SLIVER_U1 hello` | 先造一个变量 |
+| 2 | `env unset SLIVER_U1` | 子命令 unset + 名字（1 个参数） |
+| 3 | `env SLIVER_U1` | 回读：应为空值行 |
+| 4 | `execute -o cmd /c echo [%SLIVER_U1%]`（Linux：`execute -o sh -- -c 'echo [$SLIVER_U1]'`） | 子进程看不到 |
+| 5 | `env unset SLIVER_U1` | 再删一次（不存在的 no-op） |
+| 6 | `env unset SLIVER_NEVER_SET_W33` | 从未设置过的名字（反例） |
+| 7 | `env set Sliver_U2 x` → `env unset sliver_u2` → `env Sliver_U2` | Windows 大小写不敏感 |
+
+Linux 第 7 条改成：`env set SLIVER_U3 x` → `env unset sliver_u3` → `env SLIVER_U3`（POSIX **区分大小写**，
+所以变量仍在）。
+
+### ④ 验收对照表（Windows）
+
+| # | 控制台输入 | 期望输出 | 判定标准 | 实测（回填） |
+|---|---|---|---|---|
+| 1 | `env set SLIVER_U1 hello` | `Set SLIVER_U1 to hello` | — | |
+| 2 | `env unset SLIVER_U1` | `Successfully unset SLIVER_U1` | 无 rpc error | |
+| 3 | `env SLIVER_U1` | `SLIVER_U1=`（空值） | 值为空 | |
+| 4 | `execute -o cmd /c echo [%SLIVER_U1%]` | `[%SLIVER_U1%]`（cmd 对**未定义**变量保留字面量，不像 bash 展开成空串） | 子进程没有该变量 | |
+| 5 | `env unset SLIVER_U1` | `Successfully unset SLIVER_U1` | **不报错**（不存在也算成功） | |
+| 6 | `env unset SLIVER_NEVER_SET_W33` | `Successfully unset SLIVER_NEVER_SET_W33` | 不报错 | |
+| 7 | `env set Sliver_U2 x` → `env unset sliver_u2` → `env Sliver_U2` | 最后一行 `Sliver_U2=` | Windows 不敏感，已被删掉 | |
+
+Linux 对照：第 4 条 → `[]`（bash 把未定义变量展开成空串，与 cmd 行为不同，两者都对）；**第 7 条** `env unset sliver_u3` 之后 `env SLIVER_U3` 仍是 `SLIVER_U3=x`
+（POSIX 敏感，小写名是另一个变量）——这是**平台差异的正确行为**，不是 bug。
+
+### ⑤ 反例与错误文本
+
+| 场景 | 期望 |
+|---|---|
+| 删一个不存在的名字 | 成功（no-op），`Successfully unset …` |
+| 工具直接发空 payload | `unsetenv: malformed request (needs Name=1, non-empty, < 1024 bytes)` |
+| `env unset` 不带参数 | 控制台 cobra 报参数个数错误，不下发 |
+
+### ⑥ 不通过时的定位
+
+| 现象 | 先查什么 |
+|---|---|
+| 第 3 条仍显示旧值 | 跑的是不是新二进制；`sliver_env_unset` 的返回值是否被吞 |
+| 第 4 条子进程仍看到变量 | `execute` 是否继承环境（Windows 上 `SetEnvironmentVariable` 是进程级的） |
+| 第 7 条 Linux 变量消失 | 说明用成了 `_stricmp` 一类逻辑（POSIX 必须区分大小写） |
+
+### ⑦ 判定
+
+- Windows 7 条 + Linux 7 条（第 7 条按平台差异判定）全满足 → `env unset: PASS`；
+  否则 `env unset: FAIL <条号> <原文>`。
+
+### ⑧ 验收结果
+
+| 端 | 结论 | 证据摘要（2026-12-11） |
+|---|---|---|
+| Windows（VM，管理员） | **PASS** | `env set SLIVER_U1 hello` → `Successfully unset SLIVER_U1` → `env SLIVER_U1` 空值；`execute -o cmd /c echo [%SLIVER_U1%]` → `[%SLIVER_U1%]`（未定义变量保留字面量）；重复删除、从未设置的名字都成功；`Sliver_U2` 用小写 `sliver_u2` 删除后为空（不敏感） |
+| Linux（WSL） | **PASS** | 同上；`execute -o sh -- -c 'echo [$SLIVER_U1]'` → `[]`；**`SLIVER_U3` 用小写 `sliver_u3` 删除后仍是 `SLIVER_U3=x`**（POSIX 敏感，符合预期） |
+
+两点记录：① Windows 第 4 条的期望值我写错了（写成 `[]`），cmd 对未定义变量保留字面量，实际 `[%SLIVER_U1%]` 才是"子进程没有该变量"的证据，已更正；② Linux 第 4 条 `[]` 是 bash 的展开行为，两端都对。
+
