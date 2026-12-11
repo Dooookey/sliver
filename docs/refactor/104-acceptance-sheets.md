@@ -419,3 +419,111 @@ Linux 对照：第 4 条 → `[]`（bash 把未定义变量展开成空串，与
 
 两点记录：① Windows 第 4 条的期望值我写错了（写成 `[]`），cmd 对未定义变量保留字面量，实际 `[%SLIVER_U1%]` 才是"子进程没有该变量"的证据，已更正；② Linux 第 4 条 `[]` 是 bash 的展开行为，两端都对。
 
+---
+
+## 6. `ls`（MSG 5 → 6，双端）
+
+### ① 会话与前置
+
+`use <ID>`。准备一个已知内容的目录：Windows 用 `C:\Users\Dokey\Desktop`，Linux 用 `/home/dokey`；
+再准备一个不存在的路径用于反例。
+
+### ② 技术对照（review 用）
+
+| 项 | 官方（`dirListHandler`） | 我方（改前） | 现状 |
+|---|---|---|---|
+| `Ls.Path` / `Exists` | 回传绝对路径与存在性 | 一致 | 一致 |
+| **`Timezone`(4) / `TimezoneOffset`(5)** | `time.Now().Zone()` → 名字 + 秒偏移 | **不发送** → 客户端 `time.FixedZone("", 0)`，**所有时间按 UTC 显示** | **已修**：发送本地时区名与秒偏移 |
+| **`FileInfo.Uid`(7)/`Gid`(8)** | POSIX 填数字 uid/gid（Windows 不填） | 不填 → 客户端 owner 列空白 | **已修**（POSIX 填，Windows 保持空——与官方一致） |
+| **列表首行 `.`** | 目录自身作为 `.` 一项 | 没有 | **已修** |
+| 条目字段 Name/Size/ModTime/Mode/Link | 全填 | 一致 | 一致 |
+| 控制台格式 | `<path> (N items, <size>)` + 表：`mode  owner+name  size/<dir>  <RubyDate>` | 同一个客户端，一致 | — |
+
+**已知差异（本轮不判 PASS/FAIL，等你定）**：官方支持 **glob/过滤**（`ls /etc/*.conf`、`ls 某个文件`）——
+`determineDirPathFilter` 把路径拆成目录 + 模式再过滤；我方目前只列目录，`ls <文件>` 会返回空列表。
+要不要把 glob 一起做进本轮，给个话即可（估 1～2 轮）。
+
+### ③ 命令与参数
+
+| # | 控制台输入（原样复制） | 参数说明 |
+|---|---|---|
+| 1 | `ls C:\Users\Dokey\Desktop` | 单参数绝对目录 |
+| 2 | `ls C:\Users\Dokey\Desktop\w33-ls.txt`（先在该目录建个文件） | 指向文件（已知差异项） |
+| 3 | `ls C:\NoSuchDir_w33` | 不存在的目录（反例） |
+| 4 | `ls .` | 相对路径（当前目录） |
+
+Linux：`ls /home/dokey`、`ls /home/dokey/w33-ls.txt`、`ls /no-such-dir-w33`、`ls .`。
+
+### ④ 验收对照表（Windows）
+
+| # | 控制台输入 | 期望输出 | 判定标准 | 实测（回填） |
+|---|---|---|---|---|
+| 1 | `ls C:\Users\Dokey\Desktop` | 首行 `C:\Users\Dokey\Desktop (N items, <size>)`，下行等号；表格**第一行是 `.`**，类型列 `<dir>` | 首行 `.` 存在且为目录 | |
+| 2 | 同上 | 时间列形如 `Thu Dec 11 13:05:00 **+0800** 2025` | 偏移是**本机时区**（+0800），不是 `+0000` | |
+| 3 | 同上 | `w33-ls.txt` 那行的时间与靶机 `dir` 里同一文件的时间**同一分钟** | 不差时区 | |
+| 4 | `ls C:\NoSuchDir_w33` | 明确错误（不存在），不是空列表 | 有错误文本 | |
+| 5 | `ls .` | 与 `pwd` + `ls <该路径>` 结果一致 | 路径解析正确 | |
+
+Linux 追加：`ls /home/dokey` 的 owner 列形如 `1000:1000`（数字），时间同样是 `+0800`。
+
+### ⑤ 反例与不允许出现
+
+- 时间列出现 `+0000`（说明 `TimezoneOffset` 没发）；
+- 首行不是 `.`；
+- Linux 上 owner 列全空（说明 `Uid/Gid` 没填）；
+- `ls` 不存在的目录返回空列表且无错误。
+
+### ⑥ 不通过时的定位
+
+| 现象 | 先查什么 |
+|---|---|
+| 时间是 `+0000` | `sliver_local_timezone` 的返回值；`sliver_ls_encode` 的字段 4/5 |
+| 没有 `.` 行 | `dispatch.c` 里 `sliver_fs_stat` 是否成功、`ls_collect` 是否被调用 |
+| owner 空 | posix `sliver_fs_list`/`sliver_fs_stat` 是否填 uid/gid；Windows 上**应当**为空 |
+
+### ⑦ 判定
+
+- 1–5 全满足（Linux 加 owner 一条） → `ls: PASS`；否则 `ls: FAIL <条号> <原文>`。
+- 第 2 条（文件路径/glob）与 `ls *.conf` 属于**已知差异**，单独回答要不要做。
+
+### ⑨ 第二轮（2026-12-11，按你的决定补 glob + 修 Windows）
+
+你在真机上跑出来的三个问题，已定位并修：
+
+| 现象 | 根因 | 修复 |
+|---|---|---|
+| `ls C:\Users\Dokey\Desktop` → `rpc error: string field contains invalid UTF-8` | 列目录用的是 **ANSI** API（`FindFirstFileA`/`GetFileAttributesExA`），中文名是 GBK 字节，protobuf `string` 必须是 UTF-8 → 服务端拒收整条回复 | 全部换成 W API（`FindFirstFileW`/`GetFileAttributesExW`）+ UTF-8 转换 |
+| `ls C:\Users\Dokey\Desktop` 回显成 `…\Desktop\UsersDokeyDesktop`、0 项 | 控制台把 `\` 当转义吃掉（`C:\Users` → `C:Users`），植入体收到的是盘符相对路径；我方当时既不拆"目录+模式"也不报错 | 按官方 `determineDirPathFilter` 拆成目录 + 模式：`C:UsersDokeyDesktop` → 目录 `C:` + 过滤 `UsersDokeyDesktop` → 0 项（与官方一致）；目录真不存在时回 `Response.Err` |
+| 不存在的目录只回空表、无错误 | 只判断 `exists`，没有错误文本 | 目录打不开时返回 `ls <dir>: <系统原因>`（`Exists=0`） |
+| glob 未支持 | — | 已做：`ls <dir>/<pattern>`（`*`/`?`），Windows 不区分大小写、POSIX 区分；`ls <文件>` 等价于父目录 + 精确名过滤；**带模式的列表不再输出 `.` 行**（与官方一致） |
+
+**自测证据**：`P2 LS ok: 2 entries, 1 with a size, 2 with a mode; zone "中国标准时间" +28800s east of UTC; 0 owners; UTF-8 name kept; 2 matched *.txt; missing dir refused`
+
+**补充验收项（第二轮）**：
+
+| # | 控制台输入 | 期望输出 | 判定标准 | 实测（回填） |
+|---|---|---|---|---|
+| 6 | `ls C:\Users\Dokey\Desktop`（**目录里要有中文名文件**） | 正常表格，中文名原样显示 | 不再出现 `invalid UTF-8` | |
+| 7 | `ls C:/Users/Dokey/Desktop/*.txt` | 只列 `.txt`，**没有 `.` 行** | 过滤生效 | |
+| 8 | `ls C:/Users/Dokey/Desktop/w33-ls.txt` | 一行该文件（无 `.` 行） | 文件路径等价于精确过滤 | |
+| 9 | `ls C:/NoSuchDir_w33/x.txt` | 明确错误（`ls …: 系统找不到…`） | 有错误文本 | |
+| 10 | Linux：`ls /home/dokey/*.log` | 只列 `.log`，无 `.` 行 | 过滤生效 | |
+
+**注意**：控制台会把单个 `\` 当转义吃掉，所以路径建议写 `C:/Users/...`（正斜杠）或 `C:\\Users\\...`（双反斜杠）。
+
+**第三轮（2026-12-11，真机反馈）**：`ls C:/NoSuchDir_w33/x.txt` 曾回 `ls C:/NoSuchDir_w33: 操作成功完成。`
+——错误码是上一次成功操作留下的 0。平台层现在失败时记录 `GetLastError()`/`errno`，harness 也加了"错误文本不得是
+success 文案"的断言。**这一条需要重新下发植入体再验**（旧二进制里没有修复）。
+
+### ⑩ 验收结果
+
+| 端 | 结论 | 证据摘要（2026-12-11） |
+|---|---|---|
+| Windows（VM，管理员） | **PASS** | `ls C:/Users/Dokey/Desktop`：15 项、首行 `.` 为 `<dir>`、时间 `+0800`、**中文名 `中文.txt` 与 `奇安信天守安全终端（windows版）` 原样显示**；`*.txt` 过滤 3 项且无 `.` 行；`ls …/w33-ls.txt` 精确命中 1 项；`ls C:/NoSuchDir_w33/x.txt` → `ls C:/NoSuchDir_w33: 系统找不到指定的文件。`；`ls .` 与绝对路径结果一致 |
+| Linux（WSL） | **PASS** | `ls /home/dokey/`：35 项、首行 `.`、**owner 列 `1000:1000`**、时间 `+0800`；`ls /home/dokey/*.log` → 1 项且无 `.` 行；`ls /no-such-dir-w33/x.txt` → `ls /no-such-dir-w33: No such file or directory` |
+
+本轮共修 5 处缺陷：`#54` ANSI 名称致 `invalid UTF-8`、`#55` 缺失目录无错误、`#56` 无 glob/过滤、
+`#57` 写路径仍走 ANSI（归 upload）、`#58` 错误码为 0 显示"操作成功完成"。
+
+
+

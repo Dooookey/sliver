@@ -309,3 +309,22 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
 |---|---|---|---|---|
 | 53 | Linux 上 `execute -o sh -c 'echo $X'` 报 `DeadlineExceeded desc = implant timeout` | 客户端 `execute` 设了 `ParseErrorsWhitelist.UnknownFlags = true`，`-c 'echo $X'` 被静默吞掉 → 植入体无参启动 `sh` → `sh` 读 stdin；而植入体给子进程的 stdin 是**常开管道**（官方 Go 在 `cmd.Stdin == nil` 时给 `/dev/null`，读即 EOF），于是阻塞到 60 s 上限 | 待 `execute` 迭代修：子进程 stdin 改 NUL（Win32）/ `/dev/null`（POSIX）；验收单用 `execute -o sh -- -c '...'` | 未修（排队到 execute 回合）；本条先记录，避免被当成 `env set` 的问题 |
+
+---
+
+## 15. 逐命令验收（`ls` 第二轮，2026-12-11）
+
+| # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
+|---|---|---|---|---|
+| 54 | Windows 上 `ls` 一个含中文名的目录 → `rpc error: string field contains invalid UTF-8` | 列目录与 stat 用 ANSI API（`FindFirstFileA`/`GetFileAttributesExA`），中文名是 GBK 字节而 protobuf `string` 必须 UTF-8 | 改用 W API + `wide_to_utf8` | `P2 LS ok` 的 "UTF-8 name kept"（宿主侧先放一个中文名文件再列） |
+| 55 | `ls <不存在的目录>` 只回空表、无错误 | 只用 `exists` 判断，未回 `Response.Err` | 目录打不开时回 `ls <dir>: <系统原因>` | `P2 LS ok` 的 "missing dir refused" |
+| 56 | `ls <dir>/<pattern>` 与 `ls <文件>` 不生效 | 未实现官方的目录+模式拆分与通配过滤 | 新增 `sliver_path_match`（Win 不区分大小写、POSIX 区分）+ 拆分逻辑；带模式的列表不输出 `.` | `P2 LS ok` 的 "2 matched *.txt" |
+| 57 | 用 `upload` 建中文名文件后 `ls` 看到的是乱码名（**待修，归 upload 回合**） | 写文件的路径仍走 ANSI（`fopen`），UTF-8 字节被当成 ACP | 待 upload 回合改成 `_wfopen`/`CreateFileW` | 暂无（已记入 upload 的验收要点） |
+
+---
+
+## 16. 逐命令验收（`ls` 第三轮，2026-12-11）
+
+| # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
+|---|---|---|---|---|
+| 58 | `ls C:/NoSuchDir_w33/x.txt` → `ls C:/NoSuchDir_w33: 操作成功完成。` | 平台层新加的 `sliver_fs_stat`/`sliver_fs_list` 失败时**没有调用 `sliver_fs_set_error()`**，错误码还是上一次成功操作留下的 0；`FormatMessageW(0)` 就是"操作成功完成" | 失败时记录 `GetLastError()`（Win32）/`errno`（POSIX） | `P2 LS ok` 的 missing-dir 断言新增"错误文本不得是 success 文案" |
