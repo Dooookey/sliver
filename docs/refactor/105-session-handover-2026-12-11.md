@@ -1,0 +1,122 @@
+# 105 · 会话交接与上下文快照（2026-12-11）
+
+> **用途**：这个文件是"当前状态唯一可信的快照"。后续每轮开始先读它，再读被它点名的文件；
+> 不要在聊天记录里翻状态，也不要凭记忆改结论。状态类信息只有两处会更新：本文件 §4 和
+> `104-acceptance-sheets.md`（逐条验收结果）。
+
+---
+
+## 1. 现在在做什么（两条线，第二条是当前主线）
+
+| 线 | 内容 | 状态 |
+|---|---|---|
+| A. 命令覆盖率（已完成） | `feat/implant-commands` 分支：63/63 条 RPC 路由各有专属断言，5 个共享标记全部退役，`check-all` 全绿，tag `v0.33.0` | **已完成并推送** |
+| B. 逐命令对齐（当前） | 以官方服务端/植入体/控制台为准，一条命令一条验收；改动只动该命令，双端编译，`PASS` 才合入 | **进行中（4 条已验收）** |
+
+分支与远端：主仓库 `feat/implant-commands`（origin `Dooookey/sliver`），子模块 `implant-cpp`
+（origin `Dooookey/sliver-implant-cpp`）。**铁律**：子模块每次提交后，主仓库补一次指针 bump 提交；
+所有提交都 push，并用 `git ls-remote` 核对本地与远端一致。
+
+---
+
+## 2. 工作流（每条命令固定 7 步，不得跳步）
+
+1. **差异报告**：读官方三处（`implant/sliver/handlers/*`、`server/rpc/*`、`client/command/*`），
+   写「官方行为 / 我方行为 / 差异」。
+2. **验收单**（7 段式，模板见 `104` 头部）：① 会话与前置 ② 技术对照 ③ **命令与参数** ④ **对照表
+   （逐字期望 + 判定 + 实测回填列）** ⑤ 反例 ⑥ 定位 ⑦ 判定。
+3. **命令名核对**：验收单里每条命令必须在 `client/command/**` 的 cobra 定义里存在、参数个数正确
+   （`set/unset` 是 `env` 的子命令，不是顶层 `setenv`——踩过）。
+4. **实现**：只改该命令 + 必要平台层；同步加/改 harness 断言（`P2 <CMD> ok` 必须打印事实）。
+5. **双端验证**：Windows msvc 构建 + `inject-config-selftest`；WSL `-Werror` 构建 + `ctest`。
+6. **你验收**：真机（VM）+ WSL，回 `PASS` / `FAIL <条号> <原文>`。
+7. **合入**：子模块提交 → 主仓库 bump → 文档（`97` 缺陷、`104` 结果、`101` 账本）→ push + `ls-remote`。
+
+---
+
+## 3. 环境（实测，不是听说）
+
+| 角色 | 位置 / 凭据 | 备注 |
+|---|---|---|
+| Windows 服务端 | `D:\GOPATH\src\C2\sliver\sliver-server.exe` | 起在宿主时要以 **`192.168.109.1`** 监听，VM 才连得上 |
+| Linux 服务端 | WSL：`/home/dokey/sliver-implants/sliver-server-linux-amd64` | 与 Linux 植入体同在 WSL，127.0.0.1 |
+| Windows 靶机 | VMware：`F:\Windows10-x64-免杀测试环境（金山毒霸）\…vmx`，账户 `Dokey` / `123465.`，管理员 | NAT（VMnet8，宿主 `192.168.109.1`）；杀软关闭 |
+| Linux 靶机 | WSL Ubuntu（`dokey`） | — |
+| 我的 VM 能力 | `D:\VMware\vmrun.exe`（Workstation 17）：start/stop/snapshot/`captureScreen`、`copyFileFrom*`、`runProgramInGuest` | guest 内执行**不回显 stdout**：传 .bat → 重定向到文件 → 拷回；guest 执行身份是 **High IL / Administrators** |
+| 本机沙箱事实 | 我启动的 .exe 是 **Low 完整性**（`whoami /groups` 可证）；WSL 正常 | 影响：注册表写入只在 `…\LowRegistry` 成功；服务控制多半被拒；进程表被过滤（`tasklist` 68/331） |
+
+验证命令（在 `implant-cpp` 下）：
+`powershell -File .\tests\scripts\inject-config-selftest.ps1`（约 4 min）；
+`powershell -File .\tests\scripts\check-all.ps1`（约 25 min，28+1 步）；
+WSL：`cmake -S … -B /tmp/werr-c -DIMPLANT_WERROR=ON && cmake --build /tmp/werr-c -j8 && (cd /tmp/werr-c && ctest)`；
+重新生成 `66`：`wsl python3 tests/scripts/command_verification.py`。
+
+---
+
+## 4. 状态账本（逐条）
+
+| # | 命令（控制台） | RPC | 状态 | 结果文件 |
+|---|---|---|---|---|
+| 1 | `pwd` | 12→13 | **已验收 2026-12-11（双端）** | `104` §1⑧ |
+| 2 | `cd` | 11→13 | **已验收 2026-12-11（双端）** | `104` §2⑧ |
+| 3 | `env` | 66→67 | **已验收 2026-12-11（双端）** | `104` §3⑧ |
+| 4 | `env set` | 68→69 | **已验收 2026-12-11（双端；Linux 第 3 条因客户端 `-c` 被吞，不属本条）** | `104` §4⑧ |
+| 5 | `env unset` | 85→85 | 下一条（待交单） | — |
+| 6… | 其余 59 条植入体条目 + `rportfwd`/`socks5` + 编排类 | — | 待对齐 | `103` §3 队列 |
+
+完整队列与轮次预算见 `103` §3；63 条路由的验收口径见 `66`。
+
+---
+
+## 5. 缺陷总账（索引，详情在 `97`）
+
+- `#31` 拨 IP 的 mTLS 全部握手失败（`set_hostname` 未调用）→ 已修 + 门禁新增 tls-selftest 步
+- `#32` `mkdir` 把"已存在的文件"当成功 → 已修
+- `#33` `cd/rm/mkdir` 失败无原因 → 已修（`#50` 又修了路径截断）
+- `#34` `upload` 忽略 gzip → 已修；`#35` 无 overwrite 时追加 → 已修
+- `#36` `rm` 无卷根保护 → 已修；`#37` `cp` 目录读错误被当 EOF → 已修
+- `#38` DNS 重试用固定 20 s 窗口 → 已修（等事件）
+- `#39` `read-hive` 保存错键、未启用 `SeBackupPrivilege` → 已修
+- `#40` 门禁看不见 `P2 <CMD> FAIL` → 已修；`#41` 旧注册表断言读错字段 → 已修
+- `#42` 后台执行子进程管道读端被关（POSIX SIGPIPE） → 已修（未先红，已注明）
+- `#43` 进程表被沙箱过滤 → 环境事实；`#44` 服务动作错误无原因 → 已修；`#45` `P2 SVC ok` 覆盖 6 条 → 已修
+- `#46` `P2 MISC ok` 覆盖 15 条、NOTE 永不变红 → 已修；`#47` `MARKER` 里 `LS` 重复键 → 已修
+- `#48` `env <未设置>` 不打印 → 已修；`#49` Windows 大小写/键回显 → 已修
+- `#50` `cd` 错误路径被截断（我自己引入的回归） → 已修
+- `#51` 环境值定长 4096 导致长值回读为空 → 已修；`#52` `env set` 4096 上限 + "missing variable" → 已修
+- `#53` `execute` 子进程 stdin 是常开管道（官方 /dev/null）+ 客户端 `-c` 被吞 → **待 execute 回合修**
+
+---
+
+## 6. 已知待办（按优先级）
+
+1. **`env unset`**（第 5 条，下一条）。
+2. **`execute` 回合**要处理：① 子进程 stdin 改 NUL/`/dev/null`；② 验收单用 `--` 传 `-c`；
+   ③ 顺手核对 `--background`/`--ppid`/`--env` 的语义。
+3. **补实现**（`102` 有逐项评估）：`MEMFILES_*`（Linux memfd，Windows 保持"按名字不支持"）、
+   `SHELL`+`SHELL_RESIZE`（ConPTY/PTY，最大一块）、`PROCESS_DUMP`、注入四件套。
+4. **新缺口**：`rportfwd`（需新增监听 API）、`socks5`（含流控，5 轮）。
+5. **远程桌面**（方案 A：植入体内置最简 RFB/VNC，走现有隧道；M1 画面 → M4 剪贴板）。
+6. `GREP` 的递归/上下文行对齐（不在原批次里，但 `66` 的判据已写好）。
+
+---
+
+## 7. 文档地图
+
+| 文件 | 内容 |
+|---|---|
+| `66-command-verification.md` | 63 条路由的验收表（脚本生成，勿手改） |
+| `97-field-issues-and-fixes.md` | 缺陷总账（#31–#53） |
+| `100-plan-implant-commands.md` | 命令覆盖率计划与结果（已完成） |
+| `101-plan-command-alignment.md` | 逐命令对齐方法与 63 行账本 |
+| `102-gap-closure-and-extension-assessment.md` | 7 项补实现评估 + 远程桌面/MEMFILES 边界 |
+| `103-command-surface-plan.md` | 官方 69 条控制台命令 → 65 个植入体条目的映射与队列 |
+| `104-acceptance-sheets.md` | 验收单（pwd / cd / env / env set 已 PASS） |
+| **`105-session-handover-2026-12-11.md`** | 本文件（状态快照） |
+
+## 8. 防漂移约定
+
+1. 每轮先把本文件 §4 与 `104` 的最新一条对齐，再动手；不要从聊天记录里推断状态。
+2. 任何"已完成/已修复"的说法必须有：命令 → 代码位置 → 证据（harness 行 / ctest / 你的 PASS）。
+3. 未验证就写"未验证 + 原因"；环境限制写成事实（如 Low IL、进程表过滤），不上升为"缺陷"。
+4. 一轮只推进一条命令；附带发现的别的命令问题，记进 `97`/`103` 排队，不顺手改。

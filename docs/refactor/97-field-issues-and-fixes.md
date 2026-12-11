@@ -292,3 +292,20 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | 48 | `env <未设置的变量>` 控制台**什么都不打印** | 实现按名字过滤后一个都没匹配上就返回 0 项；官方 `getEnvHandler` 返回一项 `{Key: Name, Value: ""}`，控制台打印 `NAME=` | 请求带名字时恒返回一项：值取自平台查找，查不到为空 | `P2 ENV ok`（"after unsetenv and for a never-set name the answer is `<name>=`"） |
 | 49 | Windows 上 `env username`（小写）查不到值；且返回的 Key 是环境里的原始大小写而非操作员输入的名字 | 用 `strcmp` 比较名字（区分大小写）；匹配后用 `vars[i].key` 作为 Key | 新增 `sliver_env_key_equal`（Win32 `_stricmp`、POSIX `strcmp`），Key 回显请求里的名字 | `P2 ENV ok` 的 Windows 小写用例 + `platform_units` 的 `env key compare` 单测 |
 | 50 | `cd` 失败时错误里的路径被截断到约 85 字节（我自己在批次 1 修 #33 时引入的回归：256 字节缓冲 + `%.*s` 取 1/3） | 格式化时给路径和原因各留了缓冲的三分之一 | 缓冲 1280 字节、路径完整输出 | `P2 CD ok` 的 106 字节路径断言（错误里必须能读到 `tail-marker-w33`） |
+
+---
+
+## 13. 逐命令验收（续，`setenv` 迭代发现）
+
+| # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
+|---|---|---|---|---|
+| 51 | 设一个 5000 字节的值后，`env <name>` 回读为空 | 环境列表用定长 `value[4096]`，`WideCharToMultiByte` 目标缓冲不够时返回 0，代码把值置空 | `sliver_env_t` 改为堆字符串（`key`/`value` 指针 + `sliver_env_free` 逐个释放） | `P2 SETENV ok` 的 5000 字节回读断言 |
+| 52 | `setenv` 收到超过 4096 的值时报 `setenv: missing variable`（既不对也不可行动） | handler 用 4096 栈缓冲，解码器**拒绝**超长（不是截断），而失败一律报"缺变量" | 值缓冲 32768（堆）、键 1024；解析失败改为 `malformed request (needs EnvVar{Key, Value}; key < 1024 bytes, value < 32768 bytes)`；`sliver_env_set` 失败带 `win32/errno` 码 | `P2 SETENV ok` 的"garbage → field list"断言 + 错误文本 |
+
+---
+
+## 14. 逐命令验收（`execute` 预诊，2026-12-11）
+
+| # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
+|---|---|---|---|---|
+| 53 | Linux 上 `execute -o sh -c 'echo $X'` 报 `DeadlineExceeded desc = implant timeout` | 客户端 `execute` 设了 `ParseErrorsWhitelist.UnknownFlags = true`，`-c 'echo $X'` 被静默吞掉 → 植入体无参启动 `sh` → `sh` 读 stdin；而植入体给子进程的 stdin 是**常开管道**（官方 Go 在 `cmd.Stdin == nil` 时给 `/dev/null`，读即 EOF），于是阻塞到 60 s 上限 | 待 `execute` 迭代修：子进程 stdin 改 NUL（Win32）/ `/dev/null`（POSIX）；验收单用 `execute -o sh -- -c '...'` | 未修（排队到 execute 回合）；本条先记录，避免被当成 `env set` 的问题 |

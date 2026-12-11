@@ -83,8 +83,8 @@
 | 客户端命令 | RPC (type) | 示例测试命令 | 通过标准 | 断言 |
 |---|---|---|---|---|
 | `env [name]` | `ENV` (66) | `env PATH` | 只返回 PATH 一行；`env` 返回全部且有 PATH | 1 条（专属） |
-| `setenv <k> <v>` | `SET_ENV` (68) | `setenv SLIVER_V66 1` | 随后 `execute -o env` 的子进程能看到 SLIVER_V66=1 | 1 条（专属） |
-| `unsetenv <k>` | `UNSET_ENV` (85) | `unsetenv SLIVER_V66` | 子进程看不到该变量 | 1 条（专属） |
+| `env set <k> <v>` | `SET_ENV` (68) | `env set SLIVER_V66 1` | 控制台打印 `Set SLIVER_V66 to 1`；随后 `execute -o cmd /c echo %SLIVER_V66%` 的子进程能看到 1；5000 字节的值必须能设置并回读 | 1 条（专属） |
+| `env unset <k>` | `UNSET_ENV` (85) | `env unset SLIVER_V66` | 控制台打印 `Successfully unset SLIVER_V66`；子进程看不到该变量 | 1 条（专属） |
 
 ## 网络
 

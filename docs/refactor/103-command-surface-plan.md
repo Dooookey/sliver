@@ -115,6 +115,8 @@
 2. **验收单（7 段式）**：① 会话与前置 ② 技术对照（RPC 字段）③ **命令与参数（可直接复制）**
    ④ **验收对照表：逐字期望输出 + 判定标准 + 实测回填列** ⑤ 反例与错误文本 ⑥ 不通过时的定位 ⑦ 判定。
    验收单必须以"能直接粘进控制台的命令 + 参数"为单位，不能只写"验证绝对路径"。
+   命令名与参数个数要对照 `client/command/**` 的 cobra 定义逐条核对（例如 set/unset 是 `env` 的子命令，
+   不是顶层 `setenv`/`unsetenv`）。
 3. **自测证据**：`inject-config-selftest` 的该命令标记输出（双端能跑的另有 WSL ctest 结果）。
 4. **回填位**：`PASS` 或 `FAIL <条号> <你看到的原文>`。
 
@@ -153,7 +155,7 @@
 | 15 | `ps` | C | 字段齐全度、性能 | 1 |
 | 16 | `terminate` | C | `Force` | 1 |
 | 17 | `procdump` | C | `Timeout` | 1 |
-| 18 | `execute` / `execute-windows` | C | — | 1 |
+| 18 | `execute` / `execute-windows` | C | ① 客户端 `-c` 会被当未知 flag 吞掉，需 `--`；② 子进程 stdin 是常开管道（官方是 /dev/null），读 stdin 的子进程会阻塞到 60 s 超时 | 1–2 |
 | 19 | `shell` + PTY 重构 | C | **ConPTY/PTY（含 `shell-resize`）** | 4 |
 | 20 | `execute-shellcode` / `msf` / `msf-inject` | C | Task 编码器/`Pid` | 1 |
 | 21 | `ssh` | C | sshpass | 1 |

@@ -8,6 +8,9 @@
 > - 「控制台输入」列原样复制，尖括号 `<>` 是占位符；
 > - 「期望输出」是**逐字或格式级**的对照，能逐字就逐字；
 > - 「实测」列由你回填：`= 期望` 或贴上你看到的原文。
+> - **命令名必须真实存在**：写单子前先在 `client/command/**` 的 cobra 定义里核对一遍（`Use:` 与
+>   `AddCommand`）。2026-12-11 的教训：`setenv`/`unsetenv` 在官方控制台里其实是 `env set` / `env unset`
+>   两个子命令，写成顶层命令会直接 `unknown command`。
 
 ---
 
@@ -242,4 +245,95 @@ Linux 侧：`env` 有 `USER=dokey`、`HOME=/home/dokey`；`env PATH` 一行且�
 |---|---|---|
 | Windows（VM，管理员） | **PASS** | `env` 列出 47 个变量（含 `USERNAME=Dokey`、`COMPUTERNAME=DESKTOP-MD1B0D6`）；`env PATH` 单行且与系统一致；`env username` → `username=Dokey`（**大小写不敏感命中 + 键回显小写**）；`env SLIVER_W33_UNSET` → `SLIVER_W33_UNSET=`；`env "NAME WITH SPACE"` → `NAME WITH SPACE=` |
 | Linux（WSL） | **PASS** | `env` 列出全部变量（含 `USER=dokey`、`HOME=/home/dokey`）；`env PATH` 单行；**`env user` → `user=`（POSIX 区分大小写，未命中 `USER`）**；`env SLIVER_W33_UNSET` → `SLIVER_W33_UNSET=` |
+
+---
+
+## 4. `env set`（MSG 68 → 69，双端）
+
+### ① 会话与前置
+
+`use <ID>`。准备一个**唯一名字**避免和系统变量撞车：`SLIVER_T1`（下文都用它）。
+
+### ② 技术对照（review 用）
+
+| 项 | 官方（`setEnvHandler`） | 我方（本次改动后） |
+|---|---|---|
+| 请求 | `SetEnvReq{Variable: EnvVar{Key=1, Value=2}}` | 同 |
+| 语义 | `os.Setenv(Key, Value)`：覆盖同名；空值在 Windows 上等于删除 | 同（`SetEnvironmentVariableA` / `setenv(...,1)`） |
+| 子进程可见 | 是（进程环境被改） | 同 |
+| 上限 | Windows 单值 32767 字符；Go 无额外限制 | **同**（原来值缓冲 4096，超过就报"missing variable"；环境列表值缓冲也是 4096，长值回读为空——本次一并修掉） |
+| 控制台输出 | `Set <name> to <value>` | 同 |
+| 失败 | `Response.Err` 带系统原因 | `setenv <key>: cannot set the variable (win32/errno N)` |
+
+**本次改动**：① 值上限 4096 → 32768（堆分配），键 512 → 1024；② 环境列表改为堆字符串（原来定长
+4096 会把长值读成空）；③ 解析失败不再伪装成 "missing variable"，而是说明字段与上限；④ 失败带平台错误码。
+
+**控制台语法（2026-12-11 更正）**：官方把 set/unset 做成 `env` 的**子命令**，不是顶层命令——
+`env set <KEY> <VALUE>`、`env unset <NAME>`。本单早期版本写成 `setenv`/`unsetenv`，在真实控制台会报
+`unknown command`，已更正。
+
+### ③ 命令与参数
+
+| # | 控制台输入（原样复制） | 参数说明 |
+|---|---|---|
+| 1 | `env set SLIVER_T1 v1` | 子命令 set + 键 + 值 |
+| 2 | `env SLIVER_T1` | 回读 |
+| 3 | `execute -o cmd /c echo %SLIVER_T1%`（Linux：`execute -o sh -c 'echo $SLIVER_T1'`） | 子进程可见性 |
+| 4 | `env set SLIVER_T1 v2` | 覆盖同名 |
+| 5 | `env set SLIVER_T2 <5000 个 a>` | **长值**（>4096，验证本次修复） |
+| 6 | `env SLIVER_T2` | 回读长度 |
+| 7 | `env set SLIVER_T3 "hello world"` | 带空格的值（引号） |
+
+### ④ 验收对照表（Windows）
+
+| # | 控制台输入 | 期望输出 | 判定标准 | 实测（回填） |
+|---|---|---|---|---|
+| 1 | `env set SLIVER_T1 v1` | `Set SLIVER_T1 to v1` | 无 rpc error | |
+| 2 | `env SLIVER_T1` | `SLIVER_T1=v1` | 值一致 | |
+| 3 | `execute -o cmd /c echo %SLIVER_T1%` | 子进程输出 `v1` | 子进程继承 | |
+| 4 | `env set SLIVER_T1 v2` → `env SLIVER_T1` | `SLIVER_T1=v2` | 覆盖而非追加 | |
+| 5 | `env set SLIVER_T2 <5000 a>` | `Set SLIVER_T2 to aaa…` | **不报 malformed/missing** | |
+| 6 | `env SLIVER_T2` | 一行，值长度 **5000** | 长度一致（不是空、不是 4096） | |
+| 7 | `env set SLIVER_T3 "hello world"` → `env SLIVER_T3` | `SLIVER_T3=hello world` | 空格保留 | |
+
+Linux 侧：同 1–7（第 3 条用 `sh -c 'echo $SLIVER_T1'`；POSIX 上 `setenv` 对空值是"设为空"而不是删除，
+验收时只看 `env` 回读为空值即可）。
+
+### ⑤ 反例与错误文本
+
+| 场景 | 期望 |
+|---|---|
+| `env set` 少参数（`env set ONLYKEY`） | 控制台按 cobra 规则报参数个数错误（`accepts 2 arg(s), received 1`），不下发 |
+| 直接发一个字段错乱的请求（工具/脚本） | `setenv: malformed request (needs EnvVar{Key, Value}; key < 1024 bytes, value < 32768 bytes)` |
+| 键含 `=`（如 `env set "A=B" v`） | 报错并带平台错误码，不能静默成功 |
+
+### ⑥ 不通过时的定位
+
+| 现象 | 先查什么 |
+|---|---|
+| 第 6 条回读为空 | 跑的是不是旧二进制（4096 上限的版本）；`sliver_env_list` 的堆字符串是否生效 |
+| 子进程看不到（第 3 条） | `execute` 是否继承了环境（`EnvInheritance` 字段） |
+| 覆盖变成追加 | `SetEnvironmentVariableA` 的第 3 个参数语义（应为覆盖） |
+
+### ⑦ 判定
+
+- 7 条全满足 → `env set: PASS`；否则 `env set: FAIL <条号> <原文>`。
+
+### ⑧ 验收结果
+
+| 端 | 结论 | 证据摘要（2026-12-11） |
+|---|---|---|
+| Windows（VM，管理员） | **PASS** | `env set SLIVER_T1 v1` → `Set SLIVER_T1 to v1`；`env SLIVER_T1` → `v1`；`execute -o cmd /c echo %SLIVER_T1%` → `v1`（子进程继承）；覆盖为 `v2`；**5000 字节值设置成功且回读整串**；`hello world` 空格保留 |
+| Linux（WSL） | **PASS（含一条待查）** | 1、2、4、5、6、7 全部通过（长值同样整串回读）；第 3 条 `execute -o sh -c 'echo $SLIVER_T1'` 报 `implant timeout`——**原因不在 `env set`**，见下 |
+
+**关于第 3 条（Linux）**：控制台打出 `Execute: sh []`，参数是**空的**。官方 `execute` 命令设置了
+`ParseErrorsWhitelist.UnknownFlags = true`（`client/command/exec/commands.go:45`），所以 `-c` 及其值被当作
+未知 flag 静默吞掉，植入体收到的是"无参数启动 `sh`"。`sh` 无参数会读 stdin，而植入体的子进程 stdin 是
+一根一直开着的管道 → 子进程阻塞 → 60 s 后客户端与植入体的截止时间同时到点（客户端 `DefaultTimeout=60`，
+植入体内部 `deadline=60s`），于是报 `DeadlineExceeded`。
+
+**正确写法**：`execute -o sh -- -c 'echo $SLIVER_T1'`（`--` 之后的全部按位置参数下发）。这条属于
+`execute` 命令自己的验收范围，已记入 `103` 的 execute 行；`env set` 判定不受影响。
+
+`env set` 的实现（值上限、堆化环境列表、错误文本）已按本单自测证据通过，等本次 PASS 后合入。
 
