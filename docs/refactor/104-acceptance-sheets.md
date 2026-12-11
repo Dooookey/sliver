@@ -798,3 +798,18 @@ Linux `/home/dokey/sliver-implants/w33up/up-1.txt`）。
 双端 **PASS**（2026-12-11）。过程中的一次事故：单子上写了 `rm C:\`，控制台吃掉反斜杠后变成 `rm C:`，
 植入体按 Windows 语义去删了"当前目录"（桌面，因占用失败）。官方行为相同，但我方**加了一道保护**：
 `X:` 形式直接按卷根拒绝（`97 #74`）。
+
+---
+
+## 11. `cp` / `mv`（MSG 127→128 / 98→99）
+
+| 项 | 官方 | 我方（本轮后） |
+|---|---|---|
+| 回包 `Src`/`Dst` | 回请求原字符串 | 同（已核对：`rm` 回绝对路径，`cp`/`mv` 不回，这是官方行为） |
+| 文件复制 | `os.Open`+`io.Copy`，源保留 | 同 |
+| `mv` | `os.Rename`，源消失 | 同 |
+| 失败文本 | 带原因 | `cp <src> -> <dst>: <reason>` 保留我方格式，**两条路径完整**（原来各截断到约 63 字节） |
+
+**验收结果（2026-12-11，双端 PASS）**：`cp` 成功后源保留、`ls` 大小一致；`mv` 后源消失；
+`cp /NoSuchDir_w33/x.txt …` → `cp C:/NoSuchDir_w33/x.txt -> C:/Users/Dokey/Desktop/cp/y.txt: 系统找不到指定的路径。`
+（Linux：`No such file or directory`），`mv` 同。
