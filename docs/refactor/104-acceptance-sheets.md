@@ -638,3 +638,85 @@ harness `downloadEdges` 覆盖：目录 tar.gz 能被 Go `archive/tar` 打开、
 **目录下载**（`download <目录>`）官方是 tar.gz 递归打包。要不要本轮做？
 - 做：多 1～2 轮（需要内置 tar 写出与 gzip；客户端会自动解包）。
 - 不做：本轮只做 ①–③，目录下载记为"已知差异"，跟 `upload` 的目录上传一起排。
+
+---
+
+## 8. `upload`（MSG 9 → 10）
+
+### ① 会话与前置
+
+`use <ID>`。准备：`up-1.txt`（内容 `hello-upload`）、`中文-up.txt`、一个**已存在的目录**（Windows
+`C:/Users/Dokey/Desktop/w33up`，Linux `/home/dokey/w33up`）、一个**本地目录**（客户端机器上，放 2 个小文件）。
+
+### ② 技术对照（官方 `uploadHandler`）
+
+| 项 | 官方 | 我方（本次改动后） |
+|---|---|---|
+| 目标不存在 + 文件 | 直接创建 | 同 |
+| 目标不存在 + `IsDirectory` | `MkdirAll(path, 0750)` 再解包 | 同（`sliver_fs_mkdirs`） |
+| 目标是**已存在目录** + 文件 | 落盘到 `Path + FileName` | 同（`FileName` 字段原来没使用） |
+| 已存在文件 + 未带 `Overwrite` | `<path> exists, but the overwrite flag was not set` | 同（原有） |
+| `Encoder == "gzip"` | 先解压 | 同（原有） |
+| `IsDirectory` | tar.gz 解包，返回 `WrittenFiles`/`UnwriteableFiles` | 同（新写 ustar 解包器，支持 pax/GNU 长名） |
+| 解包时成员已存在 | **跳过**（计入 unwriteable），不追加 | 同（原来会追加，导致内容翻倍——本轮修掉） |
+| 回包 `Path` | `filepath.Abs(Path)`（绝对路径） | 同（原来回显请求路径） |
+| 文件名编码 | UTF-8 路径 | 同（Windows 改 `_wfopen`/`GetFullPathNameW`/`CreateDirectoryW`） |
+
+**自测证据**：`P2 UPLOAD ok`（a.txt 写入 + gzip 负载落成 13 字节明文 + 无 overwrite 被拒），新增
+`uploadEdges` 断言覆盖"中文成员名写入后 `ls` 能列出且内容正确""`FileName` 落到已存在目录""tar.gz 目录解包得到 2 个文件"。
+Windows msvc + WSL `-Werror` 构建 0 错误，`ctest` 14/14。
+
+### ③ 命令与参数
+
+| # | 控制台输入（原样复制） | 参数说明 |
+|---|---|---|
+| 1 | `upload up-1.txt C:/Users/Dokey/Desktop/w33up/up-1.txt` | 本地文件 → 远端路径（**需要 `--overwrite` 才会覆盖**） |
+| 2 | `upload 中文-up.txt C:/Users/Dokey/Desktop/w33up/中文-up.txt` | 中文名（反例：名变乱码即为失败） |
+| 3 | `upload up-1.txt C:/Users/Dokey/Desktop/w33up` | 目标是目录：落成 `w33up/up-1.txt`（`FileName` 生效） |
+| 4 | `upload up-1.txt C:/Users/Dokey/Desktop/w33up/up-1.txt`（第二次，不带 `--overwrite`） | 反例：`… exists, but the overwrite flag was not set` |
+| 5 | `upload --overwrite up-1.txt C:/Users/Dokey/Desktop/w33up/up-1.txt`（第二次） | 覆盖成功 |
+| 6 | `upload <本地目录> C:/Users/Dokey/Desktop/w33up-dir` | 目录上传（客户端打 tar.gz，`IsDirectory`） |
+
+### ④ 验收对照表
+
+| # | 控制台输入 | 期望输出 | 判定 | 实测 |
+|---|---|---|---|---|
+| 1 | 第 1 条后 `cat C:/Users/Dokey/Desktop/w33up/up-1.txt` | `hello-upload` | 内容一致 | |
+| 2 | 第 2 条后 `ls C:/Users/Dokey/Desktop/w33up` | 列表里有 **`中文-up.txt`**（原样，不乱码） | 名字正确 | |
+| 3 | 第 3 条 | 控制台报写入成功，`w33up/up-1.txt` 内容正确 | `FileName` 生效 | |
+| 4 | 第 4 条 | `… exists, but the overwrite flag was not set` | 明确错误 | |
+| 5 | 第 5 条 | 成功，内容仍是 `hello-upload`（不是翻倍） | 覆盖不是追加 | |
+| 6 | 第 6 条 | 报告 `N file(s) written`；远端目录里出现那 2 个小文件 | 解包正确 | |
+| 7 | 第 6 条再跑一次**不带** `--overwrite` | 报告 `0 file(s) written, 2 file(s) skipped` | 已存在即跳过，不追加 | |
+
+Linux 同 1–7（路径换 `/home/dokey/w33up`）。
+
+### ⑤ 不允许出现
+
+- 中文名变成乱码（`#57` 回归）；
+- 目标目录里出现 `upload.bin` 之类的兜底名（说明 `FileName` 没生效）；
+- 重复上传后内容翻倍（追加而非覆盖/跳过）；
+- 目录上传后远端没有文件、或 `ls` 打不开。
+
+### ⑥ 不通过时的定位
+
+| 现象 | 先查什么 |
+|---|---|
+| 中文名乱码 | `sliver_fs_fopen`/`abspath` 是否走 W API；跑的是不是新二进制 |
+| 落在 `upload.bin` | `UploadReq.FileName`(5) 是否被客户端填了；handler 的目录分支 |
+| 内容翻倍 | `sliver_fs_write_chunk` 的 `overwrite` 传参；解包分支是否先判存在 |
+| 目录上传 0 文件 | tar 解包器（`sliver_tar_extract`）对 pax/GNU 长名的处理 |
+
+### ⑦ 判定
+
+- 1–7 全满足（Linux 同） → `upload: PASS`；否则 `upload: FAIL <条号> <原文>`。
+
+### ⑧ 验收结果
+
+| 端 | 结论 | 证据摘要（2026-12-11） |
+|---|---|---|
+| Windows（VM，管理员） | **PASS** | `up-1.txt` 写入 + `cat` 一致；`中文-up.txt` 原样列出且内容正确；目标为目录落成 `w33up/up-1.txt`；无 `--overwrite` 报 `exists, but the overwrite flag was not set`；`--overwrite` 覆盖不翻倍；目录上传 `2 files successfully`；重复上传 `0 files written, 2 files skipped` |
+| Linux（WSL） | **PASS** | 同上；另验：目标父目录不存在 → `upload …: write failed (No such file or directory)`（原来是 `No error information`） |
+
+一次复测的教训：首轮 Linux 失败是**目标目录不存在**（官方对普通文件上传也不建父目录，只有 `IsDirectory` 才 `MkdirAll`），植入体行为正确，缺的是错误文本里的 errno。
+
