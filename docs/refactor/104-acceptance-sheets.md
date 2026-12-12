@@ -991,3 +991,39 @@ glibc 的 WSL 构建靠间接包含侥幸通过，**musl（zig 交叉编译）�
 
 > 注意：**令牌缓存是每会话的**——只有本次植入体生命周期内 `make-token` 过的账号才能 `impersonate`；
 > 重启植入体或换了会话就要重新 `make-token`。`impersonate Dokey` 报"未缓存"是正确行为，不是缺陷。
+
+---
+
+## 20. `getsystem`（MSG 32 → 33）——**暂挂：已知问题**
+
+### 已完成的实现（代码在分支上，未验收）
+
+按官方机制重写：解码 `InvokeGetSystemReq{Data, HostingProcess}` → `SeDebugPrivilege` →
+按名找宿主进程（默认 `spoolsv.exe`，平台函数 `sliver_exe_name_equal` 做大小写规则）→
+`sliver_inject_shellcode` 注入控制台下发的新植入体 → 新的 SYSTEM 会话由该植入体自行注册。
+
+有意差异：官方**找不到进程时静默返回成功**（控制台像"按了没反应"），我方明确报
+`getsystem: hosting process '<name>' not found`。
+
+### 卡点：yamux 流生命周期（传输层缺陷，与本命令的业务逻辑无关）
+
+真机日志（2026-12-12，两次复现，窗口 256 KiB 与 1 MiB 都一样）：
+
+```
+yamux: data stream 2 len 74      buffered 0
+yamux: data stream 2 len 4       buffered 74
+yamux: data stream 2 len 262066  buffered 4
+yamux: data done   stream 2      buffered 262066   ← 下一帧又从 buffered 0 开始
+...同上三段重复十余轮...
+mtls: bad frame on stream 2 (rc=-2, stream_failed=0)
+```
+
+`mtls_recv` 读完一条信封后 `sliver_yamux_forget(sid)` 释放流，后续帧到达时 `find_stream` 又**自动新建**
+同名流，于是签名、长度、信封分别落进三个空缓冲：读取方永远拼不出完整信封，超时后读到错位数据 → `rc=-2`。
+本机 harness 不复现，是因为对端一次把整条消息压入流缓冲，没有跨帧。
+
+### 处置
+
+用户选择 **A**：暂挂为已知问题，保留实现与追踪日志（**不当作已验收**），单独一轮修
+`accept/find_stream/forget` 的状态机，并补一个"一条消息跨多帧"的 harness 用例；修完回到这条重验。
+期间继续推进其它命令。

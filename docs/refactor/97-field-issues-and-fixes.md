@@ -436,3 +436,13 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 |---|---|---|---|---|
 | 91 | `rev2self` 失败时没有原因 | 只回 `RevertToSelf failed` | 带 `win32 N`（`sliver_token_set_error`） | 真机 `Back to self...`；harness `P2 REV2SELF ok` |
 | 92 | `make-token -u … -p …` 报 `Win32 1367` | `LogonUser` 的 provider 没跟着 logon type 走：`NEW_CREDENTIALS` 只接受 `LOGON32_PROVIDER_WINNT50` | 按类型选择 provider（与 Go 相同），空 domain 传空串而非 NULL | 真机 `Successfully impersonated`；`-T LOGON_INTERACTIVE` 下 `Current Token ID` 切到 `slivertest`、错误密码 `Win32 1326`；harness `P2 MAKE-TOKEN ok` |
+
+---
+
+## 29. 逐命令验收（`getsystem` 暂挂，2026-12-12）
+
+| # | 症状 | 根因 | 状态 |
+|---|---|---|---|
+| 93 | `getsystem` 让会话断连：`yamux: frame type 0 claims 262066 bytes (limit 65536)` | `SLIVER_YAMUX_MAX_FRAME` 只有 64 KiB，服务端一条帧 262 KB | **已修**：1 MiB（并把按帧上限开在栈上的 I/O 缓冲改为固定 16 KiB 循环读） |
+| 94 | `getsystem` 报 `implant timeout` + `bad frame (rc=-2)`，与大窗口无关 | **yamux 流生命周期**：读完整条信封后 `forget`，后续帧进入被重建的空流，跨帧消息永远拼不完整 | **未修（已知问题）**，实现与追踪保留，单独一轮修 |
+| 95 | 原 `getsystem` 用具名管道等 3 秒再 `RevertToSelf`，实际什么都不做 | 机制与官方完全不同 | **已改**为"注入新植入体到 SYSTEM 进程"，等 #94 修好再验 |
