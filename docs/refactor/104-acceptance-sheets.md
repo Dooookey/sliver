@@ -845,3 +845,26 @@ Linux `/home/dokey/sliver-implants/w33up/up-1.txt`）。
 
 **验收结果（2026-12-11，双端 PASS）**：非递归 6 例（自改成功、不存在账号 `win32 1332`、系统文件 `win32 5`、Linux `errno 1`、数字 uid）；
 递归 3 例（成功、失败计数 3 项、tag 正确）。
+
+---
+
+## 14. `chtimes`（MSG 113 → 114）
+
+> **语法（核对自 `client/command/filesystem/chtimes.go`，`ExactArgs(3)`）**：
+> `chtimes <path> <atime> <mtime> [--unix|--unix-ms|--rfc3339|--rfc1123]`。
+> **时间格式由客户端解析后下发 unix 秒**，植入体不做解析。
+> 注意：不带格式 flag 时用默认 layout `2006-01-02 15:04:05`，`time.Parse` 按 **UTC** 解释，
+> 所以在 UTC+8 的靶机上会显示成 +8 小时（例如输入 `03:04:05` 显示 `11:04:05 +0800`）——这是客户端行为，不是缺陷。
+
+| 项 | 官方（`os.Chtimes`） | 我方（本轮后） |
+|---|---|---|
+| Windows 时间写入 | `SetFileTime`（100ns） | 同（`CreateFileW` + `SetFileTime`，1601..9999 范围检查） |
+| Windows 路径 | UTF-8 | **已修**：原来 `CreateFileA`，中文名文件改时间会失败 |
+| 越界时间 | 报错 | **已修**：越界时记录 `ERROR_INVALID_PARAMETER`（原来只 return -1，控制台显示旧原因） |
+| 失败文本 | `chtimes <path>: <reason>`，路径完整 | **已修**：1280 缓冲，完整路径 |
+| POSIX | `utime(2)` 秒级 | 同 |
+
+**验收结果（2026-12-12，双端 PASS）**：
+`--unix 1600000000` → `2020-09-13 20:26:40 +0800`；atime/mtime 可分别设置（`1700000000` → `2023-11-15 06:13:20 +0800`）；
+默认 layout 按 UTC 解析（`2020-01-02 03:04:05` → 显示 `11:04:05 +0800`）；
+`中文.txt` / `中文-up.txt` 都能改时间；不存在的路径回完整路径 + `系统找不到指定的路径。` / `No such file or directory`。
