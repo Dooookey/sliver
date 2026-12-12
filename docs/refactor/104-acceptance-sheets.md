@@ -973,3 +973,21 @@ glibc 的 WSL 构建靠间接包含侥幸通过，**musl（zig 交叉编译）�
 `rev2self` → 回到 `DESKTOP-MD1B0D6\Dokey`；`make-token -u slivertest -p wrongpass -T LOGON_INTERACTIVE` →
 `make-token: LogonUser failed (Win32 1326 = bad user name or password)`。
 
+---
+
+## 19. `impersonate`（MSG 26 → 27，Windows 专属）
+
+| 项 | 官方（`priv.Impersonate`） | 我方 | 结论 |
+|---|---|---|---|
+| 参数 | `impersonate <username>` | 同 | 一致 |
+| 令牌来源 | `make-token` 建的令牌缓存 → `ImpersonateLoggedOnUser` | 同（`sliver_impersonate_cached`） | 一致 |
+| 缓存匹配 | 按用户名 | 按**最后一段**、大小写不敏感（`Dokey` / `\Dokey` / `HOST\Dokey` 均可命中） | 有意更宽松 |
+| 未命中 | 报错 | `impersonate: no cached token for '<user>' (run make-token first)` | 一致（harness 已断言） |
+| Linux | 无 handler | 客户端直接拦（`Command impersonate is only available for: - windows`） | 一致 |
+
+**验收结果（2026-12-12，Windows PASS）**：`make-token -u slivertest -T LOGON_INTERACTIVE` → `rev2self` →
+`impersonate slivertest` → `Successfully impersonated slivertest`；`impersonate Dokey` 与 `impersonate nosuchuser_w33`
+均回 `no cached token … (run make-token first)`；`rev2self` 后 `whoami` 回到 `DESKTOP-MD1B0D6\Dokey`。
+
+> 注意：**令牌缓存是每会话的**——只有本次植入体生命周期内 `make-token` 过的账号才能 `impersonate`；
+> 重启植入体或换了会话就要重新 `make-token`。`impersonate Dokey` 报"未缓存"是正确行为，不是缺陷。
