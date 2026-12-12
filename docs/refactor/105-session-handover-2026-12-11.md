@@ -74,7 +74,7 @@ WSL：`cmake -S … -B /tmp/werr-c -DIMPLANT_WERROR=ON && cmake --build /tmp/wer
 | 15 | `screenshot` | 47→48 | **已验收 2026-12-12（双端）** | `104` §15 |
 | 16 | `whoami` | 100→101（+注册字段） | **已验收 2026-12-12（双端）** | `104` §16 |
 | 17 | `getprivs` | 87→87 | **已验收 2026-12-12（Windows）** | `104` §17 |
-| 18 | `rev2self` / `make-token` | 31→31 / 64→65 | **已验收 2026-12-12（Windows）** | `104` §18 |
+| 18 | `rev2self` / `make-token` | 31→31 / 64→65 | **已验收 2026-12-12（Windows，含 LOGON_INTERACTIVE 身份切换与密码校验）** | `104` §18 |
 | 19 | `impersonate` | 26→27 | 下一条（复用令牌缓存） | — |
 | 20… | 其余 45 条植入体条目 + `rportfwd`/`socks5` + 编排类 | — | 待对齐 | `103` §3 队列 |
 

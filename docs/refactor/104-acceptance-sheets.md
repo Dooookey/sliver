@@ -967,3 +967,9 @@ glibc 的 WSL 构建靠间接包含侥幸通过，**musl（zig 交叉编译）�
    要看本地身份变化必须 `-T LOGON_INTERACTIVE`（或其它需要真实校验证书的类型）。
 2. **`LOGON_NEW_CREDENTIALS` 不校验密码**：Windows 只保存凭据不验证，所以错误密码也会"成功"；
    要验密码必须用 `LOGON_INTERACTIVE`。
+
+**补验（2026-12-12，Windows PASS）**——用 `-T LOGON_INTERACTIVE` 才能看到本地身份与密码校验：
+`make-token -u slivertest -p P@ssw0rd! -T LOGON_INTERACTIVE` → `Current Token ID: DESKTOP-MD1B0D6\slivertest`；
+`rev2self` → 回到 `DESKTOP-MD1B0D6\Dokey`；`make-token -u slivertest -p wrongpass -T LOGON_INTERACTIVE` →
+`make-token: LogonUser failed (Win32 1326 = bad user name or password)`。
+

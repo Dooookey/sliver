@@ -435,4 +435,4 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
 |---|---|---|---|---|
 | 91 | `rev2self` 失败时没有原因 | 只回 `RevertToSelf failed` | 带 `win32 N`（`sliver_token_set_error`） | 真机 `Back to self...`；harness `P2 REV2SELF ok` |
-| 92 | `make-token -u … -p …` 报 `Win32 1367` | `LogonUser` 的 provider 没跟着 logon type 走：`NEW_CREDENTIALS` 只接受 `LOGON32_PROVIDER_WINNT50` | 按类型选择 provider（与 Go 相同），空 domain 传空串而非 NULL | 真机 `Successfully impersonated`；harness `P2 MAKE-TOKEN ok`（错误密码 `Win32 1326`） |
+| 92 | `make-token -u … -p …` 报 `Win32 1367` | `LogonUser` 的 provider 没跟着 logon type 走：`NEW_CREDENTIALS` 只接受 `LOGON32_PROVIDER_WINNT50` | 按类型选择 provider（与 Go 相同），空 domain 传空串而非 NULL | 真机 `Successfully impersonated`；`-T LOGON_INTERACTIVE` 下 `Current Token ID` 切到 `slivertest`、错误密码 `Win32 1326`；harness `P2 MAKE-TOKEN ok` |
