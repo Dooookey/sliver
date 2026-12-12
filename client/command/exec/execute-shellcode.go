@@ -425,7 +425,7 @@ func executeInteractive(cmd *cobra.Command, hostProc string, shellcode []byte, r
 
 	var oldState *term.State
 	if !noPty {
-		oldState, err = term.MakeRaw(0)
+		oldState, err = term.MakeRaw(int(os.Stdin.Fd()))
 		log.Printf("Saving terminal state: %v", oldState)
 		if err != nil {
 			con.PrintErrorf("Failed to save terminal state\n")
@@ -463,7 +463,7 @@ func executeInteractive(cmd *cobra.Command, hostProc string, shellcode []byte, r
 
 	if !noPty {
 		log.Printf("Restoring terminal state ...")
-		term.Restore(0, oldState)
+		term.Restore(int(os.Stdin.Fd()), oldState)
 	}
 
 	log.Printf("Exit interactive")
