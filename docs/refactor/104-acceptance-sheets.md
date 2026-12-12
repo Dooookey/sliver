@@ -890,3 +890,28 @@ Linux `/home/dokey/sliver-implants/w33up/up-1.txt`）。
 **验收结果（2026-12-12，双端 PASS）**：默认截屏内容正确且实时（711 KiB / 516 KiB / 689 KiB）；
 `--loot` 连续 4 次全部进 loot 并能列出（712–722 KiB），会话未掉线；`--save` 指向**本机不存在**的目录时报
 `cannot find the path specified`（客户端行为），指向本机相对名时写出；Linux 明确报错且 `ping` 正常、无卡顿。
+
+---
+
+## 16. `whoami`（MSG 100 → 101，外加注册字段）
+
+控制台的 `whoami`（`client/command/info/info.go`）由两部分组成：
+1. `Logon ID: <session.Username>` —— 来自**注册消息**；
+2. 仅 Windows：再发 `CurrentTokenOwner`（100/101）打印 `Current Token ID: <令牌属主>`。
+
+> **显示差异（官方如此，容易误判）**：`sessions` 表格会**剥掉 `HOSTNAME\` 前缀**再显示
+> （`client/command/sessions/sessions.go:200`：`strings.TrimPrefix(session.Username, session.Hostname+"\\")`），
+> 而 `whoami` 打印原始值。所以 Windows 上 `sessions` 显示 `Dokey`、`whoami` 显示 `DESKTOP-X\Dokey` 是**正确**的。
+
+| 项 | 官方 | 我方（本轮后） |
+|---|---|---|
+| 注册 Username（Windows） | `DOMAIN\user` | `USERDOMAIN\USERNAME`，无环境变量时用令牌 SID 解析（原为裸 `USERNAME`） |
+| 注册 Username（POSIX） | `os/user.Current()`（passwd 名） | `getpwuid(geteuid())`，退回 `$USER`/`$LOGNAME`，再退回数字 uid（原为环境变量） |
+| `Current Token ID` | 令牌属主 SID → `DOMAIN\user`，随 `make-token`/`rev2self` 变化 | 一致（`sliver_token_owner`） |
+
+**验收结果（2026-12-12，双端 PASS）**：Windows `whoami` → `Logon ID: DESKTOP-MD1B0D6\Dokey` +
+`Current Token ID: DESKTOP-MD1B0D6\Dokey`；`sessions` 按官方规则显示 `Dokey`；Linux `sessions` 为 `dokey`，
+`whoami` 只有一行 `Logon ID: dokey`。
+
+**顺带修的构建问题**：`src/platform/posix/net.c` 用了 `getpwuid`/`struct passwd`/`geteuid` 却没有 `<pwd.h>`/`<unistd.h>`，
+glibc 的 WSL 构建靠间接包含侥幸通过，**musl（zig 交叉编译）直接失败**；同时清掉了 9 个文件的 `-Wnewline-eof` 警告。

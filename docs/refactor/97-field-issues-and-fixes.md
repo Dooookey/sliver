@@ -407,3 +407,13 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
 |---|---|---|---|---|
 | 84 | 大屏（4K/多屏）PNG 可能超过单条消息上限，传输层拒收后会话直接断开 | 没有大小预算 | `sliver_screenshot_capture(…, max_bytes)` 超过 6 MiB 时减半重抓（1/2…1/8），仍超才报错 | `P2 SCREENSHOT ok` + 代码里的 `LOG_WARN` 分支 |
+
+---
+
+## 26. 逐命令验收（`whoami`，2026-12-12）
+
+| # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
+|---|---|---|---|---|
+| 85 | `whoami` 的 `Logon ID` 与官方不一致（裸用户名） | 注册 Username 只取 `USERNAME`；POSIX 只读环境变量 | Windows 用 `USERDOMAIN\\USERNAME`（退回令牌 SID 解析）；POSIX 用 `getpwuid(geteuid())` | harness `P2 WHOAMI ok: "DESKTOP-V3AV2PG\\dell"` + 真机两行都带域名 |
+| 86 | **zig/musl 的 Linux 构建失败**：`call to undeclared function 'getpwuid'`、`struct passwd` 不完整 | `posix/net.c` 缺 `<pwd.h>`/`<unistd.h>`，glibc 靠间接包含通过、musl 不通过 | 补两个头文件 | 我用真机那条 zig 构建命令复现并验证到 `Linking C executable` |
+| 87 | zig 构建刷 `-Wnewline-eof`（9 个文件末尾缺换行） | 历史遗留 | 统一补末尾换行 | 构建输出干净 |
