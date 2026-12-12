@@ -475,3 +475,16 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 |---|---|---|---|---|
 | 102 | Linux 的 `#` 列是 0/1/2 位置序号，与 `ip link` 对不上 | POSIX 枚举时按出现顺序编号 | 改用 `if_nametoindex()` | 真机 `lo`=1、`eth0`=2 |
 | 103 | Linux `lo` 的 MAC 显示 `00:00:00:00:00:00` | `sockaddr_ll` 对回环返回全零且长度 6 | 全零视为无 MAC（与 Go 的 nil 一致） | 已改，待真机复验 |
+
+---
+
+## 33. `getsystem` 专项（2026-12-12）——**撤回 #94 的错误结论**
+
+| # | 症状 | 真因 | 修复 |
+|---|---|---|---|
+| 104 | `yamux: frame type 0 claims 262066 bytes (limit 65536)`，会话直接断 | `SLIVER_YAMUX_MAX_FRAME` 64 KiB 小于服务端一帧的大小 | 1 MiB（并把按帧上限开在栈上的 I/O 缓冲改为固定 16 KiB 循环读） |
+| **105** | `implant timeout` + `bad frame (rc=-2)`，同一条流上反复重发 | **`SLIVER_FRAME_MAX_ENVELOPE` 8 MiB < 实际信封 23,210,182 字节**（`getsystem` 请求里带整个新植入体）→ 合法帧被判"错位"后整条流被排空 | 64 MiB；`SLIVER_YAMUX_MAX_BUFFERED` 32 MiB（原 `window×2` = 2 MiB 会 RST 掉合法大消息） |
+| **#94（撤回）** | 曾判定为 "yamux 流生命周期缺陷（读完信封即 forget）" | **误判**。单元用例 `test_split_envelope`（74+4+300 三帧）证明跨帧拼接正常；十六进制前缀证明 74 字节签名 + 4 字节长度布局与我们一致 | 记录保留以说明排查过程，结论以 #105 为准 |
+| 106 | `frame: prefix ... len=23210182 looks misaligned` | 同上（8 MiB 上限）+ 读取器没有自愈能力 | 帧读取器改为**有界重同步**（64 KiB 窗口内找下一个 `Ed` 魔数），失败才丢流 |
+| 107 | `SeDebugPrivilege unavailable (win32 0)` | `sliver_priv_enable` 失败不记错误码（真实是 1300 `ERROR_NOT_ALL_ASSIGNED`） | 记录并回报真实码 |
+| 108 | `injection into spoolsv.exe failed` 无细节 | 注入失败不记录失败步骤 | `inject.c` 记录 `OpenProcess`/`VirtualAllocEx`/`WriteProcessMemory`/`VirtualProtectEx`/`CreateRemoteThread` 与错误码 |

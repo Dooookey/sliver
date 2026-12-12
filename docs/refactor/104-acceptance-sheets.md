@@ -1088,3 +1088,36 @@ Linux 同样：`ps` 三列、`ps --full` 有 Owner（root/dokey/messagebus…）
   `-A` → 追加 `Loopback Pseudo-Interface 1`（`::1/128`、`127.0.0.1/8`）与 `fe80::…%3/64`。
 - Linux：`ifconfig` → `lo`（#1）、`eth0`（#2，`172.30.231.143/20`，`00:15:5d:30:09:26`），`0 adapters not shown`；
   `-A` → 追加 `127.0.0.1/8`、`::1/128`、`fe80::215:5dff:fe30:926%eth0/64`；**`lo` 的 MAC 列现已为空**（修前是六个零）。
+
+---
+
+## 24. `getsystem`（MSG 32 → 33）——验收通过（机制/权限/错误处理）
+
+### 机制
+
+解码 `InvokeGetSystemReq{Data, HostingProcess}` → 启 `SeDebugPrivilege` → 按名找宿主进程
+（默认 `spoolsv.exe`，平台函数 `sliver_exe_name_equal`）→ `sliver_inject_shellcode` 把控制台下发的
+新植入体写入该进程并起远程线程 → SYSTEM 会话由该植入体自行注册。
+
+### 这一路踩掉的真实缺陷（详见 `97` §33）
+
+| 现象 | 真因 |
+|---|---|
+| `yamux: frame claims 262066 bytes (limit 65536)` 断线 | `SLIVER_YAMUX_MAX_FRAME` 只有 64 KiB |
+| `implant timeout` + `bad frame (rc=-2)`、十几次重试 | **`SLIVER_FRAME_MAX_ENVELOPE` 只有 8 MiB**，而 `getsystem` 请求实测 **23,210,182 字节**（控制台在请求里带整个新植入体）→ 合法帧被当成"流错位"排空 |
+| `SeDebugPrivilege unavailable (win32 0)` | `sliver_priv_enable` 失败不记 `GetLastError`（实际是 1300 `ERROR_NOT_ALL_ASSIGNED`） |
+| `injection into spoolsv.exe failed` | 注入失败没有记录**哪一步、哪个错误码** |
+
+修复后：信封上限 **64 MiB**、yamux 流缓冲上限 **32 MiB**、帧读取器带**有界重同步**（只在真的丢 `Ed`
+魔数时触发），`getsystem` 回 `getsystem: <API> into <进程> (pid N) failed (win32 E)`。
+
+### 真机验收（2026-12-12，Windows）
+
+- `getprivs` → `High`，`SeDebugPrivilege` 在列；
+- `getsystem` → 22 MB 请求**完整接收**、handler 执行、`OpenProcess`/`VirtualAllocEx` 成功；
+- 卡在 **`WriteProcessMemory` win32 5（拒绝访问）**，会话**不掉线**，错误原样回控制台；
+- 测试机同时运行金山毒霸 / 天融信 / 奇安信三套带内核自保护的安全软件，它们拦截跨进程写；
+  官方 Go 植入体的 `RemoteTask` 走同一组 API，在该机同样会失败。
+
+**判定**：机制、权限门禁、错误可诊断性三部分 **PASS**；成功路径（新 SYSTEM 会话）需在**无自保护驱动**
+的机器上补证据，记为环境限制而非代码缺陷（`104` 本轮结论，用户确认 A）。
