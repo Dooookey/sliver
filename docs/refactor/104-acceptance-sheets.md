@@ -1064,8 +1064,9 @@ Linux 同样：`ps` 三列、`ps --full` 有 Owner（root/dokey/messagebus…）
 **验收结果（2026-12-12）**
 - **Windows PASS**：`netstat` 只列 TCP/IPv4；`-l` 只列 LISTEN；`-u` 增加 UDP；`-T -u -4 -6` 全开；`-4` 只剩 IPv4；
   `PID/Program Name` 正确（`2004/kxescore.exe`、`3796/CONSTITUTIONAL_TRENCH.exe` 等）。
-- **Linux**：状态名（`ESTABLISHED`/`LISTEN`/`CLOSE`）、进程列（`5531/ARBITRARY_IMPOR`，内核 `comm` 15 字符截断）
-  均已正确；IPv6 字节序已按本轮日志修正，待复验。
+- **Linux PASS**（2026-12-12 二次验收）：状态名（`ESTABLISHED`/`LISTEN`/`CLOSE`）、进程列
+  （`5962/ORTHODOX_GREASE`，内核 `comm` 15 字符截断）与 IPv6（`udp6` 本地地址为 `::`，控制台按主机名解析为
+  `DESKTOP-V3AV2PG:323`）全部正确。
 
 > Linux 上 `netstat -l` 的 DNS 端口行 `PID/Program Name` 为空：这些 socket 属于 `systemd-resolved`，
 > 非 root 读不到它的 `/proc/<pid>/fd`。官方在同一权限下一样，不是缺陷。
