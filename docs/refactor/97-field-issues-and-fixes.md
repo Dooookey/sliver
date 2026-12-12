@@ -446,3 +446,11 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | 93 | `getsystem` 让会话断连：`yamux: frame type 0 claims 262066 bytes (limit 65536)` | `SLIVER_YAMUX_MAX_FRAME` 只有 64 KiB，服务端一条帧 262 KB | **已修**：1 MiB（并把按帧上限开在栈上的 I/O 缓冲改为固定 16 KiB 循环读） |
 | 94 | `getsystem` 报 `implant timeout` + `bad frame (rc=-2)`，与大窗口无关 | **yamux 流生命周期**：读完整条信封后 `forget`，后续帧进入被重建的空流，跨帧消息永远拼不完整 | **未修（已知问题）**，实现与追踪保留，单独一轮修 |
 | 95 | 原 `getsystem` 用具名管道等 3 秒再 `RevertToSelf`，实际什么都不做 | 机制与官方完全不同 | **已改**为"注入新植入体到 SYSTEM 进程"，等 #94 修好再验 |
+
+---
+
+## 30. 逐命令验收（`ps`，2026-12-12）
+
+| # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
+|---|---|---|---|---|
+| 96 | `ps` 无论是否 `--full` 都做全量查询（每进程一次 OpenProcess + 令牌查询），大机器上明显慢 | 没有解 `PsReq.FullInfo`，平台层也没有快路径 | 解字段并透传 `sliver_proc_list(full, …)`；Windows 快路径跳过 arch/owner/cmdline，POSIX 跳过 stat 与 cmdline | harness `P2 PS-FIELDS ok: 11/12 owners, 11/12 cmdlines, 12/12 archs`（带 FullInfo）+ 真机 `ps`/`ps --full` 对照 |

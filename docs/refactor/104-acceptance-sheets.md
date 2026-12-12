@@ -1027,3 +1027,22 @@ mtls: bad frame on stream 2 (rc=-2, stream_failed=0)
 用户选择 **A**：暂挂为已知问题，保留实现与追踪日志（**不当作已验收**），单独一轮修
 `accept/find_stream/forget` 的状态机，并补一个"一条消息跨多帧"的 harness 用例；修完回到这条重验。
 期间继续推进其它命令。
+
+---
+
+## 21. `ps`（MSG 18 → 19）
+
+| 项 | 官方（`ps.Processes(FullInfo)`） | 我方（本轮后） |
+|---|---|---|
+| `PsReq.FullInfo`（字段 1） | `false` 只返回 pid/ppid/exe（快路径），`true` 才查属主/命令行/架构 | **本轮修**：解出该字段并透传到平台层（此前忽略，永远全量查） |
+| `commonpb.Process` | 1 Pid / 2 Ppid / 3 Executable / 4 Owner / 5 SessionID / 6 CmdLine / 7 Architecture | 一致 |
+| 无权限的进程 | 属主留空、架构 `?` | 一致 |
+| 客户端 | `--full` 才允许 `--print-cmdline` / `--owner`（否则报错要求加 `-f`）、`--tree` 树状 | 纯客户端逻辑，一致 |
+
+**验收结果（2026-12-12，双端 PASS）**：Windows `ps` 输出 Pid/Ppid/Executable 三列并提示检测到的安全产品
+（`Windows Smart Screen`）；`ps --full` 增列 Owner/Arch/Session，`Dokey` 的进程显示 `DESKTOP-MD1B0D6\\Dokey` + `x64`；
+`--print-cmdline`/`--owner` 未带 `-f` 时被客户端正确拦截；`--tree` 父子结构正确。
+Linux 同样：`ps` 三列、`ps --full` 有 Owner（root/dokey/messagebus…）。
+
+> **`ps --full` 里 SYSTEM 进程的 Owner 为空、Arch 为 `?` 是权限结果，不是缺陷**：当前植入体是 UAC 过滤后的
+> **Medium** 完整性（`getprivs` 也显示 Medium），打不开 SYSTEM 进程的令牌。官方在同一令牌下同样如此。
