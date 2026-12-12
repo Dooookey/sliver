@@ -1165,3 +1165,26 @@ Linux 同样：`ps` 三列、`ps --full` 有 Owner（root/dokey/messagebus…）
 **验收策略**：命令在 **mtls+session** 下逐条验收；最后补一轮 **4 模式 × 4 类**矩阵：
 小/小（`pwd`、`whoami`）、小/大（`ps`、`screenshot`）、大/小（`upload`、`getsystem`）、长时（`execute`、`download`）。
 DNS 下大响应的期望是**明确报错**（handler 可读 `sliver_rpc_reply_limit()`），不是断线。
+
+---
+
+## 27. `getpid`（纯客户端命令，数据来自 REGISTER）——零改动
+
+`PIDCmd` 打印 `session.PID`，即注册消息里的 `Pid`（`os.Getpid()` / `GetCurrentProcessId()`）。
+我们一直按 `Register.Pid = 9` 编码，无需修改。
+
+**验收结果（2026-12-12，双端 PASS）**
+- Windows：`getpid` = `3440`，与 `tasklist /fi "imagename eq ANXIOUS_CRIME.exe"` 的 PID 完全一致；
+- Linux：`getpid` = `10983`（与 `sessions` 一致）。
+
+### 顺带发现：`migrate` 的会话语义与官方不同（记录，待 `migrate` 对齐时处理）
+
+官方 `migrateHandler` = `taskrunner.RemoteTask(pid, data)`：往目标进程注入一个**新植入体**，它用**新的 UUID**
+注册，于是控制台出现**新会话**，旧会话随后消失。
+
+我方 `migrate` 成功（`migrate -p 8852` → `Successfully migrated to 8852`）后，**同一个会话**继续存在，
+但 `getpid` 从 `3440` 变成 `3868`（新进程的 PID）——即我们让会话"跟着进程走"，而不是新开一个会话。
+
+这是**有意且更好用**的差异（操作员不需要切会话），但它属于 `migrate` 命令本身的语义，不影响 `getpid`
+的契约（`getpid` 始终打印服务端记录的 `session.PID`）。等做到 `migrate` 那条时再决定：保持"会话跟随"
+还是对齐成"新会话"，并在 `104` 的对应小节写明。
