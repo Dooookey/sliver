@@ -1188,3 +1188,27 @@ DNS 下大响应的期望是**明确报错**（handler 可读 `sliver_rpc_reply_
 这是**有意且更好用**的差异（操作员不需要切会话），但它属于 `migrate` 命令本身的语义，不影响 `getpid`
 的契约（`getpid` 始终打印服务端记录的 `session.PID`）。等做到 `migrate` 那条时再决定：保持"会话跟随"
 还是对齐成"新会话"，并在 `104` 的对应小节写明。
+
+---
+
+## 28. `execute`（MSG 27 → 28）
+
+| 项 | 官方（`executeHandler`） | 我方（本轮后） |
+|---|---|---|
+| 参数 | `Path` + `Args[]`（`-c` 这类以 `-` 开头的参数需要 `--` 分隔，cobra 行为） | 一致 |
+| 输出 | `-o`（默认开）返回 `Execute{Status, Stdout, Stderr, Pid}` | 一致（字段 1/2/3/4 全填） |
+| 远端重定向 | `-O` / `-E` 写靶机文件，响应不回显 | 一致 |
+| `--background` | 不捕获输出，回 PID | 一致（detached 启动） |
+| **`--env-inheritance`** | true → 父环境 + `--env` 覆盖；false 且有 `--env` → **只传这些**；false 且无 `--env` → 继承 | **本轮修**（此前未解码该字段；Windows 永远继承+覆盖，POSIX 完全忽略 env） |
+| **子进程 stdin** | `cmd.Stdin` 未设置 → 子进程拿 **null 设备** | **本轮修**：POSIX `dup2(/dev/null)`、Windows 无条件 `NUL`（此前继承植入体 stdin，`execute -o cmd.exe` / `/bin/sh` 会挂到 RPC 超时） |
+| `-T`/`-H`/`-P` | 走 ExecuteWindows（另一条 RPC） | 已有独立实现（`P2 EXECUTE-WINDOWS ok`） |
+
+**验收结果（2026-12-12，双端 PASS）**
+- Windows：`whoami` 回显；`exit 3` 透传状态 3；stderr 单独显示；`--env FOO=bar` 无 PATH、
+  `--env-inheritance --env FOO=bar` 有 PATH；默认继承；`-O` 写文件；`--background` 返回 pid 且 `ps` 可见；
+  不存在的路径报 `execute: cannot start process`；**不带参数的 `cmd.exe` 立即返回**。
+- Linux：`/bin/sh -- -c 'echo [$PATH]'` 正常；三种环境语义正确（`--env` 下 PATH 是 shell 自补的默认值，
+  与 `--env-inheritance` 继承的 WSL 长 PATH 明显不同）；`execute -o /bin/sh` / `execute -o cat` 均**立即返回**。
+
+> 控制台里 `cmd.exe` 的横幅出现乱码（`�汾`）是**编码显示问题**：`cmd.exe` 按 GBK 输出、控制台按 UTF-8 渲染，
+> 官方植入体同样如此，不影响命令执行与输出。

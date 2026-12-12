@@ -496,3 +496,14 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
 |---|---|---|---|---|
 | 109 | Windows 上 `getuid`/`getgid` 输出空白 | 注册消息的 `Uid`/`Gid` 从未填充（Go 用 `user.Current()`） | 平台函数 `sliver_uid`/`sliver_gid`（win32 令牌 SID 字符串、posix `geteuid/getegid`），两处注册点填入 | harness `REGISTER uid="S-1-5-21-…"` + 真机 Windows SID / Linux `1000` |
+
+---
+
+## 35. 逐命令验收（`execute`，2026-12-12）
+
+| # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
+|---|---|---|---|---|
+| 110 | `--env-inheritance` 无效 | `ExecuteReq.EnvInheritance`（字段 6）从未解码 | 解码并透传到平台层 | 真机三种语义对照 |
+| 111 | `--env k=v` 在 Windows 仍继承全部环境变量；**POSIX 完全忽略 env** | Windows 环境块永远"继承+覆盖"；POSIX 用 `execvp` 根本不传 envp | Windows 按语义构建（不继承时只用给定变量）；POSIX 自建 `envp` + `execvpe` | 同上 |
+| 112 | Linux `execute -o /bin/sh` 挂到 RPC 超时 | 子进程继承植入体 stdin，shell 等输入 | 子进程 stdin 重定向到 `/dev/null`（Go 的 `cmd.Stdin == nil`） | 真机立即返回 |
+| 113 | Windows `execute -o cmd.exe` 挂到 RPC 超时 | 同上，`NUL` 只在 capture 且句柄无效时使用 | 无条件给子进程 `NUL` stdin | 真机立即返回 |
