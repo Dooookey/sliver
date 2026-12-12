@@ -1121,3 +1121,47 @@ Linux 同样：`ps` 三列、`ps --full` 有 Owner（root/dokey/messagebus…）
 
 **判定**：机制、权限门禁、错误可诊断性三部分 **PASS**；成功路径（新 SYSTEM 会话）需在**无自保护驱动**
 的机器上补证据，记为环境限制而非代码缺陷（`104` 本轮结论，用户确认 A）。
+
+---
+
+## 25. `getuid` / `getgid`（纯客户端命令，数据来自 REGISTER）
+
+这两条命令**没有 RPC**：`UIDCmd`/`GIDCmd` 直接打印 `session.UID` / `session.GID`，也就是植入体注册时
+`Register.Uid` / `Register.Gid` 的值。官方 Go 填的是 `user.Current()`：
+**Linux 数字 uid/gid，Windows 账号 SID 字符串（两个字段都放 SID）**。
+
+我方此前从未填这两个字段，所以两条命令在 Windows 上输出空白。
+
+**修复**：平台函数 `sliver_uid()` / `sliver_gid()`（win32 从令牌 SID 按字节拼 `S-1-5-…`；posix 用
+`geteuid()`/`getegid()`），并在两处注册点（`entry/main.c`、`modes/implant.c`）填入。
+
+**验收结果（2026-12-12，双端 PASS）**
+- Windows：`getuid` = `getgid` = `S-1-5-21-3881484542-1343873392-3892620202-1001`（与 `whoami /user` 一致；
+  两值相同是官方行为）；
+- Linux：`getuid` = `getgid` = `1000`。
+
+---
+
+## 26. 模式/传输对命令的影响（回答"要不要每种模式都测一遍"）
+
+结论：**不必逐条 × 逐模式**。
+
+| 层 | 文件 | 是否随模式变化 |
+|---|---|---|
+| 命令实现 | `src/rpc/dispatch.c`、`src/rpc/handlers/*.c` | 不区分，所有模式共用 |
+| 模式 | `src/modes/session.c`、`beacon.c` | 只改变投递方式（同步回包 vs 排队 task） |
+| 传输 | `channel_mtls.c` / `channel_http.c` / `channel_dns.c` / `channel_wg.c` | 只改变单条消息能承载多大 |
+| 多路复用 | 仅 `channel_mtls.c` 用 yamux | HTTP/DNS 不用 yamux，帧上限只对 mtls 有意义 |
+
+**已核实的硬限制**
+
+| 模式 | 单条消息上限 | 风险命令 |
+|---|---|---|
+| mtls / wg | 信封 64 MiB | 基本无 |
+| http(s) | 无自设上限（受 server `ServerMaxMessageSize` 约束） | 基本无 |
+| **dns** | **48 KiB**（`channel_dns.c`，经 `sliver_rpc_set_reply_limit()` 反馈给 handler） | 大响应类：`download`、`screenshot`、`ps --full`、`netstat`、大目录 `ls`、`env`；大请求类：`getsystem`、`upload` |
+| beacon | 同传输，响应变成排队 task | 长任务要等下次 check-in；`socks5`/`rportfwd` 仅 session |
+
+**验收策略**：命令在 **mtls+session** 下逐条验收；最后补一轮 **4 模式 × 4 类**矩阵：
+小/小（`pwd`、`whoami`）、小/大（`ps`、`screenshot`）、大/小（`upload`、`getsystem`）、长时（`execute`、`download`）。
+DNS 下大响应的期望是**明确报错**（handler 可读 `sliver_rpc_reply_limit()`），不是断线。

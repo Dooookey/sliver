@@ -488,3 +488,11 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | 106 | `frame: prefix ... len=23210182 looks misaligned` | 同上（8 MiB 上限）+ 读取器没有自愈能力 | 帧读取器改为**有界重同步**（64 KiB 窗口内找下一个 `Ed` 魔数），失败才丢流 |
 | 107 | `SeDebugPrivilege unavailable (win32 0)` | `sliver_priv_enable` 失败不记错误码（真实是 1300 `ERROR_NOT_ALL_ASSIGNED`） | 记录并回报真实码 |
 | 108 | `injection into spoolsv.exe failed` 无细节 | 注入失败不记录失败步骤 | `inject.c` 记录 `OpenProcess`/`VirtualAllocEx`/`WriteProcessMemory`/`VirtualProtectEx`/`CreateRemoteThread` 与错误码 |
+
+---
+
+## 34. 逐命令验收（`getuid` / `getgid`，2026-12-12）
+
+| # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
+|---|---|---|---|---|
+| 109 | Windows 上 `getuid`/`getgid` 输出空白 | 注册消息的 `Uid`/`Gid` 从未填充（Go 用 `user.Current()`） | 平台函数 `sliver_uid`/`sliver_gid`（win32 令牌 SID 字符串、posix `geteuid/getegid`），两处注册点填入 | harness `REGISTER uid="S-1-5-21-…"` + 真机 Windows SID / Linux `1000` |
