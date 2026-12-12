@@ -550,3 +550,13 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | 116 | Linux 目标 `shell` 得到 0x0 终端，`vim`/`top` 空白 | `ShellReq.Rows/Cols` 为 0 时 POSIX 侧"保持内核默认"，而默认就是 0x0 | `rows==0→24`、`cols==0→80`（spawn 与 resize 两处） | `pty: child … (80x24)` + `shell_pty_wiring` |
 | 117 | 日志把可用 PTY 打成 `0x0`，误导排查 | `LOG_INFO` 打印的是请求值而非生效值 | 打印生效尺寸并用 `[console sent no size, 80x24 default]` 注明来源 | 同上 |
 | 118 | **Windows 控制台**对 Linux 目标执行 `shell` 必报 `Failed to save terminal state` | 官方 `term.MakeRaw(0)` 在 Windows 把 `0` 当句柄 → `GetConsoleMode(0)` 失败 | **有意偏离上游**：改为 `term.MakeRaw(int(os.Stdin.Fd()))`（含 `term.Restore`），2 文件 4 行 | 回退见 `104` §30；植入体不受影响 |
+
+---
+
+## 38. `shell` / PTY 收尾（2026-12-12）
+
+| # | 症状 | 根因 | 修复 | 防线 |
+|---|---|---|---|---|
+| 119 | `seq 1 5000` 后控制台卡死、`exit` 发不出、客户端无法输入 | 每读到 1–4 字节就发一帧，**每帧占一条 yamux 流**，数十秒耗尽对端流表 | 合并发送：攒到 4 KiB 或 PTY 暂无数据（`-2` 是天然 flush 点）再发 | 真机 `len=8190` 帧、`exit`/`ping` 正常；`ctest` 16/16 |
+| 120 | 方向键显示 `^[[A`、无历史 | 默认 `/bin/sh`（Kali 上是 dash，无行编辑器） | 默认优先 `/bin/bash`，不存在回落 `/bin/sh` | 真机 bash 提示符；或 `shell -s /bin/bash` |
+| 121 | 拖动窗口后 `tput cols` 仍 80 | **客户端**取不到自身终端尺寸，请求与 resize 都带 0 | 植入体按 80×24 兜底并如实回报；客户端待修（见 `104` §31） | `P2 SHELL-RESIZE ok`、`shell_pty_wiring`（子进程 `stty size` 断言 30×100→50×132） |

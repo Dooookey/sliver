@@ -1420,3 +1420,22 @@ cmake --build build\msvc-x64 --config Release && ctest --test-dir build\msvc-x64
 | C2 | POSIX `shell_pty_wiring` | 7 条全 ok（载体、TunnelID、Pid、隧道回显、resize、关闭收摊、不回发 close） |
 | C3 | Windows `pty_units` / `shell_pty_wiring` | 打印 `skip:` 且退出码 0（本机 ConPTY 不可用，见 `97` #118） |
 | C4 | Windows `inject-config-selftest.ps1` | `P2 SHELL-PTY ok` 且末行 `injected-config selftest passed` |
+
+---
+
+## 31. `shell` 最终验收结论（2026-12-12，PASS）
+
+真机证据（Kali 目标 + Windows 控制台，三次会话 `NET_POSSESSION` / `RED_CARROT` / `STRATEGIC_OCELOT`）：
+
+| 观察点 | 结果 |
+|---|---|
+| PTY 创建 | `pty: child … on /dev/pts/N (80x24)`、`shell: PTY 80x24 …`、`pty=1` |
+| 交互 | `id` / `pwd` 正确回显，提示符为 bash 风格（默认 shell 改为优先 `/bin/bash`） |
+| 大输出 | `seq 1 5000` 完整、不卡死（帧合并后单帧 `len=8190`，yamux 流号增长明显放缓） |
+| 退出与清理 | `exit` → `Shell exited`，控制台恢复，随后 `ping` 正常，靶机无残留 `/bin/sh` |
+| 帧合并前的故障 | 每字节一帧耗尽对端流表 → `exit` 发不出、客户端失联（已修） |
+
+**已知限制（非植入体缺陷）**：拖动窗口后 `tput cols` 仍为 80。客户端在 RPC 前与 resize 时都用
+`term.GetSize(os.Stdout/Stdin.Fd())` 取自身终端尺寸，两次都失败 → `ShellReq.Rows/Cols` 与
+`ShellResizeReq` 均带 0，我们只能应用 80x24 默认。后续小修：客户端改用控制台句柄直接取尺寸（与
+`MakeRaw` 同类问题）；修好后需**同时重编客户端与服务端**（服务端控制台内嵌同一份客户端代码）。

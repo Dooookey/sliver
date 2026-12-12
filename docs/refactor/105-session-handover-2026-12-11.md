@@ -170,3 +170,9 @@ WSL：`cmake -S … -B /tmp/werr-c -DIMPLANT_WERROR=ON && cmake --build /tmp/wer
   所以加了功能自检 `sliver_pty_available()`：不通就回落管道并回答 `EnablePTY=0`，绝不"活着但没输出"。
   真正的终端语义（回显/几何）目前只在 POSIX 侧端到端证明；Windows 侧要在能跑通的主机上补测。
 - 隧道层（`Sequence`/`Ack`/乱序重组）已存在并有 `P2 SHELL order ok` 断言，接线时直接复用。
+
+### `shell`（2026-12-12 收尾）
+
+- **已验收（PASS，PTY 通路）**：PTY 载体（ConPTY / `/dev/ptmx`）、80×24 兜底、帧合并、默认 bash 全部落地并真机验证；详见 `104` §31。
+- **已知限制**：resize 依赖客户端上报尺寸，而客户端 `term.GetSize` 在其环境下失败 → 始终 80×24。小修位置：`client/command/shell/shell.go:296-306`（以及 `startPtyResizeWatcher`），修完需重编客户端与服务端。
+- 客户端已有一处有意偏离上游：`term.MakeRaw/ Restore` 改用 `os.Stdin.Fd()`（提交 `20abeb99`，含回退命令）。
