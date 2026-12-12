@@ -915,3 +915,27 @@ Linux `/home/dokey/sliver-implants/w33up/up-1.txt`）。
 
 **顺带修的构建问题**：`src/platform/posix/net.c` 用了 `getpwuid`/`struct passwd`/`geteuid` 却没有 `<pwd.h>`/`<unistd.h>`，
 glibc 的 WSL 构建靠间接包含侥幸通过，**musl（zig 交叉编译）直接失败**；同时清掉了 9 个文件的 `-Wnewline-eof` 警告。
+
+---
+
+## 17. `getprivs`（MSG 87 → 87，Windows 专属）
+
+> 客户端在非 Windows 上直接拦：`Command only supported on Windows.`（不发请求）。
+
+| 项 | 官方（`priv.GetPrivs`） | 我方（本轮后） |
+|---|---|---|
+| 权限名 | `LookupPrivilegeNameW` | `LookupPrivilegeNameA` + 已知 LUID 兜底表（名称均为 ASCII） |
+| **权限描述** | `LookupPrivilegeDisplayNameW`（**随系统语言本地化**） | 同（本轮新增），失败退回内置英文表 |
+| 属性位 | Enabled / EnabledByDefault / Removed / UsedForAccess | 前三个实现；`UsedForAccess` 未实现（客户端少显示一个角标，已知差异） |
+| 完整性级别 | Untrusted/Low/Medium/High/System | 同 |
+| 进程名/PID | 当前可执行文件 basename + PID | 同（PID 与 `sessions` 一致） |
+
+**验收结果（2026-12-12，Windows PASS）**：`Privilege Information for PRIME_CONSENT.exe (PID: 4020)`、
+`Process Integrity Level: Medium`、5 行权限且 `Description` 为中文（`关闭系统`、`绕过遍历检查`、
+`从扩展坞上取下计算机`、`增加进程工作集`、`更改时区`），`SeChangeNotifyPrivilege` 显示
+`Enabled, Enabled by Default`，**会话不掉线**。Linux 无此功能，客户端自拦，记为 PASS。
+
+**本轮修掉的崩溃**：`LookupPrivilegeDisplayNameW` 的第 5 个参数是 `LPDWORD`（4 字节），代码里传了
+`LANGID*`（2 字节）→ API 写 4 字节覆盖栈帧 → 植入体在管理员令牌下**瞬间退出**（Low IL 的 harness 恰好
+不影响）。编译器其实给了 `C4133` 警告，被当作"良性"忽略了——教训：**新出现的 C4133/C4172 这类"类型不兼容"
+警告一律按错误处理**。
