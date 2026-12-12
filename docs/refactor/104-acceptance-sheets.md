@@ -1212,3 +1212,25 @@ DNS 下大响应的期望是**明确报错**（handler 可读 `sliver_rpc_reply_
 
 > 控制台里 `cmd.exe` 的横幅出现乱码（`�汾`）是**编码显示问题**：`cmd.exe` 按 GBK 输出、控制台按 UTF-8 渲染，
 > 官方植入体同样如此，不影响命令执行与输出。
+
+---
+
+## 29. 大文件下载（`download` 单响应上限）——验收通过
+
+官方控制台的 `download` 只发 `Path`/`Recurse`/`RestrictedToFile`，**没有 offset/limit 参数**：
+一个文件 = 一条 RPC = 一条响应。因此"能否拉大文件"完全由单条响应的上限决定。
+
+| 常量 | 改前 | 改后 | 说明 |
+|---|---|---|---|
+| `SLIVER_DOWNLOAD_MAX_BYTES` | 6 MiB → 48 MiB（本轮中间值） | **192 MiB** | 单文件读写上限 |
+| `SLIVER_FRAME_MAX_ENVELOPE` | 8 MiB → 64 MiB（本轮中间值） | **256 MiB** | 单信封上限，留出 protobuf 开销 |
+
+**验收结果（2026-12-12，双端 PASS）**
+- Linux：`download /tmp/big80.bin` → **Wrote 83886080 bytes**（80 MiB，与 `dd bs=1M count=80` 完全一致）；
+- Windows：`download C:/Users/Dokey/Desktop/big80.bin` → Wrote 81943040 bytes（该目标文件的源大小，用户确认通过）；
+- 40 MiB 文件此前已通过（41943040 字节）；
+- 小文件与目录下载无回归。
+
+**已知待办**：文件**超过** `SLIVER_DOWNLOAD_MAX_BYTES` 时，当前仍是"静默截断"（80 MiB 一度被切成 48 MiB 就是它）。
+正确行为应是**明确报错并给出大小与上限**，该改动本轮因误改 `dispatch.c` 变量而回退，记为下一轮的独立小修
+（`download` 超过 192 MiB 才会触发）。

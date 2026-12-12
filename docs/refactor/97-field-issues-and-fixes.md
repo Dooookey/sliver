@@ -507,3 +507,12 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | 111 | `--env k=v` 在 Windows 仍继承全部环境变量；**POSIX 完全忽略 env** | Windows 环境块永远"继承+覆盖"；POSIX 用 `execvp` 根本不传 envp | Windows 按语义构建（不继承时只用给定变量）；POSIX 自建 `envp` + `execvpe` | 同上 |
 | 112 | Linux `execute -o /bin/sh` 挂到 RPC 超时 | 子进程继承植入体 stdin，shell 等输入 | 子进程 stdin 重定向到 `/dev/null`（Go 的 `cmd.Stdin == nil`） | 真机立即返回 |
 | 113 | Windows `execute -o cmd.exe` 挂到 RPC 超时 | 同上，`NUL` 只在 capture 且句柄无效时使用 | 无条件给子进程 `NUL` stdin | 真机立即返回 |
+
+---
+
+## 36. 大文件下载（2026-12-12）
+
+| # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
+|---|---|---|---|---|
+| 114 | 80 MiB 文件 `download` 提示成功，但只落盘 **50331648** 字节（48 MiB） | `SLIVER_DOWNLOAD_MAX_BYTES` 48 MiB 把读取**静默截断** | 上限提到 192 MiB，信封上限提到 256 MiB | 真机 Linux 83886080 字节 / Windows 81943040 字节 |
+| 115 | 超限时仍是静默截断而非报错 | 拒绝逻辑本轮误改被回退 | **待办**（独立小修） | — |
