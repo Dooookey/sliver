@@ -148,13 +148,25 @@ WSL：`cmake -S … -B /tmp/werr-c -DIMPLANT_WERROR=ON && cmake --build /tmp/wer
 - **步骤 1 完成**：`include/sliver/pty.h` + `src/platform/{posix,win32}/pty.c`（POSIX `/dev/ptmx`；Windows
   ConPTY 通过 `GetProcAddress` 运行时加载 `CreatePseudoConsole`/`ResizePseudoConsole`/`ClosePseudoConsole`），
   已加入 CMake，双端编译通过、`ctest` 14/14。提交 `3aca13d`。
-- **步骤 2 待做**（`src/modes/shell.c`）：目前用 `sliver_child_spawn`（管道）建隧道，`shell_tunnel_t` 持有
-  `sliver_child_t *`，读取线程也走它。接线方式：
-  1. `shell_tunnel_t` 增加 `sliver_pty_t pty; int use_pty;`；
-  2. `sliver_rpc_handle_shell` 在 `ShellReq.EnablePTY == true` 且 `sliver_pty_spawn(...) == 0` 时改用 PTY，
-     否则回落到现有管道（不破坏已工作的路径）；
-  3. `shell_reader` 改读 `sliver_pty_read`：`-2`（暂无数据）继续轮询、`0`（EOF）关闭隧道；
-  4. `sliver_rpc_handle_shell_resize` → `sliver_pty_resize`；
-  5. 隧道关闭时 `sliver_pty_close`。
-- **步骤 3 待做**：harness 增加 PTY 用例（`echo` 有回显；`stty size` 等于请求的行列）。
+- **步骤 2 完成（待用户验收，未提交）**（`src/modes/shell.c`）：
+  1. `shell_tunnel_t` 增加 `int use_pty; sliver_pty_t pty;`，`tunnel_write_input()` 统一"敲键"方向；
+  2. `sliver_rpc_handle_shell`：`ShellReq.EnablePTY` 且 `sliver_pty_available()` 且 `sliver_pty_spawn() == 0`
+     → 走 PTY，否则回落管道（管道路径一字未改）；应答里的 `Shell.EnablePTY` **如实**写实际载体；
+  3. `shell_reader` 走 `sliver_pty_read`：`-2` 睡 10 ms 再轮询、`0`（EOF）发 `MsgTunnelClose` 并收摊；
+  4. `sliver_rpc_handle_shell_resize` 解码 `ShellResizeReq{Rows=1,Cols=2,TunnelID=8}` → `sliver_pty_resize`
+     （管道隧道忽略；解码失败/未知隧道仍回空应答，保持 unary RPC 不超时）；
+  5. 隧道关闭/读线程退出 → `sliver_pty_close`（PTY 自带终结）。
+- **步骤 3 完成（待用户验收，未提交）**：两个单测 —— `tests/unit/test_pty.c`（ctest `pty_units`：spawn/echo/
+  spawn 几何/resize 几何/EOF/close）与 `tests/unit/test_shell_pty.c`（ctest `shell_pty_wiring`：`ShellReq{EnablePTY}`
+  → 终端 → 隧道回显 → `ShellResizeReq` → `MsgTunnelClose`，7 条断言）；harness 新断言 `P2 SHELL-PTY`
+  （`EnablePTY=1` → 应答说哪个载体就必须用哪个跑通 echo；载体=PTY 时再用 `mode con` 验 50x132）。
+- **控制台口径（现场踩到，见 `97` #122）**：客户端**没有 `--pty`**，只有 `-y/--no-pty`；且 `shell.go` 按**目标 OS**
+  决定：非 linux/darwin 目标 `noPty = true`（Windows 目标恒管道）。所以控制台里"Windows 上验 PTY"不成立，
+  PTY 只能用 Linux 目标验；Linux 客户端若不在真终端里，`term.MakeRaw(0)` 失败 → `Failed to save terminal state`
+  → 直接 detached（一个字节都不转发）。真值看植入体日志 `shell: tunnel ... pty=1|0`，不是 `shell ls` 的 PTY 列。
+- **主机侧限制（重要，见 `97` #118）**：本机（Windows 11 24H2，且进程创建路径上有安全产品）上
+  ConPTY **子进程 stdio 不进 master**——子进程确实挂在伪控制台上（`mode con` 报请求的尺寸），但标准
+  句柄仍是调用方的，`cmd /K` 约 100 ms 退出、输出进调用方控制台。微软样例等价的最小探针同样复现，
+  所以加了功能自检 `sliver_pty_available()`：不通就回落管道并回答 `EnablePTY=0`，绝不"活着但没输出"。
+  真正的终端语义（回显/几何）目前只在 POSIX 侧端到端证明；Windows 侧要在能跑通的主机上补测。
 - 隧道层（`Sequence`/`Ack`/乱序重组）已存在并有 `P2 SHELL order ok` 断言，接线时直接复用。
