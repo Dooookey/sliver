@@ -1046,3 +1046,26 @@ Linux 同样：`ps` 三列、`ps --full` 有 Owner（root/dokey/messagebus…）
 
 > **`ps --full` 里 SYSTEM 进程的 Owner 为空、Arch 为 `?` 是权限结果，不是缺陷**：当前植入体是 UAC 过滤后的
 > **Medium** 完整性（`getprivs` 也显示 Medium），打不开 SYSTEM 进程的令牌。官方在同一令牌下同样如此。
+
+---
+
+## 22. `netstat`（MSG 20 → 21）
+
+| 项 | 官方（`netstatHandler`） | 我方（本轮后） |
+|---|---|---|
+| 请求过滤 `TCP(1)/UDP(2)/IP4(3)/IP6(5)` | 按协议+地址族分别取表，只返回请求的组合 | **本轮修**：解字段并按 `proto`/地址族过滤 |
+| `Listening(6)` | TCP：`Listening` 只要 `LISTEN`，否则排除 `LISTEN`；UDP 不过滤状态 | 同 |
+| 空结果 | 空列表，不是错误 | **本轮修**（原先返回 `netstat: no sockets found` 错误文本） |
+| 协议字符串 | `tcp` / `tcp6` / `udp` / `udp6` | 同 |
+| **POSIX 状态** | `/proc/net/tcp` 的十六进制码 → `ESTABLISHED`/`LISTEN`/… | **本轮修**（原先原样输出 `0A`/`01`，导致 `-l` 永远空表） |
+| **POSIX 进程列** | socket **inode** 反查 `/proc/<pid>/fd` | **本轮修**：先建 inode → (pid, comm) 表，再填 `Process{Pid, Executable}` |
+| **POSIX IPv6** | 规范形式（`::`、`::1`） | **本轮修**：`/proc/net/tcp6` 每 32 位字按小端展开后 `inet_ntop`（中间一版多交换一次，`::1` 变成 `::100:0`，已纠正） |
+
+**验收结果（2026-12-12）**
+- **Windows PASS**：`netstat` 只列 TCP/IPv4；`-l` 只列 LISTEN；`-u` 增加 UDP；`-T -u -4 -6` 全开；`-4` 只剩 IPv4；
+  `PID/Program Name` 正确（`2004/kxescore.exe`、`3796/CONSTITUTIONAL_TRENCH.exe` 等）。
+- **Linux**：状态名（`ESTABLISHED`/`LISTEN`/`CLOSE`）、进程列（`5531/ARBITRARY_IMPOR`，内核 `comm` 15 字符截断）
+  均已正确；IPv6 字节序已按本轮日志修正，待复验。
+
+> Linux 上 `netstat -l` 的 DNS 端口行 `PID/Program Name` 为空：这些 socket 属于 `systemd-resolved`，
+> 非 root 读不到它的 `/proc/<pid>/fd`。官方在同一权限下一样，不是缺陷。

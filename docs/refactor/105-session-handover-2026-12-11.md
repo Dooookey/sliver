@@ -78,7 +78,7 @@ WSL：`cmake -S … -B /tmp/werr-c -DIMPLANT_WERROR=ON && cmake --build /tmp/wer
 | 19 | `impersonate` | 26→27 | **已验收 2026-12-12（Windows）** | `104` §19 |
 | 20 | `getsystem` | 32→33 | **暂挂**：yamux 流生命周期缺陷（#94） | `104` §20 |
 | 21 | `ps` | 18→19 | **已验收 2026-12-12（双端）** | `104` §21 |
-| 22 | `netstat` | 15→16 | 下一条 | — |
+| 22 | `netstat` | 20→21 | Windows PASS；Linux 状态/进程已修，IPv6 待复验 | `104` §22 |
 | 23 | yamux 流生命周期（解锁 `getsystem`） | — | 专项修复 | `97` #94 / `104` §20 |
 | 24… | 其余 42 条植入体条目 + `rportfwd`/`socks5` + 编排类 | — | 待对齐 | `103` §3 队列 |
 

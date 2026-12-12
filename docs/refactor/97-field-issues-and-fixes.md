@@ -454,3 +454,15 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
 |---|---|---|---|---|
 | 96 | `ps` 无论是否 `--full` 都做全量查询（每进程一次 OpenProcess + 令牌查询），大机器上明显慢 | 没有解 `PsReq.FullInfo`，平台层也没有快路径 | 解字段并透传 `sliver_proc_list(full, …)`；Windows 快路径跳过 arch/owner/cmdline，POSIX 跳过 stat 与 cmdline | harness `P2 PS-FIELDS ok: 11/12 owners, 11/12 cmdlines, 12/12 archs`（带 FullInfo）+ 真机 `ps`/`ps --full` 对照 |
+
+---
+
+## 31. 逐命令验收（`netstat`，2026-12-12）
+
+| # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
+|---|---|---|---|---|
+| 97 | `netstat` 的 `-u/-6/-l` 无效，永远全量返回 | `NetstatReq` 的 5 个过滤字段没解 | 解字段 + 按协议/地址族/状态过滤 | 真机 `netstat`/`-l`/`-u`/`-6`/`-4` 组合全部正确 |
+| 98 | 空结果返回错误文本 | 把"0 条"当成失败 | `n==0` 返回空列表，只有枚举失败才报错 | 同左 |
+| 99 | Linux `State` 是 `0A`/`01`，`-l` 空表 | `/proc/net/tcp` 状态码未映射 | 映射 11 个状态名（大小写不敏感） | 真机 `ESTABLISHED`/`LISTEN`/`CLOSE` |
+| 100 | Linux `PID/Program Name` 全空 | 没做 inode → pid 反查 | 扫 `/proc/<pid>/fd` 建 inode 表 | 真机 `5531/ARBITRARY_IMPOR` |
+| 101 | Linux IPv6 地址错乱（`::100:0`） | `/proc/net/tcp6` 是四个主机序 32 位字，取字节顺序错 | 小端展开 + `inet_ntop` | 待真机复验（`::1:323`） |
