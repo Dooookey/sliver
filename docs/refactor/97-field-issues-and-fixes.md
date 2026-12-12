@@ -399,3 +399,11 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | 81 | Windows 上给中文名文件 `chtimes` 失败 | `CreateFileA` 走 ANSI 代码页 | `CreateFileW`（`utf8_to_wide`） | 真机：`中文.txt` 改时间成功 |
 | 82 | 时间越界时控制台显示**上一次**的错误原因 | 越界分支只 `return -1`，没记录错误码 | 记录 `ERROR_INVALID_PARAMETER` | 代码审查 + harness `P2 CHTIMES ok` |
 | 83 | `chtimes` 失败文本路径被截断到约 85 字节 | 256 缓冲 + `%.*s` 取 1/3 | 1280 缓冲、完整路径 | 真机：`chtimes C:/NoSuchDir_w33/x.txt: 系统找不到指定的路径。` |
+
+---
+
+## 25. 逐命令验收（`screenshot`，2026-12-12）
+
+| # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
+|---|---|---|---|---|
+| 84 | 大屏（4K/多屏）PNG 可能超过单条消息上限，传输层拒收后会话直接断开 | 没有大小预算 | `sliver_screenshot_capture(…, max_bytes)` 超过 6 MiB 时减半重抓（1/2…1/8），仍超才报错 | `P2 SCREENSHOT ok` + 代码里的 `LOG_WARN` 分支 |

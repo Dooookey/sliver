@@ -868,3 +868,25 @@ Linux `/home/dokey/sliver-implants/w33up/up-1.txt`）。
 `--unix 1600000000` → `2020-09-13 20:26:40 +0800`；atime/mtime 可分别设置（`1700000000` → `2023-11-15 06:13:20 +0800`）；
 默认 layout 按 UTC 解析（`2020-01-02 03:04:05` → 显示 `11:04:05 +0800`）；
 `中文.txt` / `中文-up.txt` 都能改时间；不存在的路径回完整路径 + `系统找不到指定的路径。` / `No such file or directory`。
+
+---
+
+## 15. `screenshot`（MSG 47 → 48）
+
+> **语法与落盘（核对自 `client/command/screenshot/screenshot.go`）**：
+> | 输入 | 落盘到 |
+> |---|---|
+> | `screenshot` | **控制台本机**临时目录（`os.CreateTemp`） |
+> | `screenshot --save <路径>` | **控制台本机**的该路径（不是靶机！本机目录不存在就会报 `cannot find the path`） |
+> | `screenshot --loot [-n 名字]` | 进服务端 loot 库，`loot` 可列出/下载 |
+
+| 项 | 官方 | 我方 |
+|---|---|---|
+| 抓取范围 | `screen.Screenshot()`（JUCE，主屏） | **虚拟桌面**（`SM_X/Y/CXVIRTUALSCREEN`，多显示器拼一张）——有意更强 |
+| 格式 | PNG | PNG（WIC） |
+| Linux | X11 实现 | POSIX 侧明确 `screenshot: unsupported on this platform`（WSL 无 X11） |
+| **超限保护** | 无（大屏 PNG 超帧上限会把会话撑断） | **本轮新增**：超 6 MiB 自动减半重抓（1/2…1/8），仍超才报错 |
+
+**验收结果（2026-12-12，双端 PASS）**：默认截屏内容正确且实时（711 KiB / 516 KiB / 689 KiB）；
+`--loot` 连续 4 次全部进 loot 并能列出（712–722 KiB），会话未掉线；`--save` 指向**本机不存在**的目录时报
+`cannot find the path specified`（客户端行为），指向本机相对名时写出；Linux 明确报错且 `ping` 正常、无卡顿。
