@@ -142,3 +142,19 @@ WSL：`cmake -S … -B /tmp/werr-c -DIMPLANT_WERROR=ON && cmake --build /tmp/wer
 2. 任何"已完成/已修复"的说法必须有：命令 → 代码位置 → 证据（harness 行 / ctest / 你的 PASS）。
 3. 未验证就写"未验证 + 原因"；环境限制写成事实（如 Low IL、进程表过滤），不上升为"缺陷"。
 4. 一轮只推进一条命令；附带发现的别的命令问题，记进 `97`/`103` 排队，不顺手改。
+
+### `shell` / PTY（2026-12-12 进度）
+
+- **步骤 1 完成**：`include/sliver/pty.h` + `src/platform/{posix,win32}/pty.c`（POSIX `/dev/ptmx`；Windows
+  ConPTY 通过 `GetProcAddress` 运行时加载 `CreatePseudoConsole`/`ResizePseudoConsole`/`ClosePseudoConsole`），
+  已加入 CMake，双端编译通过、`ctest` 14/14。提交 `3aca13d`。
+- **步骤 2 待做**（`src/modes/shell.c`）：目前用 `sliver_child_spawn`（管道）建隧道，`shell_tunnel_t` 持有
+  `sliver_child_t *`，读取线程也走它。接线方式：
+  1. `shell_tunnel_t` 增加 `sliver_pty_t pty; int use_pty;`；
+  2. `sliver_rpc_handle_shell` 在 `ShellReq.EnablePTY == true` 且 `sliver_pty_spawn(...) == 0` 时改用 PTY，
+     否则回落到现有管道（不破坏已工作的路径）；
+  3. `shell_reader` 改读 `sliver_pty_read`：`-2`（暂无数据）继续轮询、`0`（EOF）关闭隧道；
+  4. `sliver_rpc_handle_shell_resize` → `sliver_pty_resize`；
+  5. 隧道关闭时 `sliver_pty_close`。
+- **步骤 3 待做**：harness 增加 PTY 用例（`echo` 有回显；`stty size` 等于请求的行列）。
+- 隧道层（`Sequence`/`Ack`/乱序重组）已存在并有 `P2 SHELL order ok` 断言，接线时直接复用。
