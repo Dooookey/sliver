@@ -1234,3 +1234,189 @@ DNS 下大响应的期望是**明确报错**（handler 可读 `sliver_rpc_reply_
 **已知待办**：文件**超过** `SLIVER_DOWNLOAD_MAX_BYTES` 时，当前仍是"静默截断"（80 MiB 一度被切成 48 MiB 就是它）。
 正确行为应是**明确报错并给出大小与上限**，该改动本轮因误改 `dispatch.c` 变量而回退，记为下一轮的独立小修
 （`download` 超过 192 MiB 才会触发）。
+
+---
+
+## 30. `shell` 的 PTY 接线（MSG 20 → 21，135 → 空）——**待用户验收**
+
+### 30.1 会话 / 前置
+
+| 项 | 内容 |
+|---|---|
+| 仓库 / 分支 | `D:\GOPATH\src\C2\sliver` → 子模块 `implant-cpp`，分支 `feat/implant-commands` |
+| 起点 | 子模块 `3aca13d`（PTY 层落地）、主仓库 `98186102`；本轮**未提交** |
+| 目标 | 把已存在的 PTY 层接进 `shell`：`ShellReq.EnablePTY` 走 PTY，其余回落管道；`ShellResizeReq` 生效；隧道关闭收摊 |
+| 不改动 | 隧道层（`Sequence`/`Ack`/乱序重组）、管道路径的任何行为 |
+| 验证栈 | WSL `-Werror` 构建 + `ctest`；Windows `build\injected` 构建；`tests/scripts/inject-config-selftest.ps1` 端到端；新增单测 `pty_units` |
+
+### 30.2 技术对比（官方 vs 我方）
+
+| 项 | 官方 Go 植入体 | 我方（本轮） |
+|---|---|---|
+| Windows 上 `EnablePTY` | `shell_windows.go` 的 `StartInteractive(..., _ bool, _, _ uint16)` → **恒走管道**（忽略 PTY） | ConPTY，但**先做功能自检**：子进程 stdio 真能进 master 才用，否则回落管道并在 `Shell.EnablePTY` 回 **0** |
+| POSIX 上 `EnablePTY` | `/dev/ptmx` + `Setctty/Setsid`，失败回落管道 | `/dev/ptmx` + `TIOCSCTTY`，失败回落管道；`EIO` 当 EOF |
+| `Rows`/`Cols`（ShellReq 字段 4/5） | clamp 到 `0xffff` 后传给 PTY | 一致（clamp 后传给 spawn） |
+| `ShellResizeReq{Rows=1,Cols=2,TunnelID=8}` | `ShellResizeReqHandler` → `session.Resize` | 新增 `sliver_shell_resize_req_decode` → `sliver_pty_resize`（管道隧道忽略；始终回空应答，unary 不超时） |
+| 应答 `Shell{Pid,TunnelID}` | `Pid` = 子进程 pid，`TunnelID` = 请求里的 id | 一致（PTY 的 pid 由 spawn 填，Windows 之前漏填，本轮补上） |
+| 隧道关闭 | 关 `Stdin/Stdout` + `Cmd.Wait` | PTY：`sliver_pty_close`（POSIX `SIGTERM`+`waitpid`，Windows `ClosePseudoConsole`+关管道） |
+
+### 30.3 带参数的命令（控制台口径，**以客户端实际 flag 为准**）
+
+```text
+shell                              # 默认：目标为 linux/darwin 时请求 PTY；Windows 目标强制管道
+shell -y                           # --no-pty：强制管道（对照用）
+shell -s /bin/bash                 # --shell-path：指定 shell（不要写 --shell-path=...，cobra 两者都收）
+shell -t 120                       # gRPC 超时（秒）
+shell ls / shell attach <id> / shell kill <id>   # 受管 shell 的生命周期
+```
+
+> **没有 `--pty` 这个 flag**（`client/command/shell/commands.go` 只注册了 `-y/--no-pty`、`-s/--shell-path`、`-t/--timeout`）。
+> 客户端两处硬闸门（`client/command/shell/shell.go`）：
+> 1. `if session.OS != linux && session.OS != darwin { noPty = true }` —— **按目标 OS** 决定，Windows 目标永远走管道；
+> 2. `enablePTY` 时先 `term.MakeRaw(0)`，失败即 `Failed to save terminal state` → 该 managed shell 置为 `detached` 并返回，**一个字节都不转发**。
+>
+> 因此：**真值在植入体日志**（`shell: tunnel <id> opened (path=... pid=... pty=1|0)`），`shell ls` 的 PTY 列只表示"客户端想不想要"。
+
+### 30.4 期望 ⇄ 实测
+
+| # | 场景 | 期望 | 实测（证据） |
+|---|---|---|---|
+| 1 | POSIX：`/bin/sh` 挂 PTY，敲 `echo pty-unit-ok` | 终端回显 marker | PASS `ok echo comes back through the terminal`（`tests/unit/test_pty.c`，WSL ctest） |
+| 2 | POSIX：spawn 时 `rows=30 cols=100` | 子进程侧 `stty size` = `30 100` | PASS `ok spawn geometry 100x30 (stty size)` |
+| 3 | POSIX：`sliver_pty_resize(50,132)` 后再问 | `stty size` = `50 132` | PASS `ok resize geometry 132x50 (stty size)` |
+| 4 | POSIX：子进程 `exit` | `sliver_pty_read` 返回 **0**（EOF），读线程关隧道 | PASS `ok read reports EOF after the child exits`（EIO→EOF，见 `97` #116） |
+| 5 | **POSIX：整条 RPC 链**（`ShellReq{EnablePTY:1}` → 隧道 → resize → close） | 应答 `EnablePTY=1`、`Pid>0`、`TunnelID` 回显；敲键有回显；`ShellResizeReq(30x100)` 后 `stty size`=30 100；关闭后子进程消失且不回发 close | PASS `tests/unit/test_shell_pty.c` 7/7（ctest 名 `shell_pty_wiring`），见 30.4 附注 |
+| 6 | Windows：`ShellReq{EnablePTY:1, Rows:30, Cols:100, TunnelID:0xAABBCC22}` | 应答 `Pid>0`、`TunnelID` 回显；`EnablePTY` **如实**写实际载体 | PASS harness `P2 SHELL-PTY ok: EnablePTY=1 answered carrier=pipes (host cannot carry a PTY child's stdio), pid=19976, echo round trip 2 frame(s)` |
+| 7 | Windows：载体应答后敲 `echo pty-echo-ok` | marker 回显（**管道或 PTY 都必须通**） | PASS（同上，2 帧回显） |
+| 8 | Windows：管道 shell 全量回归 | `P2 SHELL ok` / `P2 SHELL-RESIZE ok` / `P2 SHELL order ok` 仍绿 | PASS（`inject-config-selftest.ps1` 全绿，末行 `injected-config selftest passed`） |
+| 9 | 控制台：Windows 目标 `shell` | 管道 shell 可用（该目标强制 noPty，见 30.3） | PASS（现场：`Started remote shell [1] with pid 10160`、`echo hi`→`hi`、`exit`→`Shell exited`） |
+| 10 | 控制台：Linux 目标 `shell`（默认 PTY） | 真终端里 `stty size` 与窗口一致、退格/颜色正常 | **未验证**：现场那次客户端 `term.MakeRaw(0)` 失败（`Failed to save terminal state`，不是真 TTY），一个字节都没转发；换真终端或 `script -qfc` 后可复跑 |
+| 11 | 控制台：Linux 目标 `shell -y` | 管道 shell 可用 | PASS（现场：`id`/`pwd`/`exit` 均正常） |
+
+**30.4 附注（第 5 行的逐条输出）**
+
+```text
+--- shell --pty wiring (/bin/sh) ---
+ok   Shell.EnablePTY=1 (the PTY carrier answered)
+ok   Shell.TunnelID echoed
+ok   Shell.Pid: pid=18579
+ok   echo comes back over TunnelData
+ok   resize reached the terminal: stty size = 30 100
+ok   peer close ends the child: the terminal and its shell are gone
+ok   no close frame is echoed back at the peer
+all 7 shell pty checks passed
+```
+
+### 30.5 错误用例
+
+| 场景 | 期望 | 实测 |
+|---|---|---|
+| `EnablePTY:1` 但主机 ConPTY 不可用 | 回落管道 + 应答 `EnablePTY=0`，shell 仍可用 | PASS（植入体日志 `[info ] pty: selftest failed (child stdio reaches the master: no)` → `[info ] shell: no usable PTY on this host, falling back to pipes` → `shell: tunnel ... pty=0`） |
+| `EnablePTY:1` 但 `sliver_pty_spawn` 失败 | 回落管道，不返回错误 | 代码路径已覆盖（`else` 分支），本机未触发 |
+| `ShellResizeReq` 打到管道隧道 | 忽略，仍回空应答（客户端不超时） | PASS `P2 SHELL-RESIZE ok`（既有的 `40x120` 用例） |
+| `ShellResizeReq` 打未知隧道 / 解码失败 | 回空应答，不崩 | 代码路径（`tunnel_find == NULL` / decode `!= 0` 都 `return 0`） |
+| PTY 子进程退出后写 stdin | `sliver_pty_write` 返回 -1，读线程已收摊 | 代码路径（`!p->open` 早返回） |
+| Windows 裸名 `cmd.exe` 起 PTY | 成功（此前 `ERROR_FILE_NOT_FOUND(2)`） | 修复 `97` #117；单测 `ok spawn pid=...`（修复前为 `FAIL spawn`） |
+
+### 30.6 排障
+
+| 症状 | 先看 | 结论 |
+|---|---|---|
+| `shell` 通了但没输出、隧道随后自己关 | 植入体日志 `shell: tunnel ... opened` 后是否紧跟 `MsgTunnelClose` | PTY 子进程已退出；看 `pty: selftest` / `pty: PTY ... for <path>` 是否出现 |
+| 请求了 `--pty` 但控制台报的是普通 shell | 日志 `no usable PTY on this host` / `no PTY for <path>` | 主机侧 ConPTY 不可用（`97` #118），已按设计回落 |
+| resize 没反应 | 日志 `shell: resize ignored on pipe tunnel` | 载体是管道，没有尺寸概念 |
+| 想看 PTY 到底干了什么 | `SLIVER_LOG_LEVEL=debug` + `build\pty-dbg\bin\test_pty.exe` | 直接复跑承运层自检，不必起服务端 |
+
+### 30.7 判定
+
+- **POSIX：PASS**（承运层 + 整条 RPC 链都在 ctest 里端到端证明：回显、spawn/resize 几何、EOF、关闭收摊；
+  `-Werror` 零告警，ctest 16/16）。
+- **Windows：机制 PASS，终端语义未验证**（本机 ConPTY 子进程 stdio 不进 master，自检如实回落；管道 shell 与隧道层无回归，
+  harness `P2 SHELL-PTY ok` 覆盖"说哪个载体就用哪个跑通 echo"）。
+- **控制台层面**：Windows 目标只能走管道（客户端硬闸门，见 30.3）；Linux 目标要验 PTY 必须让客户端跑在**真终端**里。
+- 本轮**未提交**，等你 PASS。
+
+### 30.8 逐平台测试命令与验收标准（照这个跑）
+
+**通用真值来源**（其它都是现象，这条是判据）：
+
+```text
+植入体日志（Windows: build\implant-stderr.log，Linux: 启动植入体时的 stderr/日志文件）：
+[info ] shell: tunnel <id> opened (path=<shell> pid=<pid> pty=1|0)
+[info ] pty: PTY <cols>x<rows> for <shell> (pid=<pid>)        # 只有真用上 PTY 才有
+[info ] pty: selftest failed (child stdio reaches the master: no)   # 主机不支持时
+[info ] shell: no usable PTY on this host, falling back to pipes
+```
+
+**A. Windows（客户端跑在 Windows，目标也是 Windows 植入体）**
+
+```text
+shell                      # 期望 pty=0（客户端对 Windows 目标强制管道）
+echo hi                    # 期望回显 "hi"
+$PSVersionTable.PSVersion  # 证明交互式多行/变量都活着
+exit                       # 期望 "Shell exited"，且 ps 里 powershell/cmd 子进程消失
+
+shell -y                   # 对照：同样必须工作（管道显式指定）
+shell ls                   # 期望没有残留 managed shell（exit 之后）
+```
+
+验收标准（全部满足才算 PASS）：
+
+| # | 判据 | 期望 |
+|---|---|---|
+| A1 | 植入体日志 | `shell: tunnel ... pty=0`（Windows 目标不应出现 pty=1） |
+| A2 | `echo hi` | 输出 `hi`，且 5 s 内返回 |
+| A3 | `exit` | 打印 `Shell exited`；随后 `ps` 里没有该 pid |
+| A4 | `shell ls` | `No managed shells`（exit 之后不应残留） |
+| A5 | 大输出 | `dir C:\Windows\System32` 全量显示、不截断（隧道层 400+ 帧历史断言） |
+
+**B. Linux（客户端必须在真终端里跑：Windows Terminal 的 wsl 标签页，或 `script -qfc` 包一层）**
+
+```text
+# 若客户端 stdin 不是 TTY，PTY 分支会在客户端侧直接放弃：
+#   [!] Failed to save terminal state   ← 这是客户端 term.MakeRaw(0) 失败，与隧道无关
+# 用一个伪终端包一层即可：
+script -qfc "$HOME/sliver-implants/sliver-server-linux-amd64" /dev/null
+
+shell                      # 期望 pty=1
+stty size                  # 期望与窗口一致（例如 "40 120"）
+tput cols; tput lines      # 同上，另一个来源
+echo $0                    # 期望 /bin/bash 或 /bin/sh（拿到真 tty）
+printf '\e[31mred\e[0m\n'  # 期望显示红色（ANSI 直通）
+# 手动改窗口大小后：
+stty size                  # 期望立刻变成新尺寸（ShellResizeReq 生效）
+
+shell -y                   # 对照：管道分支
+stty size                  # 期望 "stty: 'standard input': Inappropriate ioctl for device"
+                           #   ← 这正是管道与 PTY 的区别，可用来反证载体
+```
+
+验收标准（全部满足才算 PASS）：
+
+| # | 判据 | 期望 |
+|---|---|---|
+| B1 | 植入体日志 | `pty: PTY <cols>x<rows> ... (pid=...)` + `shell: tunnel ... pty=1` |
+| B2 | `shell` 后立刻可见提示符 | 例如 `dokey@host:~$`（不需要先敲回车） |
+| B3 | `stty size` | 与客户端窗口一致；**改窗口后立刻变化** |
+| B4 | 颜色/退格/方向键 | 红色正常、退格不产生 `^H`、方向键能翻历史 |
+| B5 | `shell -y` 的 `stty size` | 报 *Inappropriate ioctl for device*（反证 pty=0 分支） |
+| B6 | `exit` 后再 `shell ls` | 无残留；`ps -ef \| grep <pid>` 查不到 |
+
+> **操作提醒**：客户端在 `term.MakeRaw(0)` 失败时只是把该 managed shell 置为 `detached` 并返回，**不会**关隧道
+> （上游行为，`shell.go` 的该分支没有 `backgroundCloseShell`）。所以在非真终端里跑过 `shell` 之后，目标上会留一个
+> `/bin/sh`（PTY 已建）。收尾用 `shell ls` 找到 id，然后 `shell kill <id>`；否则植入体侧会一直挂着这个子进程。
+
+**C. 协议级（不依赖客户端终端，CI 里跑）**
+
+```text
+wsl.exe -- bash -lc "cmake --build /tmp/werr-c -j8 && cd /tmp/werr-c && ctest -R 'pty_units|shell_pty_wiring' --output-on-failure"
+# Windows:
+cmake --build build\msvc-x64 --config Release && ctest --test-dir build\msvc-x64 -C Release
+```
+
+| # | 判据 | 期望 |
+|---|---|---|
+| C1 | POSIX `pty_units` | 6 条全 ok（回显、spawn/resize 几何、EOF、close） |
+| C2 | POSIX `shell_pty_wiring` | 7 条全 ok（载体、TunnelID、Pid、隧道回显、resize、关闭收摊、不回发 close） |
+| C3 | Windows `pty_units` / `shell_pty_wiring` | 打印 `skip:` 且退出码 0（本机 ConPTY 不可用，见 `97` #118） |
+| C4 | Windows `inject-config-selftest.ps1` | `P2 SHELL-PTY ok` 且末行 `injected-config selftest passed` |

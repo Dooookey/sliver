@@ -516,3 +516,37 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 |---|---|---|---|---|
 | 114 | 80 MiB 文件 `download` 提示成功，但只落盘 **50331648** 字节（48 MiB） | `SLIVER_DOWNLOAD_MAX_BYTES` 48 MiB 把读取**静默截断** | 上限提到 192 MiB，信封上限提到 256 MiB | 真机 Linux 83886080 字节 / Windows 81943040 字节 |
 | 115 | 超限时仍是静默截断而非报错 | 拒绝逻辑本轮误改被回退 | **待办**（独立小修） | — |
+
+---
+
+## 37. `shell` 的 PTY 接线（2026-12-12）
+
+> 步骤 1 交付 PTY 层时只保证"能编过"：`src/modes/shell.c` 仍走管道，`src/platform/win32/pty.c`
+> 从未被执行过。接线（步骤 2）第一次真正跑起来，暴露了下面 4 个缺陷和 1 个**主机侧**限制。
+> **撤回的结论**：`105`/`106` 曾写"PTY 层已就绪，按 6 步接线即可"。实际是：Windows 侧的
+> ConPTY 通路在本机（Windows 11 24H2）**无法把子进程 stdio 送到 master**，与我们的代码无关，
+> 因此接线必须带一个"真的能用吗"的功能自检，并在自检失败时回落到管道。
+
+| # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
+|---|---|---|---|---|
+| 116 | `shell` 走 PTY 后子进程退出，隧道却永不关闭（日志停在最后一条 `tunnel ... opened`） | Linux 上 slave 全部关闭时 master 的 `read()` 返回 **EIO**，不是 0；`sliver_pty_read` 把它当 `-1`（错误），读线程的循环条件只在 `<=0` 时 break —— 但上层拿到的是"错误"而非 EOF，`-1` 与 `-2` 混在一起后语义就丢了 | `EIO` 明确映射成 `0`（EOF），并在 `pty.h` 写明"0 = 终端结束" | `tests/unit/test_pty.c` 的 `read reports EOF after the child exits`（POSIX ctest 常态断言） |
+| 117 | 真机 `ShellReq{EnablePTY:1}` 直接失败：`Shell.Response.Err` 为空但隧道从未建起 | `CreateProcessA(path="cmd.exe")` 的 `lpApplicationName` **不查 PATH**，返回 `ERROR_FILE_NOT_FOUND(2)`；管道那条路用的是 `sliver_child_spawn`（内部会解析） | win32 `pty.c` 先调 `sliver_resolve_exe()`（同时把 `/` 归一成 `\`）再建进程 | 单元测试 `spawn`（Windows 上用 `cmd.exe` 裸名启动）；harness `P2 SHELL-PTY` 同时覆盖 |
+| 118 | **本机** ConPTY 子进程的 stdio 不通：`cmd.exe /K` 启动后约 100 ms 退出（exit 0），控制台只吐出 `ESC[?9001h ESC[?1004h` 两条初始化序列；`cmd /c echo hi` 的输出跑到**调用方控制台**而不是 pty | 与本项目代码无关：用与微软样例等价的最小探针（无 implant 代码，`CreateProcessW` + `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE`）同样复现 —— 子进程**确实**挂在伪控制台上（其 `mode con` 报的是请求的 100x30），但**标准句柄仍是调用方的**；写 `CONOUT$` 能进 pty，写 stdout 不能。已排除：`bInheritHandles` TRUE/FALSE、ANSI/W 入口、`cb` 104/112、`CREATE_NEW_CONSOLE`、`STARTF_USESTDHANDLES(NULL)`、调用方 `FreeConsole()`、建后 `ResizePseudoConsole`（后者只让整屏重绘，stdout 仍不通） | 新增 `sliver_pty_available()`：首次请求 PTY 时**功能自检**（起 `cmd /c echo pty-selftest-ok`，要求 marker 出现在 master 上，2 s），结果进程内缓存；不通则 `shell` 回落管道，并在 `Shell.EnablePTY` 里**如实回答 0** | 单元测试在自检失败时打 `skip:`（不算失败）；harness `P2 SHELL-PTY` 断言"应答里说用哪个载体，就必须用那个载体跑通 echo"，绝不允许"活着但没输出" |
+| 119 | 某些 ConPTY 版本建好伪控制台后不吐流（只在初始化序列后静默） | 第三方 ConPTY 封装里记录的 workaround：建后需显式 `ResizePseudoConsole` 一次 | `sliver_pty_spawn` 成功后按同尺寸 kick 一次 | 同上（本机 kick 后确实出现整屏重绘） |
+| 120 | MSVC `C4701: 使用了可能未初始化的局部变量 "si"` | `CreatePseudoConsole` 失败分支 `goto fail` 在 `memset(&si, ...)` 之前，`fail:` 里读 `si.lpAttributeList` 可能是野指针 | `si`/`pi` 在第一个可失败调用之前清零 | 本分支 `implant.vcxproj` 构建零警告（该告警曾在本分支被忽略过一次） |
+| 121 | Windows 测试构建红了：`test_platform.c(84): error C2198: sliver_build_env_block 参数太少`，而 `ctest` 仍报 15/15 全绿 | `execute` 回合（#111）给 `sliver_build_env_block` 加了 `env_inherit` 参数，**Windows-only** 的单测没跟着改；编译失败后 ctest 跑的是上一次的旧 `test_platform.exe`——"绿"是假的 | 单测补上新参数，并按 #111 语义加断言（`env_inherit=0` 时块里**只有**这两个变量） | `build/msvc-x64` 构建零错误零警告 + `test_platform` 的 `env block: only the two overrides = 2`；**注意**：`ctest` 全绿不能证明构建成功，构建步骤本身要单独看 |
+| 122 | 验收时 `shell --pty` 报 `unknown flag: --pty`；Windows 目标跑 `shell` 只能证明管道；Linux 目标跑 `shell`（默认要 PTY）只打印 `[!] Failed to save terminal state` 就退回提示符 | 两个**客户端侧**闸门，都在 `client/command/shell/shell.go`：① 只有 `-y/--no-pty`，**没有** `--pty`；② `if session.OS != linux && != darwin { noPty = true }` —— **按目标 OS** 决定，所以 Windows 目标永远走管道；③ `enablePTY` 时先 `term.MakeRaw(0)`，失败就 `管理 shell 置为 detached` 并返回，一个字节都不转发（控制台不在真终端上时必然失败） | 不改客户端（上游行为）；改为用单测 `shell_pty_wiring` 直接驱动 `sliver_rpc_handle_shell`/`_tunnel_data`/`_resize`/`_tunnel_close`，把"EnablePTY=1 → 终端 → 隧道 → resize → 关闭"整条链在 POSIX 上端到端证明 | `ctest` 的 `shell_pty_wiring`（7 条断言：载体应答、TunnelID、Pid、回显、`stty size`=30 100、关闭后子进程消失、不回发 close）；验收文档 `104` §30.8 写明每个平台该跑什么、看哪里的真值 |
+
+**验收边界**：POSIX 侧 PTY 已端到端证明（echo 回显、`stty size` 等于请求行列、resize 后随即变化、
+子进程退出后 EOF 关隧道）。Windows 侧真正的终端语义（回显 + 几何）只能在 **stdio 能进 master 的主机**
+上验证；本机（含验收用 Win10 VM 待测）暂时只能证明"如实回落 + 管道 shell 不回归"。
+
+---
+
+## 37. `shell` / PTY（2026-12-12）
+
+| # | 症状 | 根因 | 修复 | 防线 |
+|---|---|---|---|---|
+| 116 | Linux 目标 `shell` 得到 0x0 终端，`vim`/`top` 空白 | `ShellReq.Rows/Cols` 为 0 时 POSIX 侧"保持内核默认"，而默认就是 0x0 | `rows==0→24`、`cols==0→80`（spawn 与 resize 两处） | `pty: child … (80x24)` + `shell_pty_wiring` |
+| 117 | 日志把可用 PTY 打成 `0x0`，误导排查 | `LOG_INFO` 打印的是请求值而非生效值 | 打印生效尺寸并用 `[console sent no size, 80x24 default]` 注明来源 | 同上 |
+| 118 | **Windows 控制台**对 Linux 目标执行 `shell` 必报 `Failed to save terminal state` | 官方 `term.MakeRaw(0)` 在 Windows 把 `0` 当句柄 → `GetConsoleMode(0)` 失败 | **有意偏离上游**：改为 `term.MakeRaw(int(os.Stdin.Fd()))`（含 `term.Restore`），2 文件 4 行 | 回退见 `104` §30；植入体不受影响 |
