@@ -939,3 +939,31 @@ glibc 的 WSL 构建靠间接包含侥幸通过，**musl（zig 交叉编译）�
 `LANGID*`（2 字节）→ API 写 4 字节覆盖栈帧 → 植入体在管理员令牌下**瞬间退出**（Low IL 的 harness 恰好
 不影响）。编译器其实给了 `C4133` 警告，被当作"良性"忽略了——教训：**新出现的 C4133/C4172 这类"类型不兼容"
 警告一律按错误处理**。
+
+---
+
+## 18. `rev2self`（31→31）与 `make-token` 的 provider 修正
+
+### `rev2self`
+
+| 项 | 官方 | 我方 |
+|---|---|---|
+| 语义 | 清 `CurrentToken` + `RevertToSelf()` | `RevertToSelf()`（身份直接取自线程令牌） |
+| 未模拟时 | `RevertToSelf()` 返回 TRUE → **成功（no-op）** | 同 |
+| 失败文案 | 系统错误原文 | `rev2self: RevertToSelf failed (win32 N)`（本轮补） |
+
+**验收（2026-12-12，Windows PASS）**：`rev2self` → `Back to self...`，随后 `whoami` 身份不变；Linux 上无效（与官方一致）。
+
+### `make-token`：provider 必须跟着 logon type 走
+
+`make-token -u Dokey -p 123465.` 原报 `Win32 1367`（登录类型未被授予）。根因是 provider：
+官方 `priv.MakeToken` 对 **`LOGON32_LOGON_NEW_CREDENTIALS` 用 `LOGON32_PROVIDER_WINNT50`**，其它类型用
+`LOGON32_PROVIDER_DEFAULT`；我方一律用 DEFAULT，所以默认类型（NEW_CREDENTIALS）必然失败。
+
+修正后真机结果：`Successfully impersonated \Dokey`；`-T LOGON_INTERACTIVE` 同样成功。
+
+**两个必须记住的 Windows 语义（官方与我们一样，不是缺陷）**：
+1. **`LOGON_NEW_CREDENTIALS` 不会改变本地身份**——它只为**出网**网络访问建立凭据，`whoami` 仍显示原账号；
+   要看本地身份变化必须 `-T LOGON_INTERACTIVE`（或其它需要真实校验证书的类型）。
+2. **`LOGON_NEW_CREDENTIALS` 不校验密码**：Windows 只保存凭据不验证，所以错误密码也会"成功"；
+   要验密码必须用 `LOGON_INTERACTIVE`。

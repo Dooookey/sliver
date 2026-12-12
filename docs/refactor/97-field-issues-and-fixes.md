@@ -427,3 +427,12 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | 88 | 管理员令牌下 `getprivs` 让植入体**瞬间退出**（无任何日志） | `LookupPrivilegeDisplayNameW` 第 5 参数是 `LPDWORD`，传了 `LANGID*`（2 字节）→ API 写 4 字节覆盖栈帧 | 改 `DWORD lang`；并给该调用加 SEH 兜底（故障只退回内置表并打 WARN） | 行级日志 + 真机 5 行中文描述 |
 | 89 | `privs_query` 在尺寸探测失败时用 4096 写进小分配（潜在堆越界） | 首次 `GetTokenInformation` 返回 `size==0` 时没有拦 | `size < sizeof(TOKEN_PRIVILEGES)` 直接返回 NULL；按 size 校正 `PrivilegeCount` | harness `P2 GETPRIVS ok` |
 | 90 | `handle_getprivs` 在会话读取线程上用 25 KiB 栈数组 | 固定 `sliver_priv_t privs[64]` | 改堆分配（96 行）+ 进出日志 | 同左 |
+
+---
+
+## 28. 逐命令验收（`rev2self` / `make-token`，2026-12-12）
+
+| # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
+|---|---|---|---|---|
+| 91 | `rev2self` 失败时没有原因 | 只回 `RevertToSelf failed` | 带 `win32 N`（`sliver_token_set_error`） | 真机 `Back to self...`；harness `P2 REV2SELF ok` |
+| 92 | `make-token -u … -p …` 报 `Win32 1367` | `LogonUser` 的 provider 没跟着 logon type 走：`NEW_CREDENTIALS` 只接受 `LOGON32_PROVIDER_WINNT50` | 按类型选择 provider（与 Go 相同），空 domain 传空串而非 NULL | 真机 `Successfully impersonated`；harness `P2 MAKE-TOKEN ok`（错误密码 `Win32 1326`） |
