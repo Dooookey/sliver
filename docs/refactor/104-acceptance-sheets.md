@@ -1070,3 +1070,21 @@ Linux 同样：`ps` 三列、`ps --full` 有 Owner（root/dokey/messagebus…）
 
 > Linux 上 `netstat -l` 的 DNS 端口行 `PID/Program Name` 为空：这些 socket 属于 `systemd-resolved`，
 > 非 root 读不到它的 `/proc/<pid>/fd`。官方在同一权限下一样，不是缺陷。
+
+---
+
+## 23. `ifconfig`（MSG 16 → 17）
+
+| 项 | 官方（`net.Interfaces()`） | 我方（本轮后） |
+|---|---|---|
+| `Index` | `net.Interface.Index`（内核 ifindex） | Windows `IfIndex`；POSIX **本轮由位置序号改为 `if_nametoindex()`** |
+| `Name` | Windows 友好名（`Ethernet0`）、Linux `eth0`/`lo` | 同 |
+| `MAC` | `HardwareAddr.String()`，无 MAC 时为空 | 同格式；`lo` 的全零地址**本轮改为空**（先前打印 `00:00:00:00:00:00`） |
+| `IPAddresses` | `ip/前缀`（`net.IPNet.String()`） | 同（前缀是客户端判断"本机地址高亮/是否隐藏"的依据） |
+| 客户端 `-A` | 默认隐藏回环与非本网段项 | 纯客户端逻辑，与服务端无关 |
+
+**验收结果（2026-12-12，双端 PASS）**
+- Windows：`ifconfig` → `Ethernet0`（#3，`192.168.109.154/24`，`00:0c:29:ec:00:2a`），`1 adapters not shown`；
+  `-A` → 追加 `Loopback Pseudo-Interface 1`（`::1/128`、`127.0.0.1/8`）与 `fe80::…%3/64`。
+- Linux：`ifconfig` → `lo`（#1）、`eth0`（#2，`172.30.231.143/20`，`00:15:5d:30:09:26`），`0 adapters not shown`；
+  `-A` → 追加 `127.0.0.1/8`、`::1/128`、`fe80::215:5dff:fe30:926%eth0/64`；**`lo` 的 MAC 列现已为空**（修前是六个零）。

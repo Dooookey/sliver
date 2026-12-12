@@ -466,3 +466,12 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | 99 | Linux `State` 是 `0A`/`01`，`-l` 空表 | `/proc/net/tcp` 状态码未映射 | 映射 11 个状态名（大小写不敏感） | 真机 `ESTABLISHED`/`LISTEN`/`CLOSE` |
 | 100 | Linux `PID/Program Name` 全空 | 没做 inode → pid 反查 | 扫 `/proc/<pid>/fd` 建 inode 表 | 真机 `5531/ARBITRARY_IMPOR` |
 | 101 | Linux IPv6 地址错乱（`::100:0`） | `/proc/net/tcp6` 是四个主机序 32 位字，取字节顺序错 | 小端展开 + `inet_ntop` | 待真机复验（`::1:323`） |
+
+---
+
+## 32. 逐命令验收（`ifconfig`，2026-12-12）
+
+| # | 症状 | 根因 | 修复 | 现在由什么防线挡住 |
+|---|---|---|---|---|
+| 102 | Linux 的 `#` 列是 0/1/2 位置序号，与 `ip link` 对不上 | POSIX 枚举时按出现顺序编号 | 改用 `if_nametoindex()` | 真机 `lo`=1、`eth0`=2 |
+| 103 | Linux `lo` 的 MAC 显示 `00:00:00:00:00:00` | `sockaddr_ll` 对回环返回全零且长度 6 | 全零视为无 MAC（与 Go 的 nil 一致） | 已改，待真机复验 |
