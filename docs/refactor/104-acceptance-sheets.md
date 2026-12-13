@@ -1462,3 +1462,23 @@ cmake --build build\msvc-x64 --config Release && ctest --test-dir build\msvc-x64
 或不带 `--chunk-size`（默认值同样生效，需显式 `-c 0` 才走旧路径）。服务端与植入体**不受影响**。
 
 **已知限制**：分片是串行循环；`--parallel` 尚未实现（并发受服务端单 session 流表约束，需压测后再定）。
+
+### 32.1 验收结果（2026-12-13，双端 PASS）
+
+| 观察点 | Windows（VM，3 套杀软） | Linux（Kali） |
+|---|---|---|
+| 400 MiB 首次下载 | 成功 `419430400 bytes`（3.6 MiB/s） | 成功 `419430400 bytes`（5.4–5.9 MiB/s） |
+| **自适应分片** | `190 MiB slice exceeded the timeout, retrying at 95 MiB` → 成功 | 未触发（190 MiB 一片 32 s 内完成） |
+| **Ctrl+C 中断** | 立即停止并提示 `Interrupted; re-run with --resume … from N bytes` | 同 |
+| **`--resume`** | 从上次偏移继续，最终字节数正确 | 同 |
+| 强制小片 `-c 8` | 可用（3 KiB / 80 MiB 等），但片数多、耗时明显变长 | — |
+| 会话稳定性 | 全程 `ping` 正常，无掉线 | 同 |
+
+结论：**分片下载（自适应 + 续传 + 可中断）PASS**。
+
+### 32.2 已知特性（非缺陷）
+
+- **`-c` 越小越慢**：每片一次 RPC 往返（= 一次 yamux 开辟 + 一次读盘 + 一次 gzip），`-c 8` 拉 400 MiB
+  要 50 次往返，自然比默认 190 MiB 慢得多；默认值就是为吞吐选的。
+- **进度显示**：已加入（见下），每片打印 `[ 47%] 190/400 MiB  5.9 MiB/s`；远端大小通过一次 `Ls`
+  取（best effort，取不到就不显示百分比，传输照常）。

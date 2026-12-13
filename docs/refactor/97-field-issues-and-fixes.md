@@ -569,3 +569,12 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 |---|---|---|---|---|
 | 115 | >192 MiB 的文件下载被静默截断（80 MiB 曾被切成 48 MiB） | 单响应上限，超限不报错 | 先补**明确报错**（真机双端 PASS），再给客户端加**分片+续传**（`--chunk-size 190MiB`、`--resume`） | `download big300.bin` → `exceeds the 201326592 byte limit of one response`；分片路径验收单见 `104` §32 |
 | 122 | 上传大文件无分片能力 | `UploadReq` 无 offset，官方 `upload` 是覆盖式 | **待办**：客户端切片上传到 `name.partNN` + 靶机 `execute` 拼装（零协议改动）；或加 `Append` 标志（动服务端） | — |
+
+---
+
+## 40. 分片下载收尾（2026-12-13）
+
+| # | 症状 | 根因 | 修复 | 防线 |
+|---|---|---|---|---|
+| 123 | Windows VM 上 400 MiB 下载 `DeadlineExceeded`，且 `Ctrl+C` 打不断 | 190 MiB 一片超过该机 60 s gRPC 预算；循环用 `context.Background()` 不可取消 | 失败自动减半（下限 8 MiB）重试；改用 `signal.NotifyContext`，Ctrl+C 立即停止并提示续传偏移 | 真机：`retrying at 95 MiB` 后成功；`Interrupted … from N bytes` |
+| 124 | 分片下载无进度显示 | 只用了 spinner | 每片打印 `[pct] done/total  speed`；远端大小用一次 `Ls` 取（best effort） | 真机进度行 |
