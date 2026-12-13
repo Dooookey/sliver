@@ -586,3 +586,13 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | # | 症状 | 根因 | 处理 | 防线 |
 |---|---|---|---|---|
 | 122 | 大文件上传无分片能力 | `UploadReq` 无 offset/append | 新增 `Append = 8`（implant 扩展）+ 客户端 `--chunk-size` 切片；首片覆盖、其余追加 | 待真机验收（Windows/Linux 各 300/400 MiB） |
+
+---
+
+## 42. 分片上传收尾（2026-12-13）
+
+| # | 症状 | 根因 | 修复 | 防线 |
+|---|---|---|---|---|
+| 122 | 大文件上传无分片能力 | `UploadReq` 无 offset/append | `Append = 8`（implant 扩展）+ 客户端 `--chunk-size`（32 MiB） | 真机 300 MiB 双端 PASS（47.9 / 126.8 MiB/s） |
+| 125 | 修完上限仍整文件单发、300 MiB 撑掉会话 | `upload` 的 `--chunk-size` flag 被一次 `git checkout` 回退，`GetInt64` 返回 0 静默降级 | 补回 flag（32 MiB 默认） | 真机进度行 + 上传成功 |
+| 126 | 片超限时只报"cannot decode the gzip payload" | 解压器把"超出 max_out"与"数据损坏"报成同一句 | 上限提到 256 MiB；错误文案待细化（低优先） | — |

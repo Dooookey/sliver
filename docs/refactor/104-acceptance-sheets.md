@@ -1498,3 +1498,23 @@ server 只是转发字节，不解析）：`bool Append = 8`。
 
 **兼容性**：官方客户端从不设字段 8 → 行为与上游完全一致；服务端无需改动（不解析该字段）。
 **回退**：`git revert` 相关提交；protobuf 回退后需重新 `protoc` 生成。
+
+### 33.1 验收结果（2026-12-13，双端 PASS）
+
+| 观察点 | Windows（VM，3 套杀软） | Linux（Kali） |
+|---|---|---|
+| 300 MiB 上传 | `Uploaded 314572800 bytes`，**47.9 MiB/s** | `Uploaded 314572800 bytes`，**126.8 MiB/s** |
+| 分片粒度 | 10 片 × 32 MiB，每片一行 `[pct] done/total  speed` | 同 |
+| 追加正确性 | 靶机哈希与本地一致 | 同 |
+| 稳定性 | 会话未掉线 | 同 |
+
+结论：**分片上传 PASS**（首片 `Overwrite`、后续 `Append`，服务端零改动）。
+
+### 33.2 过程中修掉的两个缺陷
+
+| 缺陷 | 现象 | 根因 |
+|---|---|---|
+| 上传解压上限 | 300 MiB 上传报 `cannot decode the gzip payload (truncated or not gzip)` | 植入体 inflate 上限 64 MiB < 片大小；解压器把"超上限"报成"数据损坏" → 上限提到 256 MiB |
+| 客户端 flag 丢失 | 修完上限仍整文件单发并撑掉会话 | 一次 `git checkout` 把 upload 的 `--chunk-size` 回退掉，`GetInt64` 返回 0 → 静默走单发路径 |
+
+教训：**客户端读 flag 必须与注册成对核对**（`GetInt64` 的 error 被忽略会静默降级）。已在 `97` 记条目。
