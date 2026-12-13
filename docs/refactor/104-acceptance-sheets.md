@@ -1439,3 +1439,26 @@ cmake --build build\msvc-x64 --config Release && ctest --test-dir build\msvc-x64
 `term.GetSize(os.Stdout/Stdin.Fd())` 取自身终端尺寸，两次都失败 → `ShellReq.Rows/Cols` 与
 `ShellResizeReq` 均带 0，我们只能应用 80x24 默认。后续小修：客户端改用控制台句柄直接取尺寸（与
 `MakeRaw` 同类问题）；修好后需**同时重编客户端与服务端**（服务端控制台内嵌同一份客户端代码）。
+
+---
+
+## 32. 大文件分片下载（客户端 `--chunk-size` / `--resume`）
+
+背景：`DownloadReq` 自带 `Start(2)/Stop(3)`，植入体早已实现（读 `sliver_fs_read_chunk(path,start,limit)`、
+响应里回报 `Download.Start`），**但官方控制台只发 `Path`/`Recurse`**，所以单文件一次 RPC 拉完，
+一旦超过单响应上限（192 MiB）就只能报错。
+
+本方案（**有意偏离上游，纯增量**）：控制台自己循环分片。
+
+| 参数 | 默认 | 作用 |
+|---|---|---|
+| `--chunk-size/-c` | **190 MiB** | 每次 `DownloadReq{Start:off, Stop:off+n, RestrictedToFile:true}`；0 关闭（回到原行为） |
+| `--resume/-R` | false | 从本地文件已有大小继续（断点续传） |
+
+结束条件用"返回的小于请求量"判定，不需要额外 RPC 查大小；每片 gzip 解码后**追加**写入本地文件；
+结束时打印总字节数与平均 MiB/s。
+
+**回退**：`git revert <本次提交>`（只改 `client/command/filesystem/{download.go,commands.go}`），
+或不带 `--chunk-size`（默认值同样生效，需显式 `-c 0` 才走旧路径）。服务端与植入体**不受影响**。
+
+**已知限制**：分片是串行循环；`--parallel` 尚未实现（并发受服务端单 session 流表约束，需压测后再定）。

@@ -560,3 +560,12 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | 119 | `seq 1 5000` 后控制台卡死、`exit` 发不出、客户端无法输入 | 每读到 1–4 字节就发一帧，**每帧占一条 yamux 流**，数十秒耗尽对端流表 | 合并发送：攒到 4 KiB 或 PTY 暂无数据（`-2` 是天然 flush 点）再发 | 真机 `len=8190` 帧、`exit`/`ping` 正常；`ctest` 16/16 |
 | 120 | 方向键显示 `^[[A`、无历史 | 默认 `/bin/sh`（Kali 上是 dash，无行编辑器） | 默认优先 `/bin/bash`，不存在回落 `/bin/sh` | 真机 bash 提示符；或 `shell -s /bin/bash` |
 | 121 | 拖动窗口后 `tput cols` 仍 80 | **客户端**取不到自身终端尺寸，请求与 resize 都带 0 | 植入体按 80×24 兜底并如实回报；客户端待修（见 `104` §31） | `P2 SHELL-RESIZE ok`、`shell_pty_wiring`（子进程 `stty size` 断言 30×100→50×132） |
+
+---
+
+## 39. 大文件传输能力（2026-12-12）
+
+| # | 症状 | 根因 | 处理 | 防线 |
+|---|---|---|---|---|
+| 115 | >192 MiB 的文件下载被静默截断（80 MiB 曾被切成 48 MiB） | 单响应上限，超限不报错 | 先补**明确报错**（真机双端 PASS），再给客户端加**分片+续传**（`--chunk-size 190MiB`、`--resume`） | `download big300.bin` → `exceeds the 201326592 byte limit of one response`；分片路径验收单见 `104` §32 |
+| 122 | 上传大文件无分片能力 | `UploadReq` 无 offset，官方 `upload` 是覆盖式 | **待办**：客户端切片上传到 `name.partNN` + 靶机 `execute` 拼装（零协议改动）；或加 `Append` 标志（动服务端） | — |
