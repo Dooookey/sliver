@@ -242,3 +242,13 @@ WSL：`cmake -S … -B /tmp/werr-c -DIMPLANT_WERROR=ON && cmake --build /tmp/wer
 5. 失败回 `05 <REP> 00 01 0 0 0 0`（REP：1 通用失败 / 3 网络不可达 / 5 连接被拒）。
 
 现有代码（隧道表、读线程、`socks_send_frame`、sender 注册）都可直接复用，只需要把"首帧当目标"改成"首帧当 SOCKS5 握手"。
+
+### `socks5` 收尾（2026-12-13）
+
+**V0 已验收 PASS（双端）**：`curl --socks5 127.0.0.1:1080 http://<内网>/` 返回页面。剩余可选增强：
+
+| 项 | 说明 |
+|---|---|
+| V1 流控 | 实现 `Sequence/Ack` 批确认后宣告 `SOCKS_FLOW_CONTROL_V1`（高吞吐才需要） |
+| 严格认证 | 目前凭据收到但未校验（`-u` 场景应拒绝错误密码） |
+| 隧道上限 | 8 → 可配；大并发需评估内存 |

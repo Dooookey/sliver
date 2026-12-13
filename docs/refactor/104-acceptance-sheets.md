@@ -1518,3 +1518,28 @@ server 只是转发字节，不解析）：`bool Append = 8`。
 | 客户端 flag 丢失 | 修完上限仍整文件单发并撑掉会话 | 一次 `git checkout` 把 upload 的 `--chunk-size` 回退掉，`GetInt64` 返回 0 → 静默走单发路径 |
 
 教训：**客户端读 flag 必须与注册成对核对**（`GetInt64` 的 error 被忽略会静默降级）。已在 `97` 记条目。
+
+---
+
+## 34. `socks5`（MSG 82，V0 中继 + SOCKS5 状态机）
+
+| 项 | 官方 | 我方 |
+|---|---|---|
+| 消息 | `MsgSocksData`（82）承载隧道数据 | 同（实测 `rpc: type 82`） |
+| 谁解析 SOCKS5 | **植入体**（控制台只转发本地应用字节） | 同：GREETING →（可选）认证 → CONNECT → 拨号 → 中继 |
+| 目标地址 | 在 `Data` 的 CONNECT 报文里；`Username/Password` 是代理自身凭据 | 同（已纠正早期误判，见 `105`） |
+| 流控 | `SOCKS_FLOW_CONTROL_V1`（ack 批确认） | **未实现**（不宣告能力位，走无流控路径） |
+| 并发 | 由隧道表限制 | 8 条（`SLIVER_SOCKS_MAX_TUNNELS`），超出打印 `tunnel table full` |
+
+### 34.1 验收（2026-12-13，双端 PASS）
+
+| 观察点 | Windows（THOROUGH_LOBSTER / INTERNATIONAL_DRUNK） | Linux（ITCHY_CHARM） |
+|---|---|---|
+| 握手 | `opened (auth=none)` → `send len=2`（法 05 00） | 同 |
+| CONNECT | `relay to 192.168.109.154:8080 open` | `relay to 192.168.109.142:8080 open` |
+| 数据 | `forwarded 84 byte(s) -> 84`，回程 `send len=2335` | `forwarded 84`，回程 `len=1872` |
+| **结果** | `curl --socks5 127.0.0.1:1080 http://…/` **返回目录页面** | 同，返回目录页面 |
+| 关闭 | `send seq=4 len=0 close=1`、`relay finished` | 同（修掉 tunnel 0 竞态后） |
+| 会话 | 全程稳定，`ping` 正常 | 同 |
+
+结论：**`socks5` V0 PASS**（无流控版本可用）。

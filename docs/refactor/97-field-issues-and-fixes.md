@@ -596,3 +596,14 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | 122 | 大文件上传无分片能力 | `UploadReq` 无 offset/append | `Append = 8`（implant 扩展）+ 客户端 `--chunk-size`（32 MiB） | 真机 300 MiB 双端 PASS（47.9 / 126.8 MiB/s） |
 | 125 | 修完上限仍整文件单发、300 MiB 撑掉会话 | `upload` 的 `--chunk-size` flag 被一次 `git checkout` 回退，`GetInt64` 返回 0 静默降级 | 补回 flag（32 MiB 默认） | 真机进度行 + 上传成功 |
 | 126 | 片超限时只报"cannot decode the gzip payload" | 解压器把"超出 max_out"与"数据损坏"报成同一句 | 上限提到 256 MiB；错误文案待细化（低优先） | — |
+
+---
+
+## 43. `socks5` 实现过程（2026-12-13）
+
+| # | 症状 | 根因 | 修复 |
+|---|---|---|---|
+| 127 | 首个 socks 帧到达后**整个会话掉线** | handler 返回 0，分发表去发 0 字节响应 → `mtls: frame write failed` | handler 全部返回 `-2`（8 条路径统一） |
+| 128 | 关闭帧（close=1）后再次掉线 | 仅改了部分返回路径，`close_conn` 分支仍是 0 | 统计函数内所有 return，全部改 -2 |
+| 129 | 关闭后出现 `socks: tunnel 0 send … close=1` | `socks_release()` 用 memset 清了 `stop`/`id`，读线程据此误发 | release 只清必要字段，读线程缓存自己创建时的 id |
+| 130 | 早期把 `Username/Password` 当目标 | 误读协议：那是代理自身凭据，目标是 CONNECT 报文里的地址 | 改为在植入体实现 SOCKS5 服务端状态机 |
