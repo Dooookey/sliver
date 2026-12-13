@@ -176,3 +176,21 @@ WSL：`cmake -S … -B /tmp/werr-c -DIMPLANT_WERROR=ON && cmake --build /tmp/wer
 - **已验收（PASS，PTY 通路）**：PTY 载体（ConPTY / `/dev/ptmx`）、80×24 兜底、帧合并、默认 bash 全部落地并真机验证；详见 `104` §31。
 - **已知限制**：resize 依赖客户端上报尺寸，而客户端 `term.GetSize` 在其环境下失败 → 始终 80×24。小修位置：`client/command/shell/shell.go:296-306`（以及 `startPtyResizeWatcher`），修完需重编客户端与服务端。
 - 客户端已有一处有意偏离上游：`term.MakeRaw/ Restore` 改用 `os.Stdin.Fd()`（提交 `20abeb99`，含回退命令）。
+
+### `socks5`（2026-12-13 调研结论，未实现）
+
+官方实现是 `implant/sliver/handlers/tunnel_handlers/socks_handler.go`（约 2000 行），要点：
+
+| 项 | 内容 |
+|---|---|
+| 消息 | 只有 **`MsgSocksData`**（`SocksData{Data=1, CloseConn=2, Username=3, Password=4, Sequence=5, Ack=6, Capabilities=7, TunnelID=8, Request=9}`）；隧道由客户端先建好，数据帧走这条消息 |
+| 流控 | 能力位 **`IMPLANT_CAPABILITY_SOCKS_FLOW_CONTROL_V1 = 4`**（`Socks.Capabilities`）。客户端按能力协商：植入体不宣告该位时按**无流控**模式工作（这正是分阶段实现的入口） |
+| 流控语义 | `Ack` = 已完整消费的下一序号；ack 以"批"发送（`SocksFlowControlAckBatchV1`），并有 `closeWindow` 超时 |
+| 客户端 | `client/command/socks/`（`socks-start.go`/`socks-stop.go`）：控制台本地起 SOCKS5 服务，每个连接映射成一条隧道，植入体只做**原始 TCP 中继** |
+
+建议分两阶段（与上游演进一致）：
+
+1. **V0（先做）**：解码 `SocksData`，按 `TunnelID` 建立到 `Data` 中目标的 TCP 连接并双向中继，`CloseConn` 关闭；**不宣告** `SOCKS_FLOW_CONTROL_V1` → 客户端走无流控路径。可复用 `shell.c` 的隧道表与帧合并经验。
+2. **V1（后做）**：实现 `Sequence/Ack` 批量确认与 `closeWindow`，再宣告能力位。
+
+注意：`MsgSocksData` 的数值需从 `protobuf/sliverpb/constants.go` 顺序表确认（`MsgSocksData` 在 `MsgTunnelClose` 之后），我方 `proto.h` 需补常量；平台层需要一个"TCP 拨号 + 非阻塞双向中继"的能力（现有 socket 助手只覆盖 C2 传输）。
