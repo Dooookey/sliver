@@ -93,6 +93,35 @@ func DownloadCmd(cmd *cobra.Command, con *console.SliverClient, args []string) {
 	}
 }
 
+// remoteFileSize asks the target for the size of remotePath with one Ls of its parent directory.
+// Best effort: a miss returns 0 and the caller falls back to "no progress bar".
+func remoteFileSize(con *console.SliverClient, cmd *cobra.Command, remotePath string) int64 {
+	sep := strings.LastIndexAny(remotePath, "/\\")
+	if sep <= 0 {
+		return 0
+	}
+	dir := remotePath[:sep]
+	base := remotePath[sep+1:]
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ls, err := con.Rpc.Ls(ctx, &sliverpb.LsReq{
+		Request: con.ActiveTarget.Request(cmd),
+		Path:    dir,
+	})
+	if err != nil || ls == nil {
+		return 0
+	}
+	for _, fi := range ls.Files {
+		if strings.EqualFold(filepath.Base(fi.Name), base) {
+			if fi.Size > 0 {
+				return fi.Size
+			}
+			return 0
+		}
+	}
+	return 0
+}
+
 // DownloadInChunks pulls remotePath in chunkSize slices, appending to dst. Each slice is one
 // DownloadReq{Start,Stop} - the implant already honours those fields, so no server or implant change
 // is involved. Resume starts at the size of the local file; EOF is detected when a slice comes back
@@ -130,6 +159,10 @@ func DownloadInChunks(con *console.SliverClient, cmd *cobra.Command, remotePath 
 	defer out.Close()
 
 	chunk := chunkSize
+	total := remoteFileSize(con, cmd, remotePath)
+	if total > 0 {
+		con.PrintInfof("%s: %d bytes to transfer\n", filepath.Base(remotePath), total)
+	}
 	started := time.Now()
 	for {
 		if ctx.Err() != nil {
@@ -189,6 +222,14 @@ func DownloadInChunks(con *console.SliverClient, cmd *cobra.Command, remotePath 
 			return
 		}
 		offset += int64(len(data))
+		if total > 0 {
+			pct := int(offset * 100 / total)
+			if pct > 100 {
+				pct = 100
+			}
+			con.PrintInfof("[%3d%%] %d/%d bytes  %.1f MiB/s\n", pct, offset, total,
+				float64(offset)/1024/1024/time.Since(started).Seconds())
+		}
 		if int64(len(data)) < chunk {
 			break // last slice
 		}
