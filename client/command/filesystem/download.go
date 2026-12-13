@@ -46,6 +46,20 @@ func DownloadCmd(cmd *cobra.Command, con *console.SliverClient, args []string) {
 
 	remotePath := args[0]
 	recurse, _ := cmd.Flags().GetBool("recurse")
+	chunkSize, _ := cmd.Flags().GetInt64("chunk-size")
+	resume, _ := cmd.Flags().GetBool("resume")
+
+	// Large files: loop the RPC in chunks instead of asking for one gigantic response. A single
+	// response cannot exceed the implant's per-response limit, and the console has no Start/Stop
+	// flag of its own, so this loop is what makes >192 MiB files (and resuming them) possible.
+	if !recurse && chunkSize > 0 {
+		if len(args) > 1 {
+			DownloadInChunks(con, cmd, remotePath, args[1], chunkSize, resume)
+		} else {
+			DownloadInChunks(con, cmd, remotePath, filepath.Base(remotePath), chunkSize, resume)
+		}
+		return
+	}
 
 	ctrl := make(chan bool)
 	con.SpinUntil(fmt.Sprintf("Downloading %s ...", remotePath), ctrl)
@@ -73,6 +87,93 @@ func DownloadCmd(cmd *cobra.Command, con *console.SliverClient, args []string) {
 		con.PrintAsyncResponse(download.Response)
 	} else {
 		HandleDownloadResponse(download, cmd, args, con)
+	}
+}
+
+// DownloadInChunks pulls remotePath in chunkSize slices, appending to dst. Each slice is one
+// DownloadReq{Start,Stop} - the implant already honours those fields, so no server or implant change
+// is involved. Resume simply starts at the size of the local file. EOF is detected when a slice
+// comes back shorter than requested, which avoids a second RPC just to learn the size.
+func DownloadInChunks(con *console.SliverClient, cmd *cobra.Command, remotePath string,
+	dst string, chunkSize int64, resume bool) {
+
+	var offset int64
+	if resume {
+		if info, err := os.Stat(dst); err == nil {
+			offset = info.Size()
+			if offset > 0 {
+				con.PrintInfof("Resuming %s at %d bytes\n", dst, offset)
+			}
+		}
+	}
+	flags := os.O_CREATE | os.O_WRONLY
+	if offset > 0 {
+		flags |= os.O_APPEND
+	} else {
+		flags |= os.O_TRUNC
+	}
+	out, err := os.OpenFile(dst, flags, 0o644)
+	if err != nil {
+		con.PrintErrorf("Failed to open local file %s: %s\n", dst, err)
+		return
+	}
+	defer out.Close()
+
+	started := time.Now()
+	for {
+		ctrl := make(chan bool)
+		con.SpinUntil(fmt.Sprintf("Downloading %s from offset %d ...", remotePath, offset), ctrl)
+		download, err := con.Rpc.Download(context.Background(), &sliverpb.DownloadReq{
+			Request:          con.ActiveTarget.Request(cmd),
+			Path:             remotePath,
+			Start:            offset,
+			Stop:             offset + chunkSize,
+			RestrictedToFile: true,
+		})
+		ctrl <- true
+		<-ctrl
+		if err != nil {
+			con.PrintErrorf("%s\n", err)
+			con.PrintInfof("Stopped at %d bytes; re-run with --resume to continue\n", offset)
+			return
+		}
+		if download.Response != nil && download.Response.Err != "" {
+			con.PrintErrorf("%s\n", download.Response.Err)
+			return
+		}
+		if !download.Exists {
+			if offset == 0 {
+				con.PrintErrorf("Remote file %s does not exist\n", remotePath)
+			}
+			break
+		}
+		data := download.Data
+		if download.Encoder == "gzip" {
+			decoded, derr := new(encoders.Gzip).Decode(data)
+			if derr != nil {
+				con.PrintErrorf("Failed to decode chunk: %s\n", derr)
+				return
+			}
+			data = decoded
+		}
+		if len(data) == 0 {
+			break
+		}
+		if _, werr := out.Write(data); werr != nil {
+			con.PrintErrorf("Failed to write data %v\n", werr)
+			return
+		}
+		offset += int64(len(data))
+		if int64(len(data)) < chunkSize {
+			break // last slice
+		}
+	}
+	elapsed := time.Since(started).Seconds()
+	if elapsed > 0 {
+		con.PrintSuccessf("Wrote %d bytes (1 file successfully, 0 files unsuccessfully) to %s (%.1f MiB/s)\n",
+			offset, dst, float64(offset)/1024/1024/elapsed)
+	} else {
+		con.PrintSuccessf("Wrote %d bytes (1 file successfully, 0 files unsuccessfully) to %s\n", offset, dst)
 	}
 }
 

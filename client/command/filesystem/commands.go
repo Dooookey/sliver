@@ -165,6 +165,10 @@ func Commands(con *console.SliverClient) []*cobra.Command {
 		f.StringP("file-type", "F", "", "force a specific file type (binary/text) if looting")
 		f.StringP("name", "n", "", "name to assign the download if looting")
 		f.BoolP("recurse", "r", false, "recursively download all files in a directory")
+		// Deliberate divergence from upstream: the console loops the RPC so files larger than one
+		// response can be pulled at all. 0 keeps the original single-shot behaviour.
+		f.Int64P("chunk-size", "c", 190*1024*1024, "split large files into chunks of this many bytes (0 disables)")
+		f.BoolP("resume", "R", false, "resume a previous --chunk-size download from the local file size")
 		f.Int64P("timeout", "t", flags.DefaultTimeout, "grpc timeout in seconds")
 	})
 	flags.BindFlagCompletions(downloadCmd, func(comp *carapace.ActionMap) {
