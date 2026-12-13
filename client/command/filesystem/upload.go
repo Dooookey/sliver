@@ -27,8 +27,10 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/bishopfox/sliver/client/console"
 	"github.com/bishopfox/sliver/implant/sliver/handlers/matcher"
@@ -264,6 +266,91 @@ func tarDirectory(sourcePath string, pathAsSpecified string, sourceFilter string
 }
 
 // UploadCmd - Upload a file to the remote system
+
+// UploadInChunks streams localPath to the target in chunkSize slices. Slice 0 carries Overwrite so
+// the file starts empty; every later slice carries Append, which the implant honours by opening the
+// destination for append instead of refusing "already exists". That keeps the transfer one RPC per
+// slice with no server change.
+func UploadInChunks(con *console.SliverClient, cmd *cobra.Command, localPath, remotePath string,
+	chunkSize int64, overwrite bool) {
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+
+	in, err := os.Open(localPath)
+	if err != nil {
+		con.PrintErrorf("Failed to open %s: %s\n", localPath, err)
+		return
+	}
+	defer in.Close()
+	info, err := in.Stat()
+	if err != nil {
+		con.PrintErrorf("Failed to stat %s: %s\n", localPath, err)
+		return
+	}
+	total := info.Size()
+	base := filepath.Base(localPath)
+	if remotePath == "" {
+		remotePath = base
+	}
+	con.PrintInfof("%s: %d bytes to upload -> %s\n", base, total, remotePath)
+
+	buf := make([]byte, chunkSize)
+	started := time.Now()
+	var offset int64
+	for offset < total {
+		if ctx.Err() != nil {
+			con.PrintWarnf("Interrupted at %d bytes\n", offset)
+			return
+		}
+		n, rerr := in.ReadAt(buf, offset)
+		if n == 0 {
+			if rerr != nil {
+				break
+			}
+			continue
+		}
+		encoded, eerr := new(encoders.Gzip).Encode(buf[:n])
+		if eerr != nil {
+			con.PrintErrorf("Failed to encode chunk: %s\n", eerr)
+			return
+		}
+		ctrl := make(chan bool)
+		con.SpinUntil(fmt.Sprintf("Uploading %s @ %d", base, offset), ctrl)
+		req := &sliverpb.UploadReq{
+			Request:   con.ActiveTarget.Request(cmd),
+			Path:      remotePath,
+			Data:      encoded,
+			Encoder:   "gzip",
+			IsIOC:     false,
+			FileName:  base,
+			Overwrite: overwrite || offset == 0,
+			Append:    offset > 0,
+		}
+		up, uerr := con.Rpc.Upload(ctx, req)
+		ctrl <- true
+		<-ctrl
+		if uerr != nil {
+			if ctx.Err() != nil {
+				con.PrintWarnf("Interrupted at %d bytes\n", offset)
+				return
+			}
+			con.PrintErrorf("%s\n", uerr)
+			return
+		}
+		if up.Response != nil && up.Response.Err != "" {
+			con.PrintErrorf("%s\n", up.Response.Err)
+			return
+		}
+		offset += int64(n)
+		con.PrintInfof("[%3d%%] %d/%d bytes  %.1f MiB/s\n", int(offset*100/total), offset, total,
+			float64(offset)/1024/1024/time.Since(started).Seconds())
+	}
+	elapsed := time.Since(started).Seconds()
+	con.PrintSuccessf("Uploaded %d bytes to %s (%.1f MiB/s)\n", offset, remotePath,
+		float64(offset)/1024/1024/elapsed)
+}
+
 func UploadCmd(cmd *cobra.Command, con *console.SliverClient, args []string) {
 	readFiles := 0
 	unreadableFiles := 0
@@ -282,6 +369,17 @@ func UploadCmd(cmd *cobra.Command, con *console.SliverClient, args []string) {
 	localPath := args[0]
 	if len(args) > 1 {
 		remotePath = args[1]
+	}
+
+	// Chunked path: a big local file does not fit in one UploadReq. The implant appends when the
+	// request carries Append, so the console sends MIME-sized slices and keeps only Overwrite on the
+	// first one. -c 0 restores the single-shot behaviour.
+	if chunkSize, _ := cmd.Flags().GetInt64("chunk-size"); chunkSize > 0 {
+		if info, statErr := os.Stat(localPath); statErr == nil && info.Mode().IsRegular() && info.Size() > chunkSize {
+			overwrite, _ := cmd.Flags().GetBool("overwrite")
+			UploadInChunks(con, cmd, localPath, remotePath, chunkSize, overwrite)
+			return
+		}
 	}
 
 	recurse, _ := cmd.Flags().GetBool("recurse")

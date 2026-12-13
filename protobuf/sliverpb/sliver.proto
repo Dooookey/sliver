@@ -291,6 +291,9 @@ message UploadReq {
   string FileName = 5;
   bool IsDirectory = 6;
   bool Overwrite = 7;
+  // Append - implant extension: write at the end of an existing file (chunked uploads). The
+  // official implant ignores it, and an official client never sets it.
+  bool Append = 8;
 
   commonpb.Request Request = 9;
 }

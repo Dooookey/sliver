@@ -1482,3 +1482,19 @@ cmake --build build\msvc-x64 --config Release && ctest --test-dir build\msvc-x64
   要 50 次往返，自然比默认 190 MiB 慢得多；默认值就是为吞吐选的。
 - **进度显示**：已加入（见下），每片打印 `[ 47%] 190/400 MiB  5.9 MiB/s`；远端大小通过一次 `Ls`
   取（best effort，取不到就不显示百分比，传输照常）。
+
+---
+
+## 33. 大文件分片上传（`UploadReq.Append` + 客户端 `--chunk-size`）
+
+`UploadReq` 官方没有 offset/append 字段，一次只能整文件上传。这里用**我们自己占用的字段 8**（官方预留、
+server 只是转发字节，不解析）：`bool Append = 8`。
+
+| 端 | 改动 |
+|---|---|
+| proto | `protobuf/sliverpb/sliver.proto` 增加 `Append = 8`，用 `protoc` 重新生成 `sliver.pb.go`（本机 protoc/protoc-gen-go 均可用） |
+| 植入体 | 解码字段 8；`Append=1` 时跳过"文件已存在但未置 overwrite"的拒绝；写盘沿用既有语义（`overwrite=0` → 追加） |
+| 客户端 | `upload --chunk-size/-c`（默认 190 MiB，`0` 关闭）：按片读本地文件、gzip 后逐片上传；**首片 `Overwrite`、后续 `Append`**；每片打印 `[pct] done/total  speed`；`Ctrl+C` 可中断 |
+
+**兼容性**：官方客户端从不设字段 8 → 行为与上游完全一致；服务端无需改动（不解析该字段）。
+**回退**：`git revert` 相关提交；protobuf 回退后需重新 `protoc` 生成。

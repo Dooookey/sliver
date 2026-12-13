@@ -578,3 +578,11 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 |---|---|---|---|---|
 | 123 | Windows VM 上 400 MiB 下载 `DeadlineExceeded`，且 `Ctrl+C` 打不断 | 190 MiB 一片超过该机 60 s gRPC 预算；循环用 `context.Background()` 不可取消 | 失败自动减半（下限 8 MiB）重试；改用 `signal.NotifyContext`，Ctrl+C 立即停止并提示续传偏移 | 真机：`retrying at 95 MiB` 后成功；`Interrupted … from N bytes` |
 | 124 | 分片下载无进度显示 | 只用了 spinner | 每片打印 `[pct] done/total  speed`；远端大小用一次 `Ls` 取（best effort） | 真机进度行 |
+
+---
+
+## 41. 分片上传（2026-12-13）
+
+| # | 症状 | 根因 | 处理 | 防线 |
+|---|---|---|---|---|
+| 122 | 大文件上传无分片能力 | `UploadReq` 无 offset/append | 新增 `Append = 8`（implant 扩展）+ 客户端 `--chunk-size` 切片；首片覆盖、其余追加 | 待真机验收（Windows/Linux 各 300/400 MiB） |
