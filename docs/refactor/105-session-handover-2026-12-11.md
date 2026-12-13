@@ -223,3 +223,22 @@ WSL：`cmake -S … -B /tmp/werr-c -DIMPLANT_WERROR=ON && cmake --build /tmp/wer
 7. 不宣告 `SOCKS_FLOW_CONTROL_V1`（V1 再加 ack 批处理）。
 
 验收：`curl --socks5 127.0.0.1:1080 http://<内网地址>/` 成功；并发 3 条连接不串流；`kill` 隧道后无残留 socket/线程。
+
+#### `socks5` 协议纠正（2026-12-13，重要）
+
+前面按"`Username`=目标主机、`Password`=目标端口"实现拨号是**错的**。核对客户端后确认：
+
+| 事实 | 证据 |
+|---|---|
+| `SocksData.Username/Password` 是**本地 SOCKS 代理自身的认证凭据**（控制台 `socks5 start -u` 或随机生成），随隧道下发给植入体，用于校验连接本地代理的客户端 | `client/command/socks/socks-start.go:72-73`（`TcpProxy{Username,Password}`）、`client/core/socks.go:679-680/762-763/995-996` |
+| **目标地址不在字段里**，而是**客户端把本地应用的原始字节直接塞进 `Data`**，由**植入体充当 SOCKS5 服务端**：GREETING → （可选）用户名/密码认证 → CONNECT（解析 ATYP/ADDR/PORT）→ 拨号 → 双向中继 | 官方 `implant/sliver/handlers/tunnel_handlers/socks_handler.go` 约 2000 行，含认证与地址解析 |
+| 控制台监听端口默认 **1081**（`-P/--port`），主机 `-H/--host` 默认 127.0.0.1 | `client/command/socks/commands.go:40-42` |
+
+**因此 V0.2 要做的是**：在 `src/modes/socks.c` 里实现 SOCKS5 服务端状态机（每隧道一份）：
+1. 首帧 `Data` 起是 GREETING：`05 NMETHODS METHODS…`；回 `05 00`（无认证）或 `05 02`（走用户名/密码）；
+2. 若配置了凭据：`01 ULEN USER PLEN PASS` → 回 `01 00/01`；凭据取自 `SocksData.Username/Password`；
+3. `05 01 00 01|03|04 ADDR PORT`（CONNECT）→ 解析目标 → `sliver_tcp_connect` → 回 `05 00 00 01 0.0.0.0 0`（BND）；
+4. 之后 `Data` 即原始字节，直接写连接；读线程回程不变（已实现）；
+5. 失败回 `05 <REP> 00 01 0 0 0 0`（REP：1 通用失败 / 3 网络不可达 / 5 连接被拒）。
+
+现有代码（隧道表、读线程、`socks_send_frame`、sender 注册）都可直接复用，只需要把"首帧当目标"改成"首帧当 SOCKS5 握手"。
