@@ -194,3 +194,32 @@ WSL：`cmake -S … -B /tmp/werr-c -DIMPLANT_WERROR=ON && cmake --build /tmp/wer
 2. **V1（后做）**：实现 `Sequence/Ack` 批量确认与 `closeWindow`，再宣告能力位。
 
 注意：`MsgSocksData` 的数值需从 `protobuf/sliverpb/constants.go` 顺序表确认（`MsgSocksData` 在 `MsgTunnelClose` 之后），我方 `proto.h` 需补常量；平台层需要一个"TCP 拨号 + 非阻塞双向中继"的能力（现有 socket 助手只覆盖 C2 传输）。
+
+### `socks5` 中继实现清单（2026-12-13，V0 已完成前两步）
+
+已完成（提交 `2883224`、`95b4ff8`）：
+- `SLIVER_MSG_SOCKS_DATA = 82`；`sliver_socks_data_decode()`（Data/CloseConn/Username/Password/Sequence/Ack/Capabilities/TunnelID）；
+- 分发表 `{SLIVER_MSG_SOCKS_DATA, 0, handle_socks_data}`；
+- handler 解析目标（`Username`=host、`Password`=port），用 **`sliver_tcp_connect()`** 拨号验证并打印 `dial ok` / `unreachable`。
+
+剩余（中继）需要的东西都已确认存在：
+
+| 用途 | 现成 API | 位置 |
+|---|---|---|
+| 拨号 | `sliver_socket_t *sliver_tcp_connect(const char *host, uint16_t port)` | `platform.h` |
+| 收发 | `sliver_socket_send/recv`、`sliver_socket_close`、`sliver_socket_set_recv_timeout` | `platform.h` |
+| 线程 | `sliver_thread_create(fn, arg)` + `sliver_thread_detach` | `platform.h` |
+| 互斥 | `sliver_mutex_create/lock/unlock` | `platform.h` |
+| **发帧（关键）** | `sliver_shell_set_sender(sliver_shell_send_fn fn)`，回调签名 `(uint32_t type, const void *data, size_t len)`；`shell.c:219` 即 `g_send(SLIVER_MSG_TUNNEL_DATA, msg.data, msg.len)` | `rpc.h` + `shell.c` |
+| 编码 | `sliver_tunnel_data_encode(&msg, data, len, closed, seq, tunnel_id, ack)` 的写法可直接照抄成 `sliver_socks_data_encode()` | `proto.h` |
+
+实现步骤：
+1. `proto.c` 加 `sliver_socks_data_encode(out, data, len, close_conn, seq, tunnel_id)`（字段 1/2/5/8，Sequence/Ack 用 varint）；
+2. `dispatch.c`（或新建 `src/modes/socks.c`，需在 `CMakeLists.txt` 加一行）建 8 条隧道的小表：`{id, sock, stop, mutex, sequence}`；
+3. 首帧：拨号 → 存 socket → 起读线程；
+4. 后续帧：`sliver_socket_send(sock, sd.data, sd.data_len)`；
+5. 读线程：`sliver_socket_recv` → `sliver_socks_data_encode` → 通过 `sliver_shell_set_sender` 注册的同一个回调发出（type=`SLIVER_MSG_SOCKS_DATA`），`sequence++`；
+6. `CloseConn` 或读 EOF → 关 socket、清表项；
+7. 不宣告 `SOCKS_FLOW_CONTROL_V1`（V1 再加 ack 批处理）。
+
+验收：`curl --socks5 127.0.0.1:1080 http://<内网地址>/` 成功；并发 3 条连接不串流；`kill` 隧道后无残留 socket/线程。
