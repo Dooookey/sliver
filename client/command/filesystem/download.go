@@ -21,7 +21,10 @@ package filesystem
 import (
 	"context"
 	"fmt"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -92,10 +95,17 @@ func DownloadCmd(cmd *cobra.Command, con *console.SliverClient, args []string) {
 
 // DownloadInChunks pulls remotePath in chunkSize slices, appending to dst. Each slice is one
 // DownloadReq{Start,Stop} - the implant already honours those fields, so no server or implant change
-// is involved. Resume simply starts at the size of the local file. EOF is detected when a slice
-// comes back shorter than requested, which avoids a second RPC just to learn the size.
+// is involved. Resume starts at the size of the local file; EOF is detected when a slice comes back
+// shorter than requested. A slice that hits the gRPC deadline halves the chunk and retries: what a
+// host can read and compress inside the budget depends on the host (190 MiB is fine on Kali and too
+// slow inside a VM whose security products inspect every read), and Ctrl+C stops the loop cleanly so
+// --resume can pick it up.
 func DownloadInChunks(con *console.SliverClient, cmd *cobra.Command, remotePath string,
 	dst string, chunkSize int64, resume bool) {
+
+	const minChunk = 8 * 1024 * 1024
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
 
 	var offset int64
 	if resume {
@@ -106,33 +116,48 @@ func DownloadInChunks(con *console.SliverClient, cmd *cobra.Command, remotePath 
 			}
 		}
 	}
-	flags := os.O_CREATE | os.O_WRONLY
+	openFlags := os.O_CREATE | os.O_WRONLY
 	if offset > 0 {
-		flags |= os.O_APPEND
+		openFlags |= os.O_APPEND
 	} else {
-		flags |= os.O_TRUNC
+		openFlags |= os.O_TRUNC
 	}
-	out, err := os.OpenFile(dst, flags, 0o644)
+	out, err := os.OpenFile(dst, openFlags, 0o644)
 	if err != nil {
 		con.PrintErrorf("Failed to open local file %s: %s\n", dst, err)
 		return
 	}
 	defer out.Close()
 
+	chunk := chunkSize
 	started := time.Now()
 	for {
+		if ctx.Err() != nil {
+			con.PrintWarnf("Interrupted; re-run with --resume to continue from %d bytes\n", offset)
+			return
+		}
 		ctrl := make(chan bool)
-		con.SpinUntil(fmt.Sprintf("Downloading %s from offset %d ...", remotePath, offset), ctrl)
-		download, err := con.Rpc.Download(context.Background(), &sliverpb.DownloadReq{
+		con.SpinUntil(fmt.Sprintf("Downloading %s @ %d", filepath.Base(remotePath), offset), ctrl)
+		download, err := con.Rpc.Download(ctx, &sliverpb.DownloadReq{
 			Request:          con.ActiveTarget.Request(cmd),
 			Path:             remotePath,
 			Start:            offset,
-			Stop:             offset + chunkSize,
+			Stop:             offset + chunk,
 			RestrictedToFile: true,
 		})
 		ctrl <- true
 		<-ctrl
 		if err != nil {
+			if ctx.Err() != nil {
+				con.PrintWarnf("Interrupted; re-run with --resume to continue from %d bytes\n", offset)
+				return
+			}
+			if status.Code(err) == codes.DeadlineExceeded && chunk > minChunk {
+				chunk /= 2
+				con.PrintWarnf("%d MiB slice exceeded the timeout, retrying at %d MiB\n",
+					(chunk*2)/(1024*1024), chunk/(1024*1024))
+				continue
+			}
 			con.PrintErrorf("%s\n", err)
 			con.PrintInfof("Stopped at %d bytes; re-run with --resume to continue\n", offset)
 			return
@@ -164,7 +189,7 @@ func DownloadInChunks(con *console.SliverClient, cmd *cobra.Command, remotePath 
 			return
 		}
 		offset += int64(len(data))
-		if int64(len(data)) < chunkSize {
+		if int64(len(data)) < chunk {
 			break // last slice
 		}
 	}
