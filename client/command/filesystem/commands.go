@@ -193,6 +193,10 @@ func Commands(con *console.SliverClient) []*cobra.Command {
 	}
 	flags.Bind("", false, uploadCmd, func(f *pflag.FlagSet) {
 		f.BoolP("ioc", "i", false, "track uploaded file as an ioc")
+		// Deliberate divergence from upstream: slice the file so uploads can exceed one request.
+		// 32 MiB keeps the target's inflate buffer small (a 190 MiB slice broke a session);
+		// 0 restores the single-shot behaviour.
+		f.Int64P("chunk-size", "c", 32*1024*1024, "split large files into chunks of this many bytes (0 disables)")
 		f.Int64P("timeout", "t", flags.DefaultTimeout, "grpc timeout in seconds")
 		f.BoolP("overwrite", "o", false, "overwrite file if it exists")
 	})
