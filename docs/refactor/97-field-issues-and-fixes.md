@@ -644,3 +644,13 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | 135 | http 片大小与超时 | 实测边界：1 MiB 可行（6.0 MiB/s），8 MiB 及以上超时；客户端默认已固定 1 MiB |
 | 136 | 中断后会话 | Release http 下 Ctrl+C 中断下载后 `ping`/`getprivs` 正常，**不再掉线** |
 | 137 | `generate-cpp --debug-file` 不生效 | `SliverConfigGen.cmake` 未处理 `DEBUG_FILE`，日志只进控制台；落文件需运行时 `SLIVER_LOG_FILE`（待实现接线） |
+
+---
+
+## 48. beacon 模式验收（2026-12-14）
+
+| # | 症状 | 根因 | 状态 |
+|---|---|---|---|
+| 138 | beacon `download` 400 MiB 只回 190 MiB 且不报错；相对路径还先报 `does not exist` | 单响应上限（192 MiB）在 beacon 路径下变成静默截断；相对路径按 beacon 的 cwd 解析 | **待修**：截断必须报错；beacon 下载建议走分片（每片一个 task） |
+| 139 | `tasks fetch` 无法保存：`open : The system cannot find the file specified` | 保存时没有文件名来源（响应 `Download.Path` 未被使用） | **待修**：用 `Download.Path` 的 basename，缺失时要求 `--save` |
+| 140 | beacon `upload` 显示 789–886 MiB/s | 控制台的进度是"本地读+入队"速度，未等 task 完成 | 文档说明（`107 §4.3`），必要时改为按 task 完成回调推进 |

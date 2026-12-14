@@ -89,10 +89,10 @@ SLIVER_LOG_FILE=/tmp/implant.log ./rel_linux
 | 10 | session+dns | B | `ls /usr/lib`（>48 KiB 预期**明确报错**） | | |
 | 11 | session+dns | C | `upload` 5 MiB（预期明确报错） | | |
 | 12 | session+dns | D | `download` 300 MiB（预期明确报错） | | |
-| 13 | beacon+mtls | A | `whoami` | | |
-| 14 | beacon+mtls | B | `ls /usr/lib` | | |
-| 15 | beacon+mtls | C | `upload` 5 MiB | | |
-| 16 | beacon+mtls | D | `execute -t 300 -- sleep 60` | | |
+| 13 | beacon+mtls | A | `whoami` | **PASS**（Win+Linux） | 异步：`Tasked beacon …` → 下次 checkin 输出 `Logon ID: …`；`tasks` 里 `completed` |
+| 14 | beacon+mtls | B | `ls /usr/lib` | **PASS**（Win+Linux） | 34 / 154 项完整；响应作为 task 结果回传 |
+| 15 | beacon+mtls | C | `upload` 300 MiB | **PASS（待校验落盘）** | 控制台显示 789–886 MiB/s——该速度只是本地读盘+入队，未等 task 完成；10 片全部 `completed`，需靶机 `sha256sum` 复核 |
+| 16 | beacon+mtls | D | `execute -t 300 -- sleep 60` | **PASS**（Win+Linux） | Windows 返回 `Exited with status 1!`（`sleep` 不存在，符合预期）；Linux 无输出；task 均 completed |
 
 ## 5. Debug 抽检（4 格即可）
 
@@ -130,3 +130,22 @@ SLIVER_LOG_FILE=/tmp/implant.log ./rel_linux
 ≥8 MiB 片为何超时仍未定论：需要植入体在超时前的 `http:` 行。
 注意 **`generate-cpp --debug-file` 目前未接线**（`SliverConfigGen.cmake` 不处理它），
 `--debug` 的日志只进控制台；要落文件需启动前 `set SLIVER_LOG_FILE=<path>`。
+
+### 4.3 beacon 语义与两处缺陷（2026-12-14）
+
+**beacon 与 session 的差别（非缺陷）**
+
+| 项 | 行为 |
+|---|---|
+| 命令 | 一律异步：控制台先回 `Tasked beacon <name> (<id>)`，下一次 checkin 后打印结果；`tasks` 可查 state/created/sent/completed |
+| `shell` / `socks5` | 控制台直接拒绝：`Command shell is only available for: - session` |
+| `execute` | 阻塞型命令会占住 task（Windows 上 `sleep` 不存在 → `Exited with status 1!`，属预期） |
+
+**缺陷（下一轮修）**
+
+| # | 现象 | 影响 |
+|---|---|---|
+| 138 | beacon 上 `download` 400 MiB：先报 `Remote file … does not exist`（相对路径按 beacon 工作目录解析），随后的 task 只回 **190.0 MiB**（被单响应上限截断，且没有报错） | 会得到"看似成功、实际截断"的文件 |
+| 139 | `tasks fetch` 保存失败：`[!] Failed to save file: open : The system cannot find the file specified`（没有文件名） | beacon 下载结果无法落盘，本地得到 0 KB 文件 |
+
+修法方向：① beacon 的下载改走分片（每片一个 task，像 upload 一样），或在截断时**明确报错**；② `tasks fetch` 用响应里的 `Download.Path` 推导文件名，缺失时提示并要求显式 `--save`。
