@@ -91,7 +91,7 @@ SLIVER_LOG_FILE=/tmp/implant.log ./rel_linux
 | 12 | session+dns | D | `download` 300 MiB（预期明确报错） | | |
 | 13 | beacon+mtls | A | `whoami` | **PASS**（Win+Linux） | 异步：`Tasked beacon …` → 下次 checkin 输出 `Logon ID: …`；`tasks` 里 `completed` |
 | 14 | beacon+mtls | B | `ls /usr/lib` | **PASS**（Win+Linux） | 34 / 154 项完整；响应作为 task 结果回传 |
-| 15 | beacon+mtls | C | `upload` 300 MiB | **PASS（待校验落盘）** | 控制台显示 789–886 MiB/s——该速度只是本地读盘+入队，未等 task 完成；10 片全部 `completed`，需靶机 `sha256sum` 复核 |
+| 15 | beacon+mtls | C | `upload` 300 MiB | **PASS**（Win+Linux） | 每片一个 task 并等待完成：10 片全部 `completed`；真实速度 **1.4 MiB/s**（Win 与 Linux 一致，受 10 s check-in 限制） |
 | 16 | beacon+mtls | D | `execute -t 300 -- sleep 60` | **PASS**（Win+Linux） | Windows 返回 `Exited with status 1!`（`sleep` 不存在，符合预期）；Linux 无输出；task 均 completed |
 
 ## 5. Debug 抽检（4 格即可）
@@ -149,3 +149,15 @@ SLIVER_LOG_FILE=/tmp/implant.log ./rel_linux
 | 139 | `tasks fetch` 保存失败：`[!] Failed to save file: open : The system cannot find the file specified`（没有文件名） | beacon 下载结果无法落盘，本地得到 0 KB 文件 |
 
 修法方向：① beacon 的下载改走分片（每片一个 task，像 upload 一样），或在截断时**明确报错**；② `tasks fetch` 用响应里的 `Download.Path` 推导文件名，缺失时提示并要求显式 `--save`。
+
+### 4.4 beacon 分片传输（2026-12-14，PASS）
+
+| 项 | 实现 | 实测 |
+|---|---|---|
+| 下载 | 每片一个 `DownloadReq` task，`waitBeaconTask` 等完成后推进 | Windows 400 MiB：**3 个 task**（190 MiB/片），2.1 MiB/s；Linux 同，2.6 MiB/s，均 `Wrote 419430400 bytes` |
+| 上传 | 每片一个 `UploadReq` task，等完成后推进并透传错误 | 300 MiB：**10 个 task**，真实速度 1.4 MiB/s（此前显示的 789 MiB/s 是入队速度） |
+| 可见性 | 等待时打印 `Waiting for beacon task <id> (next check-in)` | 操作者不再误以为卡死 |
+| 可中断 | `waitBeaconTask` 监听命令 context，Ctrl+C 立即返回 | 中断后可从本地大小 `--resume` |
+| 存盘 | `tasks fetch` 用 `Download.Path` 的 basename 预填 | `Wrote 199244663 byte(s)`/`Wrote 419430400 bytes` 均正常落盘 |
+
+结论：beacon 大文件传输可用，速度受 check-in 间隔限制（`-S 10` ≈ 1.4–2.6 MiB/s；缩短间隔可提升）。

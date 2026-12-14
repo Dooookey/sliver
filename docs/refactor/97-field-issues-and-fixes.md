@@ -654,3 +654,13 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | 138 | beacon `download` 400 MiB 只回 190 MiB 且不报错；相对路径还先报 `does not exist` | 单响应上限（192 MiB）在 beacon 路径下变成静默截断；相对路径按 beacon 的 cwd 解析 | **待修**：截断必须报错；beacon 下载建议走分片（每片一个 task） |
 | 139 | `tasks fetch` 无法保存：`open : The system cannot find the file specified` | 保存时没有文件名来源（响应 `Download.Path` 未被使用） | **待修**：用 `Download.Path` 的 basename，缺失时要求 `--save` |
 | 140 | beacon `upload` 显示 789–886 MiB/s | 控制台的进度是"本地读+入队"速度，未等 task 完成 | 文档说明（`107 §4.3`），必要时改为按 task 完成回调推进 |
+
+---
+
+## 49. beacon 大文件传输收尾（2026-12-14）
+
+| # | 状态 | 结论 |
+|---|---|---|
+| 138 | **已修** | 控制台在 beacon 下按片循环、每片一个 task；不再出现"只回 190 MiB" |
+| 139 | **已修** | `tasks fetch` 用 `Download.Path` 预填文件名，空输入明确报错 |
+| 140 | **已修** | beacon upload 进度改为等待 task 完成后的真实速度（1.4 MiB/s），不再是入队速度（789 MiB/s） |
