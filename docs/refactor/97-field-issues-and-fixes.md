@@ -625,3 +625,11 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | 130 | Release 下 `shell`/`execute` 在桌面弹出 cmd 窗口 | GUI 子系统进程无控制台，`CreateProcess` 给子进程新建了控制台 | 两处 spawn 加 `STARTF_USESHOWWINDOW`+`SW_HIDE` 与 `CREATE_NO_WINDOW` | 真机 Release `shell` 无弹窗 |
 | 131 | Windows 上 `download <相对文件名>` 没有进度显示 | `remoteFileSize()` 需要目录做 `Ls`；无分隔符的路径直接返回 0 → 无 total | 无分隔符用 `.`、`C:file` 用盘根 | 待 Release 复测 |
 | 132 | Release 无任何日志，排障困难 | `LOG_DEBUG` 编译期移除，`[info]` 写 stderr 而 GUI 进程无 stderr | 用 `generate-cpp --debug-file` 或运行时 `SLIVER_LOG_FILE` | 矩阵 1.2 节写明取证方式 |
+
+---
+
+## 46. http(s) 传输与大文件（2026-12-14）
+
+| # | 症状 | 根因 | 修复 |
+|---|---|---|---|
+| 133 | session+http(s) 下 `download 400 MiB` 全部超时（190→95→47→23→11→5 MiB 逐级失败），Windows 会话还掉线；`upload` 却正常（86–180 MiB/s） | 故障在**响应路径**：http 通道读到 `SLIVER_HTTP_MAX_RESPONSE`（4 MiB）就 `break`，响应体没读完、信封解析失败 → RPC 超时；连接被污染后后续请求全部超时 | ① 上限提到 **64 MiB**，超限时**明确报错并关连接**（不再静默 break）；② 客户端按**传输类型**限制片大小：http(s) **32 MiB**、dns **32 KiB**、mtls/wg 保持 190 MiB（`capChunkForTransport`），并在下载/上传前打印 `chunk capped at N bytes for this transport` |

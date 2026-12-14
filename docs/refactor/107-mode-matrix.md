@@ -81,10 +81,10 @@ SLIVER_LOG_FILE=/tmp/implant.log ./rel_linux
 | 2 | session+mtls | B | `ls /usr/lib` | **PASS**（Win+Linux） | `C:\Users\Dokey\Desktop (32 items, 1.6 GiB)` / `/usr/lib (154 items, 7.0 MiB)` |
 | 3 | session+mtls | C | `upload` 300 MiB | **PASS**（Win+Linux） | Win 30.4 MiB/s，Linux 56.5 MiB/s，逐片进度 |
 | 4 | session+mtls | D | `shell` + `download` 400 MiB | **PASS**（Win+Linux） | Win `download` 需自适应减半（190→95 MiB）后 2.1 MiB/s；Linux 6.1 MiB/s；`shell` 双端可用 |
-| 5 | session+http | A | `whoami` | | |
-| 6 | session+http | B | `ls /usr/lib` | | |
-| 7 | session+http | C | `upload` 5 MiB | | |
-| 8 | session+http | D | `download` 300 MiB | | |
+| 5 | session+http | A | `whoami` | **PASS**（Win+Linux） | Release；Windows `DESKTOP-MD1B0D6\Dokey` / Linux `kali` |
+| 6 | session+http | B | `ls /usr/lib` | **PASS**（Win+Linux） | 34 items / 154 items 完整 |
+| 7 | session+http | C | `upload` 300 MiB | **PASS**（Win 86.2 MiB/s / Linux 179.5 MiB/s） | 请求方向无上限问题 |
+| 8 | session+http | D | `download` 400 MiB | **FAIL→已修，待复测** | 逐级减半全部超时；根因 http 响应上限 4 MiB（`97 #133`），已提到 64 MiB + 客户端按传输限片（http 32 MiB） |
 | 9 | session+dns | A | `whoami` | | |
 | 10 | session+dns | B | `ls /usr/lib`（>48 KiB 预期**明确报错**） | | |
 | 11 | session+dns | C | `upload` 5 MiB（预期明确报错） | | |

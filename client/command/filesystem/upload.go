@@ -295,6 +295,7 @@ func UploadInChunks(con *console.SliverClient, cmd *cobra.Command, localPath, re
 	}
 	con.PrintInfof("%s: %d bytes to upload -> %s\n", base, total, remotePath)
 
+	chunkSize = capChunkForTransport(con, chunkSize)
 	buf := make([]byte, chunkSize)
 	started := time.Now()
 	var offset int64

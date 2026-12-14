@@ -128,6 +128,27 @@ func remoteFileSize(con *console.SliverClient, cmd *cobra.Command, remotePath st
 	return 0
 }
 
+// capChunkForTransport keeps a slice inside what the session's transport can carry in one response.
+// mtls/wg handle the implant's 192 MiB ceiling; http(s) bodies are bounded by the http channel; dns
+// carries ~48 KiB per envelope.
+func capChunkForTransport(con *console.SliverClient, chunk int64) int64 {
+	session, _ := con.ActiveTarget.GetInteractive()
+	if session == nil {
+		return chunk
+	}
+	switch transport := strings.ToLower(session.GetTransport()); {
+	case strings.Contains(transport, "dns"):
+		if chunk > 32*1024 {
+			return 32 * 1024
+		}
+	case strings.Contains(transport, "http"):
+		if chunk > 32*1024*1024 {
+			return 32 * 1024 * 1024
+		}
+	}
+	return chunk
+}
+
 // DownloadInChunks pulls remotePath in chunkSize slices, appending to dst. Each slice is one
 // DownloadReq{Start,Stop} - the implant already honours those fields, so no server or implant change
 // is involved. Resume starts at the size of the local file; EOF is detected when a slice comes back
@@ -164,7 +185,10 @@ func DownloadInChunks(con *console.SliverClient, cmd *cobra.Command, remotePath 
 	}
 	defer out.Close()
 
-	chunk := chunkSize
+	chunk := capChunkForTransport(con, chunkSize)
+	if chunk != chunkSize {
+		con.PrintInfof("chunk capped at %d bytes for this transport\n", chunk)
+	}
 	total := remoteFileSize(con, cmd, remotePath)
 	if total > 0 {
 		con.PrintInfof("%s: %d bytes to transfer\n", filepath.Base(remotePath), total)
