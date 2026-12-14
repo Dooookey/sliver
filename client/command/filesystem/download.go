@@ -162,6 +162,15 @@ func maxChunkForTransport(con *console.SliverClient, chunk int64) int64 {
 			return 32 * 1024
 		}
 	case strings.Contains(transport, "http"):
+		/* Beacon result delivery is serial: a result the check-in cannot carry wedges the whole beacon
+		 * (a 4 MiB slice leaves its Download task 'sent' forever and the Ls behind it never runs). Until
+		 * the implant dispatches tasks off the beacon loop, keep beacon+http at the size that works. */
+		if _, beacon := con.ActiveTarget.GetInteractive(); beacon != nil {
+			if chunk > 1024*1024 {
+				return 1024 * 1024
+			}
+			break
+		}
 		if chunk > 16*1024*1024 {
 			return 16 * 1024 * 1024
 		}

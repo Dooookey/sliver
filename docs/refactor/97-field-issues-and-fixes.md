@@ -681,3 +681,11 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 |---|---|---|---|
 | 142 | `download -c 8388608` 仍打印 `chunk capped at 1048576` | `capChunkForTransport()` 无条件下压到 1 MiB，吞掉了显式 `-c` | 拆成 `defaultChunkForTransport()`（未传 `-c` 时用：http 8 MiB / dns 32 KiB / 其它 190 MiB）与 `maxChunkForTransport()`（上限：http 16 MiB），仅上限会打印提示 |
 | 143 | beacon 等待单片 10 分钟后报 `did not complete in time` | 等待超时固定 10 分钟，长片（1 MiB×400）累计超出 | 与 #142 同源：放大片后片数从 400 降到 25–50；后续再把超时按传输放宽 |
+
+---
+
+## 52. beacon 大结果卡死派发（2026-12-14）
+
+| # | 症状 | 证据 | 根因判断 | 处置 |
+|---|---|---|---|---|
+| 144 | beacon+http 用 4 MiB 以上片下载时，Download 任务永远停在 `sent`，**排在它后面的任务（含 `Ls`）也不再执行**；之后连 1 MiB 片也超时 | `tasks` 中 `cd5bc279 Download sent`、`9d965184 Ls sent`，`Completed` 停留在 1970 | beacon 的任务在派发循环里**串行执行**；超大结果无法随一次 check-in 送出，循环被占住 → 整条队列死锁（1 MiB 时结果较小可通过，与实测一致） | **临时**：客户端禁止 beacon+http 超过 1 MiB 的片（`f52d1ca2`+本次）；**根治（下一轮，方案 A+B）**：① 任务改由工作线程执行，派发循环只收发；② 结果投递加"容量 + 超时"，投不进就回明确错误而不是阻塞 |
