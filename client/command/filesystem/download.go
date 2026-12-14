@@ -132,11 +132,18 @@ func remoteFileSize(con *console.SliverClient, cmd *cobra.Command, remotePath st
 // mtls/wg handle the implant's 192 MiB ceiling; http(s) bodies are bounded by the http channel; dns
 // carries ~48 KiB per envelope.
 func capChunkForTransport(con *console.SliverClient, chunk int64) int64 {
-	session, _ := con.ActiveTarget.GetInteractive()
-	if session == nil {
+	// A beacon has its own Transport: without this the beacon+http path kept 190 MiB slices, whose poll
+	// response overflows the http channel and leaves the (serial) beacon queue blocked behind it.
+	session, beacon := con.ActiveTarget.GetInteractive()
+	var transportName string
+	if session != nil {
+		transportName = session.GetTransport()
+	} else if beacon != nil {
+		transportName = beacon.GetTransport()
+	} else {
 		return chunk
 	}
-	switch transport := strings.ToLower(session.GetTransport()); {
+	switch transport := strings.ToLower(transportName); {
 	case strings.Contains(transport, "dns"):
 		if chunk > 32*1024 {
 			return 32 * 1024
