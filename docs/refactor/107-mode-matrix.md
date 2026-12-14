@@ -18,8 +18,8 @@
 
 | 变体 | 生成方式 | 运行形态 | 日志 |
 |---|---|---|---|
-| **Debug**（此前所有验收） | 服务端 `generate --debug` / CMake `-DIMPLANT_DEBUG_LOG=ON` | 有控制台，能看到 `[debug]` 逐帧细节 | 控制台 + 可选文件 |
-| **Release**（本次必测） | 服务端 `generate`（不带 `--debug`）/ CMake 默认 | **后台进程**：Windows 为 GUI 子系统（`WIN32_EXECUTABLE`），**无窗口、无输出**；`LOG_DEBUG` 被编译掉；子进程也不弹 cmd 窗口 | 默认丢弃（stderr 无去处），需诊断时用 `SLIVER_LOG_FILE` |
+| **Debug**（此前所有验收） | `generate-cpp ... --debug` / CMake `-DIMPLANT_DEBUG_LOG=ON` | 有控制台，能看到 `[debug]` 逐帧细节 | 控制台 + 可选文件 |
+| **Release**（本次必测） | `generate-cpp`（不带 `--debug`）/ CMake 默认 | **后台进程**：Windows 为 GUI 子系统（`WIN32_EXECUTABLE`），**无窗口、无输出**；`LOG_DEBUG` 被编译掉；子进程也不弹 cmd 窗口 | 默认丢弃（stderr 无去处），需诊断时用 `SLIVER_LOG_FILE` |
 
 ### 1.1 Release 的判定（三条都要满足）
 
