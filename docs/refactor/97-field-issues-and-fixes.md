@@ -689,3 +689,11 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | # | 症状 | 证据 | 根因判断 | 处置 |
 |---|---|---|---|---|
 | 144 | beacon+http 用 4 MiB 以上片下载时，Download 任务永远停在 `sent`，**排在它后面的任务（含 `Ls`）也不再执行**；之后连 1 MiB 片也超时 | `tasks` 中 `cd5bc279 Download sent`、`9d965184 Ls sent`，`Completed` 停留在 1970 | beacon 的任务在派发循环里**串行执行**；超大结果无法随一次 check-in 送出，循环被占住 → 整条队列死锁（1 MiB 时结果较小可通过，与实测一致） | **临时**：客户端禁止 beacon+http 超过 1 MiB 的片（`f52d1ca2`+本次）；**根治（下一轮，方案 A+B）**：① 任务改由工作线程执行，派发循环只收发；② 结果投递加"容量 + 超时"，投不进就回明确错误而不是阻塞 |
+
+---
+
+## 53. MaxBytes 语义回归（2026-12-14）
+
+| # | 症状 | 根因 | 修复 |
+|---|---|---|---|
+| 145 | session harness `P2 DOWNLOAD FAIL: MaxBytes=5 returned 0 bytes` | 为修 `#138` 在 `MaxBytes` 分支加了"超限即报错"，把合法的前缀读取（`head`/`hexedit`/`--bytes`）判成截断 | 撤销该拒绝逻辑，恢复"按上限截断"；beacon 大文件由控制台 `Start/Stop` 分片覆盖 |

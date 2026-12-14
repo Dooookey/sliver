@@ -136,3 +136,73 @@
 | beacon+http(s) | 部分 PASS（4 MiB 以上片待 §4.1 根治） |
 | session+dns | N/A（环境阻断） |
 | Release 模式 | PASS（无窗口/无弹窗）；`--debug-file` 待接线 |
+
+---
+
+## 7. 修订：判定基准与一次真实回归（2026-12-14 晚）
+
+### 7.1 判定基准（此前混淆过）
+
+| 证据来源 | 权重 | 说明 |
+|---|---|---|
+| **VM 真机（Release）** | **权威** | 会话行为、命令结果、`tasks` 状态以真机为准 |
+| harness（`tests/`） | 参考 | 夹具是简化实现（beacon 夹具每个连接只处理一次 check-in），与真实服务端行为可能不一致 |
+
+据此修正两条结论：
+
+1. **beacon+mtls = PASS**（真机：400 MiB 下载 3 个 task、300 MiB 上传 10 个 task 全部 completed）。此前因 harness `-Beacon` 红灯而怀疑"植入体取不到任务"，属于误判；红灯更可能是**夹具与真实服务端流程不一致**（`to_send=0 kind=0` 后 `recv rc=1 len=0`）。
+2. **1a 降级**：`-Beacon` 夹具对齐列为低优先级；不能据此再改传输层。
+
+### 7.2 本轮发现的真实回归（已修）
+
+| 项 | 内容 |
+|---|---|
+| 现象 | 回归跑 session harness 出现 `P2 DOWNLOAD FAIL: MaxBytes=5 returned 0 bytes` |
+| 引入点 | 为修 `97 #138`（beacon 190 MiB 静默截断）在 `dispatch.c` 的 `MaxBytes` 分支加了"超限即报错" |
+| 影响 | 把**合法的前缀读取**（`head` / `hexedit` / `--bytes`，harness 的 `MaxBytes=5`）也判成截断 |
+| 修复 | 撤销该拒绝逻辑，`MaxBytes` 恢复"按上限截断"语义；beacon 大文件改由控制台的 `Start/Stop` 分片覆盖 |
+| 验收 | `ctest 16/16`；session harness **全绿**（`P2 DOWNLOAD ok: … MaxBytes=5 cut with ""`、`selftest passed`） |
+| 记录 | `97 #145` |
+
+### 7.3 回归检查清单（每次改 `implant-cpp` 必跑）
+
+| 步 | 命令 | 期望 |
+|---|---|---|
+| 1 | Windows `cmake --build build\injected --config Release` | 无 error/warning |
+| 2 | WSL `cmake --build /tmp/werr-c && ctest` | **16/16** |
+| 3 | `tests\scripts\inject-config-selftest.ps1`（session） | `selftest passed`，含 `P2 DOWNLOAD / UPLOAD / SHELL*` |
+| 4 | 受影响的真机路径 | 由操作者在 VM 上验收（本次为 beacon 路径） |
+
+### 7.4 为什么会出现偏差（流程问题）
+
+1. **把夹具当成权威**：harness 红灯被当作产品缺陷，忽略了 VM 上 beacon+mtls 已经 PASS 的反证；
+2. **结论没有即时落文件**：`109 §6/§7` 是事后补的，期间"夹具怀疑 vs 真机事实"的分歧只存在于对话里，导致后续几轮围绕夹具打转；
+3. **改动缺少回归门禁**：`#138` 的修复没有跑 harness，才把 `MaxBytes` 语义改坏（本轮才被抓到）。
+
+**规则（此后执行）**：
+- 任何结论先落文件，并标注**证据等级**（真机 / harness / 代码推断）；
+- 改动 `implant-cpp` 必跑 §7.3 的 1–3 步，再交真机；
+- 临时诊断日志统一加 `-diag:` 前缀，任务完成时降级为 `LOG_DEBUG` 或删除；
+- 冲突时以真机为准，夹具问题单列，不阻塞功能结论。
+
+## 8. 修订后的后续计划
+
+| 优先级 | 事项 | 依据 |
+|---|---|---|
+| **P0** | beacon+http(s) ≥4 MiB 片：先测 2 MiB / 3 MiB 找边界；同时核对 `server/c2/http.go` 的请求体上限（结果随 check-in 以请求体上送，5.3 MiB 可能超限） | `107 §4.8`、`97 #144` |
+| **P1** | `generate-cpp --debug-file` 接线 | `97 #137` |
+| **P1** | 上传 `--resume` | 与下载对称 |
+| **P2** | `socks5` V1 流控 | 高吞吐场景 |
+| **P2** | DNS 干净环境复验 | `97 #141` |
+| **P3** | harness `-Beacon` 夹具对齐（按真实服务端流程改） | 本轮降级项 |
+| 队列 | `registry` 六条等命令 | 原队列 |
+
+## 9. 当前回归状态（2026-12-14 晚）
+
+| 项 | 状态 |
+|---|---|
+| POSIX 构建 + `ctest` | **16/16 通过** |
+| session harness | **通过**（含 `P2 DOWNLOAD/UPLOAD/SHELL*`、`MAKE-TOKEN`、`TERMINATE`） |
+| Windows Release 植入体 | 构建通过 |
+| 已 PASS 的功能 | session mtls/http 大文件、beacon mtls 大文件、`shell`、`socks5` —— 本轮改动**未触碰**这些路径（仅撤销了 `MaxBytes` 拒绝逻辑，属恢复原语义） |
+| 临时诊断 | `beacon-diag:` 若干行（`LOG_INFO`），无行为影响；后续降级为 `LOG_DEBUG` |
