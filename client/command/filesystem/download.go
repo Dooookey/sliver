@@ -142,10 +142,11 @@ func capChunkForTransport(con *console.SliverClient, chunk int64) int64 {
 			return 32 * 1024
 		}
 	case strings.Contains(transport, "http"):
-		/* The poll response is base64 of the ciphertext, so a slice costs about 4/3 its size;
-		 * 16 MiB stays well under the implant's 64 MiB response ceiling. */
-		if chunk > 16*1024*1024 {
-			return 16 * 1024 * 1024
+		/* Measured on session+http(s): 1 MiB slices move a 400 MiB file at ~5.5 MiB/s, while 8 MiB
+		 * and larger slices hit the transport's per-response timeout. Default to what works; the
+		 * ceiling itself (64 MiB) is not the limit here. */
+		if chunk > 1024*1024 {
+			return 1024 * 1024
 		}
 	}
 	return chunk
