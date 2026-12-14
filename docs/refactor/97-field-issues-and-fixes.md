@@ -709,3 +709,11 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | 148 | B-MTLS-1 回归中 `whoami` 完成但取结果时 `context deadline exceeded` | 紧随 400 MiB 下载之后，beacon 队列仍有大结果在传输；与本次改动无直接关系（下载本身成功 419430400 字节、2.6 MiB/s） | 观察项，未定性；若复现再查 |
 
 B-MTLS-1 结论：400 MiB 下载仍成功（3 个 task，2.6 MiB/s）→ **mtls 路径未受本次改动影响**。
+
+---
+
+## 55. 上传与下载的 http 片大小必须分开（2026-12-14）
+
+| # | 症状 | 根因 | 处置 |
+|---|---|---|---|
+| 149 | session+http `upload big300.bin` 首片即 `upload: cannot decode the gzip payload (truncated or not gzip)` | 上传与下载共用 `defaultChunkForTransport()`，http 一并变成 **1 MiB**；而 1 MiB 上传片在该链路上失败（32 MiB 片正常，73–180 MiB/s） | `upload.go` 使用自己的默认/上限：**http 上传 32 MiB**、dns 32 KiB、其它不变；`download` 保持 http **1 MiB** |

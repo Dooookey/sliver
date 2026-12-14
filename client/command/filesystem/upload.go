@@ -295,10 +295,19 @@ func UploadInChunks(con *console.SliverClient, cmd *cobra.Command, localPath, re
 	}
 	con.PrintInfof("%s: %d bytes to upload -> %s\n", base, total, remotePath)
 
+	// Upload has its own http sizes: 32 MiB measured good (73-180 MiB/s), while 1 MiB failed at once with
+	// 'cannot decode the gzip payload'. Download keeps 1 MiB (8 MiB times out on the same host).
 	if !cmd.Flags().Changed("chunk-size") {
-		chunkSize = defaultChunkForTransport(con, chunkSize)
+		switch t := transportOf(con); {
+		case strings.Contains(t, "dns"):
+			chunkSize = 32 * 1024
+		case strings.Contains(t, "http"):
+			chunkSize = 32 * 1024 * 1024
+		}
 	}
-	chunkSize = maxChunkForTransport(con, chunkSize)
+	if t := transportOf(con); strings.Contains(t, "http") && chunkSize > 32*1024*1024 {
+		chunkSize = 32 * 1024 * 1024
+	}
 	buf := make([]byte, chunkSize)
 	started := time.Now()
 	var offset int64
