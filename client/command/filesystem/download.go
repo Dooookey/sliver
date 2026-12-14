@@ -152,6 +152,39 @@ func capChunkForTransport(con *console.SliverClient, chunk int64) int64 {
 	return chunk
 }
 
+// waitBeaconTask blocks until the task completes (or the timeout passes) and returns the task row.
+// Beacon transfers get one task per slice, so the caller must wait before it can read the payload.
+func waitBeaconTask(con *console.SliverClient, taskID string, timeout time.Duration) (*clientpb.BeaconTask, bool) {
+	done := make(chan *clientpb.BeaconTask, 1)
+	con.AddBeaconCallback(taskID, func(task *clientpb.BeaconTask) {
+		select {
+		case done <- task:
+		default:
+		}
+	})
+	select {
+	case task := <-done:
+		return task, true
+	case <-time.After(timeout):
+		return nil, false
+	}
+}
+
+// resolveAsync fills in the synchronous payload of a beacon response by waiting for its task.
+func resolveAsyncDownload(con *console.SliverClient, download *sliverpb.Download) error {
+	if download == nil || download.Response == nil || !download.Response.Async {
+		return nil
+	}
+	task, ok := waitBeaconTask(con, download.Response.TaskID, 10*time.Minute)
+	if !ok {
+		return fmt.Errorf("task %s did not complete in time", download.Response.TaskID)
+	}
+	if !strings.EqualFold(task.State, "completed") {
+		return fmt.Errorf("task %s ended in state %s", download.Response.TaskID, task.State)
+	}
+	return proto.Unmarshal(task.Response, download)
+}
+
 // DownloadInChunks pulls remotePath in chunkSize slices, appending to dst. Each slice is one
 // DownloadReq{Start,Stop} - the implant already honours those fields, so no server or implant change
 // is involved. Resume starts at the size of the local file; EOF is detected when a slice comes back
@@ -230,6 +263,11 @@ func DownloadInChunks(con *console.SliverClient, cmd *cobra.Command, remotePath 
 		}
 		if download.Response != nil && download.Response.Err != "" {
 			con.PrintErrorf("%s\n", download.Response.Err)
+			return
+		}
+		if err := resolveAsyncDownload(con, download); err != nil {
+			con.PrintErrorf("%s\n", err)
+			con.PrintInfof("Stopped at %d bytes; re-run with --resume to continue\n", offset)
 			return
 		}
 		if !download.Exists {

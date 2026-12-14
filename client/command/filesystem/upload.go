@@ -343,6 +343,25 @@ func UploadInChunks(con *console.SliverClient, cmd *cobra.Command, localPath, re
 			con.PrintErrorf("%s\n", up.Response.Err)
 			return
 		}
+		if up.Response != nil && up.Response.Async {
+			// Beacon: the slice was queued, not written. Wait for the task so the progress line means
+			// "on the target" rather than "in the queue".
+			task, ok := waitBeaconTask(con, up.Response.TaskID, 10*time.Minute)
+			if !ok {
+				con.PrintWarnf("Task %s did not complete in time; stopping at %d bytes\n",
+					up.Response.TaskID, offset)
+				return
+			}
+			if !strings.EqualFold(task.State, "completed") {
+				con.PrintErrorf("Task %s ended in state %s\n", up.Response.TaskID, task.State)
+				return
+			}
+			var done sliverpb.Upload
+			if err := proto.Unmarshal(task.Response, &done); err == nil && done.Response != nil && done.Response.Err != "" {
+				con.PrintErrorf("%s\n", done.Response.Err)
+				return
+			}
+		}
 		offset += int64(n)
 		con.PrintInfof("[%3d%%] %d/%d bytes  %.1f MiB/s\n", int(offset*100/total), offset, total,
 			float64(offset)/1024/1024/time.Since(started).Seconds())
