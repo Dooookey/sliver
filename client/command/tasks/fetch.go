@@ -21,6 +21,7 @@ package tasks
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -615,7 +616,7 @@ func renderTaskResponse(task *clientpb.BeaconTask, con *console.SliverClient) {
 			con.PrintErrorf("Failed to decode task response: %s\n", err)
 			return
 		}
-		promptSaveToFile(dump.Data, con)
+		promptSaveToFile(dump.Data, "", con)
 
 	case sliverpb.MsgPsReq:
 		ps := &sliverpb.Ps{}
@@ -744,7 +745,7 @@ func renderTaskResponse(task *clientpb.BeaconTask, con *console.SliverClient) {
 			con.PrintErrorf("Failed to decode task response: %s\n", err)
 			return
 		}
-		promptSaveToFile(screenshot.Data, con)
+		promptSaveToFile(screenshot.Data, "", con)
 
 	// ---------------------
 	// Default
@@ -769,16 +770,28 @@ func taskResponseDownload(download *sliverpb.Download, con *console.SliverClient
 	case dump:
 		con.Printf("%s\n", string(download.Data))
 	default:
-		promptSaveToFile(download.Data, con)
+		promptSaveToFile(download.Data, download.GetPath(), con)
 	}
 }
 
-func promptSaveToFile(data []byte, con *console.SliverClient) {
+// promptSaveToFile asks where to write the payload and falls back to the remote file name: an empty
+// answer used to reach os.WriteFile("") and surface as 'The system cannot find the file specified'.
+func promptSaveToFile(data []byte, remotePath string, con *console.SliverClient) {
 	saveTo := ""
+	if remotePath != "" {
+		saveTo = filepath.Base(remotePath)
+	}
 	err := forms.Input("Save to:", &saveTo)
 	if err != nil {
 		con.PrintErrorf("%s\n", err)
 		return
+	}
+	if strings.TrimSpace(saveTo) == "" {
+		if remotePath == "" {
+			con.PrintErrorf("No file name given; re-run with a destination\n")
+			return
+		}
+		saveTo = filepath.Base(remotePath)
 	}
 	if _, err := os.Stat(saveTo); !os.IsNotExist(err) {
 		confirm := false
