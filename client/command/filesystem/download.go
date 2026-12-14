@@ -20,6 +20,7 @@ package filesystem
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -189,6 +190,9 @@ func waitBeaconTask(ctx context.Context, con *console.SliverClient, taskID strin
 }
 
 // resolveAsync fills in the synchronous payload of a beacon response by waiting for its task.
+// errBeaconSliceTimeout marks a slice whose task never completed, so the caller can shrink and retry.
+var errBeaconSliceTimeout = fmt.Errorf("beacon slice timed out")
+
 func resolveAsyncDownload(ctx context.Context, con *console.SliverClient, download *sliverpb.Download) error {
 	if download == nil || download.Response == nil || !download.Response.Async {
 		return nil
@@ -197,7 +201,7 @@ func resolveAsyncDownload(ctx context.Context, con *console.SliverClient, downlo
 	con.PrintInfof("Waiting for beacon task %s (next check-in)\n", download.Response.TaskID)
 	task, ok := waitBeaconTask(ctx, con, download.Response.TaskID, 10*time.Minute)
 	if !ok {
-		return fmt.Errorf("task %s did not complete in time", download.Response.TaskID)
+		return fmt.Errorf("%w: task %s", errBeaconSliceTimeout, download.Response.TaskID)
 	}
 	if !strings.EqualFold(task.State, "completed") {
 		return fmt.Errorf("task %s ended in state %s", download.Response.TaskID, task.State)
@@ -290,6 +294,13 @@ func DownloadInChunks(con *console.SliverClient, cmd *cobra.Command, remotePath 
 			return
 		}
 		if err := resolveAsyncDownload(ctx, con, download); err != nil {
+			if errors.Is(err, errBeaconSliceTimeout) && chunk > 1024*1024 {
+				/* A hung task blocks the whole beacon queue, so do not leave it behind: shrink the slice
+				 * and ask for the same offset again at a size the transport demonstrably carries. */
+				chunk /= 2
+				con.PrintWarnf("%s; retrying the same offset with %d MiB slices\n", err, chunk/(1024*1024))
+				continue
+			}
 			con.PrintErrorf("%s\n", err)
 			con.PrintInfof("Stopped at %d bytes; re-run with --resume to continue\n", offset)
 			return
