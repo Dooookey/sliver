@@ -84,7 +84,7 @@ SLIVER_LOG_FILE=/tmp/implant.log ./rel_linux
 | 5 | session+http | A | `whoami` | **PASS**（Win+Linux） | Release；Windows `DESKTOP-MD1B0D6\Dokey` / Linux `kali` |
 | 6 | session+http | B | `ls /usr/lib` | **PASS**（Win+Linux） | 34 items / 154 items 完整 |
 | 7 | session+http | C | `upload` 300 MiB | **PASS**（Win 86.2 MiB/s / Linux 179.5 MiB/s） | 请求方向无上限问题 |
-| 8 | session+http | D | `download` 400 MiB | **FAIL→已修，待复测** | 逐级减半全部超时；根因 http 响应上限 4 MiB（`97 #133`），已提到 64 MiB + 客户端按传输限片（http 32 MiB） |
+| 8 | session+http | D | `download` 400 MiB | **PASS**（Win，1 MiB 片） | 两次完整下载 419430400 字节（6.0 / 5.5 MiB/s）；中途 Ctrl+C 得到 `Interrupted … from 12582912 bytes`，随后 `ping`/`getprivs` 正常——会话不掉线 |
 | 9 | session+dns | A | `whoami` | | |
 | 10 | session+dns | B | `ls /usr/lib`（>48 KiB 预期**明确报错**） | | |
 | 11 | session+dns | C | `upload` 5 MiB（预期明确报错） | | |
@@ -115,3 +115,18 @@ SLIVER_LOG_FILE=/tmp/implant.log ./rel_linux
 
 **已知缺陷（已修）**：Windows 上 `download big400.bin`（相对路径）**没有进度行** —— `remoteFileSize()` 需要目录做 `Ls`，
 相对路径无分隔符时直接返回 0，于是没有 total。已改为：无分隔符时用 `.`，`C:file` 用盘根（提交见 `97 #131`）。
+
+### 4.2 http(s) 下载的实测边界（2026-12-14）
+
+| 片大小 | 结果 |
+|---|---|
+| 190 / 95 / 47 / 23 / 16 / 8 MiB | ❌ 超时 |
+| **1 MiB** | ✅ 完整成功（400 MiB，6.0 MiB/s，约 400 次 poll） |
+
+客户端已把 http 默认片固定为 1 MiB（`0392b135`），mtls/wg 仍 190 MiB、dns 32 KiB。
+每次 poll 的响应约 1.33 MiB（base64(ciphertext)），日志如
+`session: handled type 7 -> 8 (1048734 bytes)` / `http-c2: wrote 1398707 bytes`。
+
+≥8 MiB 片为何超时仍未定论：需要植入体在超时前的 `http:` 行。
+注意 **`generate-cpp --debug-file` 目前未接线**（`SliverConfigGen.cmake` 不处理它），
+`--debug` 的日志只进控制台；要落文件需启动前 `set SLIVER_LOG_FILE=<path>`。

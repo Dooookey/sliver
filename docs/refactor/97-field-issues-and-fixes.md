@@ -634,3 +634,13 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 |---|---|---|---|
 | 134 | http 大响应失败后会话**挂死**（心跳堆积，最终 `implant timeout`，没有重连） | session 读循环把 `recv < 0` 当成"继续重试"，在已污染的连接上死循环 | 连续 3 次读错误 → `LOG_WARN` 并 `rc = -1` 走既有重连路径 |
 | 133 | session+http(s) 下 `download 400 MiB` 全部超时（190→95→47→23→11→5 MiB 逐级失败），Windows 会话还掉线；`upload` 却正常（86–180 MiB/s） | 故障在**响应路径**：http 通道读到 `SLIVER_HTTP_MAX_RESPONSE`（4 MiB）就 `break`，响应体没读完、信封解析失败 → RPC 超时；连接被污染后后续请求全部超时 | ① 上限提到 **64 MiB**，超限时**明确报错并关连接**（不再静默 break）；② 客户端按**传输类型**限制片大小：http(s) **32 MiB**、dns **32 KiB**、mtls/wg 保持 190 MiB（`capChunkForTransport`），并在下载/上传前打印 `chunk capped at N bytes for this transport` |
+
+---
+
+## 47. http(s) 大文件下载（2026-12-14 收尾）
+
+| # | 项目 | 结论 |
+|---|---|---|
+| 135 | http 片大小与超时 | 实测边界：1 MiB 可行（6.0 MiB/s），8 MiB 及以上超时；客户端默认已固定 1 MiB |
+| 136 | 中断后会话 | Release http 下 Ctrl+C 中断下载后 `ping`/`getprivs` 正常，**不再掉线** |
+| 137 | `generate-cpp --debug-file` 不生效 | `SliverConfigGen.cmake` 未处理 `DEBUG_FILE`，日志只进控制台；落文件需运行时 `SLIVER_LOG_FILE`（待实现接线） |
