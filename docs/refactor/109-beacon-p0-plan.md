@@ -76,3 +76,27 @@
 1. 在 `beacon_checkin` 入口打印 `to_send`、`ch->kind`，确认是否进入等待任务的分支；
 2. 找到 mtls（STREAM）通道下读取 `MsgBeaconTasks(94)` 回复的真实位置；
 3. 修好后 harness 应出现 `BEACON CHECKIN ok: tasks=2`，再回到 `109 §2` 的 A′。
+
+## 7. 1a 决定性证据（2026-12-14）
+
+加入 `beacon_checkin` 入口诊断后，harness 输出：
+
+```
+beacon-diag: checkin enter to_send=0 kind=0      << 进入"无结果待上报"分支
+beacon: check-in sent (0 results)                << 请求已发
+beacon-diag: waiting for tasks (to_send == 0)    << 进入等待任务
+beacon-diag: recv rc=1 len=0                     << recv 立刻返回 1（无数据/连接关闭）
+BEACON REGISTER ok / BEACON CHECKIN ok: tasks=0 / BEACON TASKS sent: ls + portfwd
+beacon-diag: recv rc=1 len=0                     << 即使是刚写过回复的那一轮，仍是 rc=1
+```
+
+**结论**：植入体确实进入"等待任务"分支并 `recv`，但 **`recv` 恒定返回 1 且长度 0**，包括对端刚刚写入
+`BeaconTasks` 回复的那一轮。因此任务从未被解析，`to_send` 永远 0，harness 断言 `tasks=2` 永不出现。
+
+`kind=0` 说明走的是 STREAM 通道（mtls）。下一步要查的是**我方 mtls 通道 `recv` 的返回语义**：
+
+1. `recv` 返回 1 到底表示"连接关闭"还是"没有可读流"？（session 路径把 1 当"连接已关闭"）
+2. 对端把回复写在**植入体自己发起的流**上；我们需要确认通道是否只监听"服务端新开的流"而忽略了回写到本流的帧；
+3. 若确认是后者，修法是在 `recv` 里同时读取"本流上服务端回写的帧"（会话路径下服务端是每条 RPC 新开流，所以没暴露这个问题）。
+
+这条修好后，`BEACON CHECKIN ok: tasks=2` 才可能通过；`harness` 才是有效的安全网。
