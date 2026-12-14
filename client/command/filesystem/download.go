@@ -142,8 +142,10 @@ func capChunkForTransport(con *console.SliverClient, chunk int64) int64 {
 			return 32 * 1024
 		}
 	case strings.Contains(transport, "http"):
-		if chunk > 32*1024*1024 {
-			return 32 * 1024 * 1024
+		/* The poll response is base64 of the ciphertext, so a slice costs about 4/3 its size;
+		 * 16 MiB stays well under the implant's 64 MiB response ceiling. */
+		if chunk > 16*1024*1024 {
+			return 16 * 1024 * 1024
 		}
 	}
 	return chunk
