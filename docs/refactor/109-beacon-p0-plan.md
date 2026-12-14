@@ -60,3 +60,19 @@
 | beacon+http 片大小 | 客户端强制 **1 MiB**（`125448be`）；≥4 MiB 仍会卡队列（`97 #144`） |
 | beacon+mtls | PASS（190 MiB 片，3 个 task） |
 | 自动化覆盖 | session+mtls 有 harness；**beacon 无任何自动化覆盖**（本计划第 3 步补上） |
+
+## 6. 1a 排查进展（2026-12-14，未收敛）
+
+| 项 | 结论 |
+|---|---|
+| harness 覆盖 | `inject-config-selftest.ps1 -Beacon` 已覆盖 beacon：对端下发 `ls`(type=5,id=7) 与 `portfwd`(type=80,id=8)，断言**下一次 check-in 报告 `tasks=2`**（即结果入队） |
+| 对端缺陷 1（已修 `22aac25`） | 原实现把任务回复写到**新开的 yamux 流**；改为在**同一条流**回复 |
+| 对端缺陷 2（已修） | 回复写完立刻关闭连接 → 植入体读到 EOF（诊断日志 `recv rc=1 len=0`）；改为写完延迟 500 ms 再关闭 |
+| 植入体诊断（已加，临时） | `beacon_checkin` 的 recv 处打印 `recv rc/len`、信封 `type`、`beacon_tasks_decode rc/count` |
+| 现状 | **harness 仍红**：`MISSING: BEACON CHECKIN ok: tasks=2`；`beacon-diag` 只在 register 连接出现一次，check-in 轮次无输出 |
+
+**推断**：check-in 轮次并没有走到"等待任务"的那个 recv 分支（或走了另一个函数）。下一步：
+
+1. 在 `beacon_checkin` 入口打印 `to_send`、`ch->kind`，确认是否进入等待任务的分支；
+2. 找到 mtls（STREAM）通道下读取 `MsgBeaconTasks(94)` 回复的真实位置；
+3. 修好后 harness 应出现 `BEACON CHECKIN ok: tasks=2`，再回到 `109 §2` 的 A′。
