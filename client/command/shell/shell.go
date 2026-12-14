@@ -296,11 +296,9 @@ func runInteractive(cmd *cobra.Command, shellPath string, noPty bool, con *conso
 		var rows uint32
 		var cols uint32
 		if !noPty {
-			colsInt, rowsInt, err := term.GetSize(int(os.Stdout.Fd()))
-			if err != nil || rowsInt <= 0 || colsInt <= 0 {
-				colsInt, rowsInt, err = term.GetSize(int(os.Stdin.Fd()))
-			}
-			if err == nil && rowsInt > 0 && colsInt > 0 {
+			// terminalSize() also covers the case where stdout/stdin are not the console (the reason
+			// PTY shells used to start at 80x24 no matter how big the window was).
+			if colsInt, rowsInt, ok := terminalSize(); ok {
 				rows = uint32(rowsInt)
 				cols = uint32(colsInt)
 			}

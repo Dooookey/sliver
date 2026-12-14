@@ -37,11 +37,8 @@ func startPtyResizeWatcher(con *console.SliverClient, cmd *cobra.Command, tunnel
 
 		lastCols, lastRows := -1, -1
 		send := func() bool {
-			cols, rows, err := term.GetSize(stdoutFd)
-			if err != nil || cols <= 0 || rows <= 0 {
-				cols, rows, err = term.GetSize(stdinFd)
-			}
-			if err != nil || cols <= 0 || rows <= 0 {
+			cols, rows, ok := terminalSize()
+			if !ok {
 				return true
 			}
 			if cols == lastCols && rows == lastRows {
@@ -55,7 +52,7 @@ func startPtyResizeWatcher(con *console.SliverClient, cmd *cobra.Command, tunnel
 			}
 			req.Timeout = int64(2 * time.Second)
 
-			_, err = con.Rpc.ShellResize(context.Background(), &sliverpb.ShellResizeReq{
+			_, err := con.Rpc.ShellResize(context.Background(), &sliverpb.ShellResizeReq{
 				Request:  req,
 				TunnelID: tunnelID,
 				Rows:     uint32(rows),
