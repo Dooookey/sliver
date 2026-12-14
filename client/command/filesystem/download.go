@@ -154,7 +154,7 @@ func capChunkForTransport(con *console.SliverClient, chunk int64) int64 {
 
 // waitBeaconTask blocks until the task completes (or the timeout passes) and returns the task row.
 // Beacon transfers get one task per slice, so the caller must wait before it can read the payload.
-func waitBeaconTask(con *console.SliverClient, taskID string, timeout time.Duration) (*clientpb.BeaconTask, bool) {
+func waitBeaconTask(ctx context.Context, con *console.SliverClient, taskID string, timeout time.Duration) (*clientpb.BeaconTask, bool) {
 	done := make(chan *clientpb.BeaconTask, 1)
 	con.AddBeaconCallback(taskID, func(task *clientpb.BeaconTask) {
 		select {
@@ -165,17 +165,21 @@ func waitBeaconTask(con *console.SliverClient, taskID string, timeout time.Durat
 	select {
 	case task := <-done:
 		return task, true
+	case <-ctx.Done():
+		return nil, false
 	case <-time.After(timeout):
 		return nil, false
 	}
 }
 
 // resolveAsync fills in the synchronous payload of a beacon response by waiting for its task.
-func resolveAsyncDownload(con *console.SliverClient, download *sliverpb.Download) error {
+func resolveAsyncDownload(ctx context.Context, con *console.SliverClient, download *sliverpb.Download) error {
 	if download == nil || download.Response == nil || !download.Response.Async {
 		return nil
 	}
-	task, ok := waitBeaconTask(con, download.Response.TaskID, 10*time.Minute)
+	// Say what we are waiting for: silence here looked like a frozen console.
+	con.PrintInfof("Waiting for beacon task %s (next check-in)\n", download.Response.TaskID)
+	task, ok := waitBeaconTask(ctx, con, download.Response.TaskID, 10*time.Minute)
 	if !ok {
 		return fmt.Errorf("task %s did not complete in time", download.Response.TaskID)
 	}
@@ -265,7 +269,7 @@ func DownloadInChunks(con *console.SliverClient, cmd *cobra.Command, remotePath 
 			con.PrintErrorf("%s\n", download.Response.Err)
 			return
 		}
-		if err := resolveAsyncDownload(con, download); err != nil {
+		if err := resolveAsyncDownload(ctx, con, download); err != nil {
 			con.PrintErrorf("%s\n", err)
 			con.PrintInfof("Stopped at %d bytes; re-run with --resume to continue\n", offset)
 			return

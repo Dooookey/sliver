@@ -346,7 +346,8 @@ func UploadInChunks(con *console.SliverClient, cmd *cobra.Command, localPath, re
 		if up.Response != nil && up.Response.Async {
 			// Beacon: the slice was queued, not written. Wait for the task so the progress line means
 			// "on the target" rather than "in the queue".
-			task, ok := waitBeaconTask(con, up.Response.TaskID, 10*time.Minute)
+			con.PrintInfof("Waiting for beacon task %s (next check-in)\n", up.Response.TaskID)
+			task, ok := waitBeaconTask(ctx, con, up.Response.TaskID, 10*time.Minute)
 			if !ok {
 				con.PrintWarnf("Task %s did not complete in time; stopping at %d bytes\n",
 					up.Response.TaskID, offset)
