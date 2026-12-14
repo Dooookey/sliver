@@ -1543,3 +1543,31 @@ server 只是转发字节，不解析）：`bool Append = 8`。
 | 会话 | 全程稳定，`ping` 正常 | 同 |
 
 结论：**`socks5` V0 PASS**（无流控版本可用）。
+
+---
+
+## 35. `shell` resize 收尾（2026-12-14，PASS）
+
+问题：PTY 恒为 80x24，拖窗口无效。根因是**控制台侧取不到窗口尺寸**——`term.GetSize(stdout/stdin)` 在本机
+返回错误，`ShellReq.Rows/Cols` 与 `ShellResizeReq` 都带 0。
+
+修复（客户端，有意偏离上游，提交 `6acee685`）：
+
+| 文件 | 内容 |
+|---|---|
+| `client/command/shell/console_size_windows.go`（新增） | 打开 `CONOUT$` 调 `GetConsoleScreenBufferInfo`，直接取**窗口**行列（stdout 是管道也有效） |
+| `client/command/shell/console_size_unix.go`（新增） | `stdout → stdin → /dev/tty` 三级回退 |
+| `shell.go` / `resize_windows.go` / `resize_unix.go` | 统一改用 `terminalSize()`：建 PTY 时的初始尺寸 + 250 ms 轮询的 resize 请求 |
+
+验收（Kali 目标，控制台窗口 120x30）：
+
+| 观察点 | 结果 |
+|---|---|
+| 植入体 | `pty: child … on /dev/pts/2 (120x30)`、`shell: PTY 120x30 for /bin/bash`（不再有 `[console sent no size]`） |
+| shell 内 | `tput cols` = **120**、`stty size` = **30 120** |
+| resize 通路 | `rpc: type 135` → `shell: tunnel … resized to 120x30` |
+| `vim /tmp/x` | 按 120 列正常渲染 |
+| `exit` / `shell -y` | 正常退出；无 PTY 模式回归正常 |
+| Windows 会话 `shell` | 正常（ConPTY 走同一 `terminalSize()`） |
+
+结论：**`shell`（含 PTY、resize、无 PTY 回落）全部通过，无遗留**。

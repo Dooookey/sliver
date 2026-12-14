@@ -607,3 +607,11 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | 128 | 关闭帧（close=1）后再次掉线 | 仅改了部分返回路径，`close_conn` 分支仍是 0 | 统计函数内所有 return，全部改 -2 |
 | 129 | 关闭后出现 `socks: tunnel 0 send … close=1` | `socks_release()` 用 memset 清了 `stop`/`id`，读线程据此误发 | release 只清必要字段，读线程缓存自己创建时的 id |
 | 130 | 早期把 `Username/Password` 当目标 | 误读协议：那是代理自身凭据，目标是 CONNECT 报文里的地址 | 改为在植入体实现 SOCKS5 服务端状态机 |
+
+---
+
+## 44. `shell` resize（2026-12-14）
+
+| # | 症状 | 根因 | 修复 | 防线 |
+|---|---|---|---|---|
+| 121 | 拖窗口后 `tput cols` 恒为 80 | 控制台 `term.GetSize(stdout/stdin)` 失败 → 请求带 0/0，我们只能兜底 80x24 | 新增 `terminalSize()`：Windows 用 `CONOUT$` + `GetConsoleScreenBufferInfo`；POSIX 依次 stdout/stdin//dev/tty | 真机 `PTY 120x30`、`stty size` = `30 120`、`type 135` 生效 |
