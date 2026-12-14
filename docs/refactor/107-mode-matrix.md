@@ -16,12 +16,32 @@
 #endif
 ```
 
-| 变体 | 生成方式 | 日志特征 | 用途 |
+| 变体 | 生成方式 | 运行形态 | 日志 |
 |---|---|---|---|
-| **Debug**（此前所有验收） | 服务端 `generate --debug` / CMake `-DIMPLANT_DEBUG_LOG=ON` | 有 `[debug]` 行（yamux/frame/tunnel 细节） | 排障 |
-| **Release**（本次必测） | 服务端 `generate`（不带 `--debug`）/ CMake 默认 | 只有 `[info] [warn] [error]` | 实际投放 |
+| **Debug**（此前所有验收） | 服务端 `generate --debug` / CMake `-DIMPLANT_DEBUG_LOG=ON` | 有控制台，能看到 `[debug]` 逐帧细节 | 控制台 + 可选文件 |
+| **Release**（本次必测） | 服务端 `generate`（不带 `--debug`）/ CMake 默认 | **后台进程**：Windows 为 GUI 子系统（`WIN32_EXECUTABLE`），**无窗口、无输出**；`LOG_DEBUG` 被编译掉；子进程也不弹 cmd 窗口 | 默认丢弃（stderr 无去处），需诊断时用 `SLIVER_LOG_FILE` |
 
-**Release 下必须仍然可见的关键行**（否则等于丢失现场信息）：
+### 1.1 Release 的判定（三条都要满足）
+
+1. **进程形态**：Windows 双击/执行后**没有黑窗口**，进程在后台；`tasklist` 可见但无控制台；
+2. **无输出**：`[debug]` 行彻底不存在（编译期移除），stdout/stderr 也没有任何内容；
+3. **子进程无弹窗**：`shell` / `execute cmd.exe` 等**不出现** cmd/powershell 窗口（已由 `CREATE_NO_WINDOW` + `SW_HIDE` 保证，见提交 `1004c07`）。
+
+### 1.2 Release 下如何取证
+
+植入体支持文件日志（`include/sliver/log.h`）：`sliver_log_set_file()` / 环境变量 **`SLIVER_LOG_FILE`**。
+
+```cmd
+set SLIVER_LOG_FILE=C:\Users\<user>\Desktop\implant.log
+C:\rel_win.exe
+```
+日志会追加到该文件（`[info]/[warn]/[error]` 仍有，`[debug]` 永远没有）。Linux 同理：
+```bash
+SLIVER_LOG_FILE=/tmp/implant.log ./rel_linux
+```
+> 矩阵记录时，Release 格子的"关键日志"一栏就从该文件取；未设置该变量时，仅以"命令结果 + 无弹窗"判定。
+
+**Release 下必须仍然可见的关键行**（需设置 `SLIVER_LOG_FILE`；否则等于丢失现场信息）：
 
 - `session: registered as <NAME> (<os>/<arch>, pid N)`
 - `shell: PTY <WxH> for <path> (pid=N)` / `shell: tunnel … opened (… pty=1)`
