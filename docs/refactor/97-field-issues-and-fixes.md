@@ -672,3 +672,12 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | # | 结论 | 证据 |
 |---|---|---|
 | 141 | **环境阻断，非代码缺陷** | 服务端 UDP 15353/15354 均已绑定（netstat 可见 PID），但 `nslookup` 对 `127.0.0.1` 与 `192.168.109.1` 全部超时；官方 Go 植入体同样连不上；`sliver.log` 无任何查询记录。我方 URL 解析/分片字段/TXT 类型/发送端口均已核对正确。 |
+
+---
+
+## 51. 片大小与请求标志（2026-12-14）
+
+| # | 症状 | 根因 | 修复 |
+|---|---|---|---|
+| 142 | `download -c 8388608` 仍打印 `chunk capped at 1048576` | `capChunkForTransport()` 无条件下压到 1 MiB，吞掉了显式 `-c` | 拆成 `defaultChunkForTransport()`（未传 `-c` 时用：http 8 MiB / dns 32 KiB / 其它 190 MiB）与 `maxChunkForTransport()`（上限：http 16 MiB），仅上限会打印提示 |
+| 143 | beacon 等待单片 10 分钟后报 `did not complete in time` | 等待超时固定 10 分钟，长片（1 MiB×400）累计超出 | 与 #142 同源：放大片后片数从 400 降到 25–50；后续再把超时按传输放宽 |

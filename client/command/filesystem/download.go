@@ -128,32 +128,41 @@ func remoteFileSize(con *console.SliverClient, cmd *cobra.Command, remotePath st
 	return 0
 }
 
-// capChunkForTransport keeps a slice inside what the session's transport can carry in one response.
-// mtls/wg handle the implant's 192 MiB ceiling; http(s) bodies are bounded by the http channel; dns
-// carries ~48 KiB per envelope.
-func capChunkForTransport(con *console.SliverClient, chunk int64) int64 {
-	// A beacon has its own Transport: without this the beacon+http path kept 190 MiB slices, whose poll
-	// response overflows the http channel and leaves the (serial) beacon queue blocked behind it.
+// transportOf reports the active target's transport name (session or beacon).
+func transportOf(con *console.SliverClient) string {
 	session, beacon := con.ActiveTarget.GetInteractive()
-	var transportName string
-	if session != nil {
-		transportName = session.GetTransport()
-	} else if beacon != nil {
-		transportName = beacon.GetTransport()
-	} else {
-		return chunk
+	switch {
+	case session != nil:
+		return strings.ToLower(session.GetTransport())
+	case beacon != nil:
+		return strings.ToLower(beacon.GetTransport())
 	}
-	switch transport := strings.ToLower(transportName); {
+	return ""
+}
+
+// defaultChunkForTransport is what a transfer uses when the operator passed no -c. http(s) defaults to
+// 8 MiB because the poll response is ~1.33x the slice and a beacon pays one check-in per slice.
+func defaultChunkForTransport(con *console.SliverClient, chunk int64) int64 {
+	switch transport := transportOf(con); {
+	case strings.Contains(transport, "dns"):
+		return 32 * 1024
+	case strings.Contains(transport, "http"):
+		return 8 * 1024 * 1024
+	}
+	return chunk
+}
+
+// maxChunkForTransport is the ceiling an explicit -c may not exceed: the http channel stops reading a
+// response at 64 MiB, and base64 inflates a slice by ~4/3.
+func maxChunkForTransport(con *console.SliverClient, chunk int64) int64 {
+	switch transport := transportOf(con); {
 	case strings.Contains(transport, "dns"):
 		if chunk > 32*1024 {
 			return 32 * 1024
 		}
 	case strings.Contains(transport, "http"):
-		/* Measured on session+http(s): 1 MiB slices move a 400 MiB file at ~5.5 MiB/s, while 8 MiB
-		 * and larger slices hit the transport's per-response timeout. Default to what works; the
-		 * ceiling itself (64 MiB) is not the limit here. */
-		if chunk > 1024*1024 {
-			return 1024 * 1024
+		if chunk > 16*1024*1024 {
+			return 16 * 1024 * 1024
 		}
 	}
 	return chunk
@@ -232,9 +241,13 @@ func DownloadInChunks(con *console.SliverClient, cmd *cobra.Command, remotePath 
 	}
 	defer out.Close()
 
-	chunk := capChunkForTransport(con, chunkSize)
-	if chunk != chunkSize {
-		con.PrintInfof("chunk capped at %d bytes for this transport\n", chunk)
+	chunk := chunkSize
+	if !cmd.Flags().Changed("chunk-size") {
+		chunk = defaultChunkForTransport(con, chunkSize)
+	}
+	if capped := maxChunkForTransport(con, chunk); capped != chunk {
+		con.PrintInfof("chunk capped at %d bytes for this transport\n", capped)
+		chunk = capped
 	}
 	total := remoteFileSize(con, cmd, remotePath)
 	if total > 0 {
