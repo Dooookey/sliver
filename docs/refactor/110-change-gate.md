@@ -12,7 +12,7 @@
 |---|---|---|---|---|
 | S-MTLS-1 | session + mtls | Win / Linux | `whoami`、`ls`、`upload` 300 MiB（30.4 / 56.5 MiB/s）、`download` 400 MiB | 真机 Release |
 | S-MTLS-2 | session + mtls | Win / Linux | `shell`（PTY、resize 120×30、`vim`、`exit`）、`shell -y` | 真机 Release |
-| S-HTTP-1 | session + http(s) | Win / Linux | `whoami`、`ls`、`upload` 300 MiB（86 / 180 MiB/s）、`download` 400 MiB（1 MiB 片，6 MiB/s） | 真机 Release |
+| S-HTTP-1 | session + http(s) | Win / Linux | `whoami`、`ls`、**`upload` 300 MiB（32 MiB 片，76–180 MiB/s）**、**`download` 400 MiB（1 MiB 片，6.2 MiB/s）** —— 两个方向分别记片大小 | 真机 Release |
 | S-HTTP-2 | session + http(s) | Win | 下载中断（Ctrl+C）后可续传、会话不掉线 | 真机 Release |
 | B-MTLS-1 | beacon + mtls | Win / Linux | `whoami`、`ls`（异步 task）、`upload` 300 MiB（10 task，1.4 MiB/s 真实速度）、`download` 400 MiB（3 task，2.1–2.6 MiB/s） | 真机 Release |
 | B-HTTP-1 | beacon + http(s) | Win | `whoami`、`ls`、`upload` 300 MiB（1.4 MiB/s）、`download` **1 MiB 片**可用 | 真机 Release |

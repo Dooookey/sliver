@@ -717,3 +717,27 @@ B-MTLS-1 结论：400 MiB 下载仍成功（3 个 task，2.6 MiB/s）→ **mtls 
 | # | 症状 | 根因 | 处置 |
 |---|---|---|---|
 | 149 | session+http `upload big300.bin` 首片即 `upload: cannot decode the gzip payload (truncated or not gzip)` | 上传与下载共用 `defaultChunkForTransport()`，http 一并变成 **1 MiB**；而 1 MiB 上传片在该链路上失败（32 MiB 片正常，73–180 MiB/s） | `upload.go` 使用自己的默认/上限：**http 上传 32 MiB**、dns 32 KiB、其它不变；`download` 保持 http **1 MiB** |
+
+---
+
+## 56. S-HTTP-1 回归复核与 P0 收尾顺序（2026-12-14 晚）
+
+**复核结果（新客户端 `3c61d933`，Release 植入体不变）**
+
+| 操作 | 结果 |
+|---|---|
+| `download big400.bin`（http 默认 1 MiB 片） | `Wrote 419430400 bytes`，6.2 MiB/s |
+| `upload big300.bin`（http 默认 32 MiB 片） | `Uploaded 314572800 bytes`，76.7 MiB/s |
+
+→ **S-HTTP-1（下载 + 上传）恢复 PASS**；`#146`（http 默认 8 MiB 导致下载回归）与 `#149`（上传被误设为 1 MiB）均关闭。
+
+**剩余第一步：`#147`（beacon+http 的"缩小错误响应"未被控制台识别）**
+
+现状：植入体对 poll 传输声明 1 MiB 结果上限（`ab1fc64`），超限结果被替换成错误响应（实测 `Response Size 103 B`、任务正常 `completed`），**卡死已消除**；但控制台把这条响应解码成 `Remote file … does not exist`，既没显示错误文本，也没按"片太大"减半重试。
+
+计划（只改 `client/**`）：
+1. 识别"缩小错误响应"（`Response.Err` 非空，或非首片却 `Exists=false` 且无数据）；
+2. 打印真实错误文本；
+3. 与超时同一分支：**把片减半，从同一偏移重试**（1 MiB 为止）。
+
+门禁（110）：改动层 `client/**` → 必测 B-HTTP-1（目标）、S-HTTP-1（下载 + 上传）、B-MTLS-1、AUTO-1。
