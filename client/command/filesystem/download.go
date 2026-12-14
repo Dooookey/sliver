@@ -148,7 +148,8 @@ func defaultChunkForTransport(con *console.SliverClient, chunk int64) int64 {
 	case strings.Contains(transport, "dns"):
 		return 32 * 1024
 	case strings.Contains(transport, "http"):
-		return 8 * 1024 * 1024
+		// 8 MiB slices time out on this host (S-HTTP-1 regressed); 1 MiB is the measured-good value.
+		return 1024 * 1024
 	}
 	return chunk
 }

@@ -697,3 +697,15 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | # | 症状 | 根因 | 修复 |
 |---|---|---|---|
 | 145 | session harness `P2 DOWNLOAD FAIL: MaxBytes=5 returned 0 bytes` | 为修 `#138` 在 `MaxBytes` 分支加了"超限即报错"，把合法的前缀读取（`head`/`hexedit`/`--bytes`）判成截断 | 撤销该拒绝逻辑，恢复"按上限截断"；beacon 大文件由控制台 `Start/Stop` 分片覆盖 |
+
+---
+
+## 54. P0 首轮验收（2026-12-14 晚）
+
+| # | 症状 | 根因 | 处置 |
+|---|---|---|---|
+| 146 | **S-HTTP-1 回归**：session+http `download big400.bin` 立即 `DeadlineExceeded`，停在 0 字节（此前 PASS） | 上一轮"默认值 vs 上限"改动把 **http 默认片设成 8 MiB**，而 8 MiB 正是本机实测过不去的尺寸（`#135`） | 客户端 http 默认改回 **1 MiB**（上限仍 16 MiB，显式 `-c` 可放大）；需重测 S-HTTP-1 |
+| 147 | B-HTTP-1 用 `-c 4194304` 时任务变成 `Response Size 103 B`，控制台显示 `Remote file … does not exist`（误导） | 植入体按新上限把超大结果**替换成错误响应**（这一步生效了，任务不再卡死），但控制台把这条错误解码成了"文件不存在"，没有把错误文案显示出来 | 控制台对"缩小后的错误响应"应显示其错误文本并把片减半重试；**待修** |
+| 148 | B-MTLS-1 回归中 `whoami` 完成但取结果时 `context deadline exceeded` | 紧随 400 MiB 下载之后，beacon 队列仍有大结果在传输；与本次改动无直接关系（下载本身成功 419430400 字节、2.6 MiB/s） | 观察项，未定性；若复现再查 |
+
+B-MTLS-1 结论：400 MiB 下载仍成功（3 个 task，2.6 MiB/s）→ **mtls 路径未受本次改动影响**。
