@@ -97,11 +97,17 @@ func DownloadCmd(cmd *cobra.Command, con *console.SliverClient, args []string) {
 // Best effort: a miss returns 0 and the caller falls back to "no progress bar".
 func remoteFileSize(con *console.SliverClient, cmd *cobra.Command, remotePath string) int64 {
 	sep := strings.LastIndexAny(remotePath, "/\\")
-	if sep <= 0 {
-		return 0
+	var dir, base string
+	switch {
+	case sep > 0:
+		dir, base = remotePath[:sep], remotePath[sep+1:]
+	case len(remotePath) > 1 && remotePath[1] == ':':
+		// Windows drive-relative path (C:file): the directory is the drive root.
+		dir, base = remotePath[:2]+"\\", remotePath[2:]
+	default:
+		// Bare file name: it lives in the target's working directory.
+		dir, base = ".", remotePath
 	}
-	dir := remotePath[:sep]
-	base := remotePath[sep+1:]
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	ls, err := con.Rpc.Ls(ctx, &sliverpb.LsReq{

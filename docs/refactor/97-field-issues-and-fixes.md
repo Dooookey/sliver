@@ -615,3 +615,13 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | # | 症状 | 根因 | 修复 | 防线 |
 |---|---|---|---|---|
 | 121 | 拖窗口后 `tput cols` 恒为 80 | 控制台 `term.GetSize(stdout/stdin)` 失败 → 请求带 0/0，我们只能兜底 80x24 | 新增 `terminalSize()`：Windows 用 `CONOUT$` + `GetConsoleScreenBufferInfo`；POSIX 依次 stdout/stdin//dev/tty | 真机 `PTY 120x30`、`stty size` = `30 120`、`type 135` 生效 |
+
+---
+
+## 45. Release 模式与模式矩阵（2026-12-14）
+
+| # | 症状 | 根因 | 修复 | 防线 |
+|---|---|---|---|---|
+| 130 | Release 下 `shell`/`execute` 在桌面弹出 cmd 窗口 | GUI 子系统进程无控制台，`CreateProcess` 给子进程新建了控制台 | 两处 spawn 加 `STARTF_USESHOWWINDOW`+`SW_HIDE` 与 `CREATE_NO_WINDOW` | 真机 Release `shell` 无弹窗 |
+| 131 | Windows 上 `download <相对文件名>` 没有进度显示 | `remoteFileSize()` 需要目录做 `Ls`；无分隔符的路径直接返回 0 → 无 total | 无分隔符用 `.`、`C:file` 用盘根 | 待 Release 复测 |
+| 132 | Release 无任何日志，排障困难 | `LOG_DEBUG` 编译期移除，`[info]` 写 stderr 而 GUI 进程无 stderr | 用 `generate-cpp --debug-file` 或运行时 `SLIVER_LOG_FILE` | 矩阵 1.2 节写明取证方式 |

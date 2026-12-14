@@ -77,10 +77,10 @@ SLIVER_LOG_FILE=/tmp/implant.log ./rel_linux
 
 | # | 模式 | 类 | 命令 | 判定 | 关键日志 |
 |---|---|---|---|---|---|
-| 1 | session+mtls | A | `whoami` | | |
-| 2 | session+mtls | B | `ls /usr/lib` | | |
-| 3 | session+mtls | C | `upload` 5 MiB | | |
-| 4 | session+mtls | D | `shell` / `download` 300 MiB | | |
+| 1 | session+mtls | A | `whoami` | **PASS**（Win+Linux） | Release 无 `[debug]`；`Logon ID: DESKTOP-MD1B0D6\Dokey` / `kali` |
+| 2 | session+mtls | B | `ls /usr/lib` | **PASS**（Win+Linux） | `C:\Users\Dokey\Desktop (32 items, 1.6 GiB)` / `/usr/lib (154 items, 7.0 MiB)` |
+| 3 | session+mtls | C | `upload` 300 MiB | **PASS**（Win+Linux） | Win 30.4 MiB/s，Linux 56.5 MiB/s，逐片进度 |
+| 4 | session+mtls | D | `shell` + `download` 400 MiB | **PASS**（Win+Linux） | Win `download` 需自适应减半（190→95 MiB）后 2.1 MiB/s；Linux 6.1 MiB/s；`shell` 双端可用 |
 | 5 | session+http | A | `whoami` | | |
 | 6 | session+http | B | `ls /usr/lib` | | |
 | 7 | session+http | C | `upload` 5 MiB | | |
@@ -105,3 +105,13 @@ SLIVER_LOG_FILE=/tmp/implant.log ./rel_linux
 | DNS 模式大响应/大请求失败 | 单信封上限 48 KiB（`channel_dns.c`），属传输特性；要求**明确报错**、会话不断 |
 | beacon 上 `shell` / `socks5` 不可用 | 官方 `RestrictTargets(SessionCmdsFilter)`，我方 beacon 也不宣告 `CAP_TUNNEL` |
 | Release 下缺 `[debug]` 行 | 设计如此，见第 1 节 |
+
+### 4.1 首轮结果（2026-12-14）
+
+| 平台 | 结果 | 关键观察 |
+|---|---|---|
+| Windows（UNNECESSARY_ANALYST，Release） | 格 1–4 **PASS** | 后台无窗口；`upload` 30.4 MiB/s；`shell` 正常（无 cmd 弹窗）；`download` 触发 `190 MiB slice exceeded the timeout, retrying at 95 MiB` 后成功 2.1 MiB/s |
+| Linux（RICH_CUTICLE，Release） | 格 1–4 **PASS** | `upload` 56.5 MiB/s；`shell` 正常；`download` 3 片完成 6.1 MiB/s |
+
+**已知缺陷（已修）**：Windows 上 `download big400.bin`（相对路径）**没有进度行** —— `remoteFileSize()` 需要目录做 `Ls`，
+相对路径无分隔符时直接返回 0，于是没有 total。已改为：无分隔符时用 `.`，`C:file` 用盘根（提交见 `97 #131`）。
