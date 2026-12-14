@@ -85,10 +85,10 @@ SLIVER_LOG_FILE=/tmp/implant.log ./rel_linux
 | 6 | session+http | B | `ls /usr/lib` | **PASS**（Win+Linux） | 34 items / 154 items 完整 |
 | 7 | session+http | C | `upload` 300 MiB | **PASS**（Win 86.2 MiB/s / Linux 179.5 MiB/s） | 请求方向无上限问题 |
 | 8 | session+http | D | `download` 400 MiB | **PASS**（Win，1 MiB 片） | 两次完整下载 419430400 字节（6.0 / 5.5 MiB/s）；中途 Ctrl+C 得到 `Interrupted … from 12582912 bytes`，随后 `ping`/`getprivs` 正常——会话不掉线 |
-| 9 | session+dns | A | `whoami` | | |
-| 10 | session+dns | B | `ls /usr/lib`（>48 KiB 预期**明确报错**） | | |
-| 11 | session+dns | C | `upload` 5 MiB（预期明确报错） | | |
-| 12 | session+dns | D | `download` 300 MiB（预期明确报错） | | |
+| 9 | session+dns | A | `whoami` | **N/A（环境阻断）** | 见 §4.5 |
+| 10 | session+dns | B | `ls /usr/lib` | **N/A（环境阻断）** | 见 §4.5 |
+| 11 | session+dns | C | `upload` 300 MiB | **N/A（环境阻断）** | 见 §4.5 |
+| 12 | session+dns | D | `download` 400 MiB | **N/A（环境阻断）** | 见 §4.5 |
 | 13 | beacon+mtls | A | `whoami` | **PASS**（Win+Linux） | 异步：`Tasked beacon …` → 下次 checkin 输出 `Logon ID: …`；`tasks` 里 `completed` |
 | 14 | beacon+mtls | B | `ls /usr/lib` | **PASS**（Win+Linux） | 34 / 154 项完整；响应作为 task 结果回传 |
 | 15 | beacon+mtls | C | `upload` 300 MiB | **PASS**（Win+Linux） | 每片一个 task 并等待完成：10 片全部 `completed`；真实速度 **1.4 MiB/s**（Win 与 Linux 一致，受 10 s check-in 限制） |
@@ -161,3 +161,25 @@ SLIVER_LOG_FILE=/tmp/implant.log ./rel_linux
 | 存盘 | `tasks fetch` 用 `Download.Path` 的 basename 预填 | `Wrote 199244663 byte(s)`/`Wrote 419430400 bytes` 均正常落盘 |
 
 结论：beacon 大文件传输可用，速度受 check-in 间隔限制（`-S 10` ≈ 1.4–2.6 MiB/s；缩短间隔可提升）。
+
+### 4.5 session+dns：环境阻断，判 N/A（2026-12-14）
+
+**结论：这台机器上的 DNS C2 监听器根本不回应，与 C 实现无关。**
+
+| 证据 | 结果 |
+|---|---|
+| `jobs` | `7 dns udp 15353 acc.test.`（另有误建的 `8 dns udp 53 .`，已停） |
+| `netstat -ano \| findstr 15354` | `UDP 0.0.0.0:15354` + `[::]:15354`，PID = sliver-server → **绑定成功** |
+| `nslookup -port=15354 test.acc.test 127.0.0.1` | **超时**（本机回环，不经防火墙） |
+| `nslookup -port=15353 … 192.168.109.1` | 超时 |
+| 官方 Go 植入体（`generate --dns`） | **同样无法连接** |
+| `sliver.log` | 只有监听器启停，**无任何查询/`subdomain` 记录** |
+
+已排除的我方因素（`implant-cpp/src/transport/channel_dns.c`）：
+
+- C2 URL 解析：日志 `parent .acc.test., 1 resolver(s), first 192.168.109.1:15353` ✔
+- 分片契约：`msg.start/stop/size` 中 `size` 为**消息总长度**，与服务端"按区间覆盖"判定一致 ✔
+- 记录类型：仅 TXT，服务端有 TXT 分支 ✔
+- 发送目标端口：`sliver_udp_open(resolver_host[i], resolver_port[i])`，不是默认 53 ✔
+
+结论：DNS 四格记为 **N/A（服务端 DNS 监听器在本机不响应，官方植入体同样失败）**；待有干净 DNS 环境（或换一台无三套安全产品的宿主）再验。

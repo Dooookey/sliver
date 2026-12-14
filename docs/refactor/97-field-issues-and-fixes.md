@@ -664,3 +664,11 @@ Windows 为这种情况专门给 `HKCU\\Software\\Microsoft\\Internet Explorer\\
 | 138 | **已修** | 控制台在 beacon 下按片循环、每片一个 task；不再出现"只回 190 MiB" |
 | 139 | **已修** | `tasks fetch` 用 `Download.Path` 预填文件名，空输入明确报错 |
 | 140 | **已修** | beacon upload 进度改为等待 task 完成后的真实速度（1.4 MiB/s），不再是入队速度（789 MiB/s） |
+
+---
+
+## 50. DNS 通道无法验收（2026-12-14）
+
+| # | 结论 | 证据 |
+|---|---|---|
+| 141 | **环境阻断，非代码缺陷** | 服务端 UDP 15353/15354 均已绑定（netstat 可见 PID），但 `nslookup` 对 `127.0.0.1` 与 `192.168.109.1` 全部超时；官方 Go 植入体同样连不上；`sliver.log` 无任何查询记录。我方 URL 解析/分片字段/TXT 类型/发送端口均已核对正确。 |
