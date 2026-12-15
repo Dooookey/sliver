@@ -923,3 +923,10 @@ Windows Release session+http 通过（`104 §37.8`）：列表非空；`info Spo
 | 门禁 | WSL `-Werror` 构建 ✓、`ctest 16/16` ✓、Windows 构建 ✓、session harness（Windows 拒绝断言 `P2 MEMFILES-* ok`）✓ |
 | 待验收 | Linux Release：`memfiles add` 返回描述符、`memfiles` 列出该 fd（link 含 `/memfd:`）、`memfiles rm <fd>` 后消失；Windows 仍拒绝（已 PASS，无需重测） |
 | 提交 | 子模块 @bf67c00 |
+---
+
+## 71. `memfiles` 收口（2026-12-15）
+
+Linux Release session+http：`memfiles add` → fd 5；`memfiles` → `/proc/self/fd/` 列出 `5 -> /memfd:sliver-686610-… (deleted)`；
+`memfiles rm 5` 成功；`rm 0`/`rm 999999` → `file descriptor does not represent a memfd`；`whoami`/`ping` 正常（`104 §39.8`）。
+Windows 拒绝路径此前已 PASS（官方 Windows 无 handler，保持拒绝=对齐）。`memfiles` 收口。

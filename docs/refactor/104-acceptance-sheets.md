@@ -1836,3 +1836,73 @@ memfiles rm 0
 
 - 39.4 四条满足 → **`memfiles` PASS（拒绝路径）**；同时记为"功能未实现（与官方差异）"。
 - 若要功能实现：另开任务，按新实现走 G0（改动层 `src/rpc` + `src/platform/{win32,posix}` -> 全矩阵 + 双平台真机验收）。
+
+### 39.8 验收结果（2026-12-15，Linux Release session+http，PASS）
+
+| # | 实测 |
+|---|---|
+| 1 | `memfiles add` → `[*] New memfile descriptor: 5` |
+| 2 | `memfiles` → `/proc/self/fd/ (1 item, 0 B)`，`777  5 -> /memfd:sliver-686610-1797325961 (deleted)  0 B  ...` |
+| 3 | `memfiles rm 5` → `[*] Removed memfile descriptor: 5` |
+| 4 | `memfiles rm 0` → `FailedPrecondition desc = file descriptor does not represent a memfd` |
+| 5 | `memfiles rm 999999` → 同上（同一文案） |
+| 6 | 回归：`whoami`（kali）/ `ping`（Ping 576868 / Pong 576868）正常 |
+
+**结论：`memfiles`（Linux 功能）PASS；Windows 拒绝路径此前已 PASS（官方 Windows 无 handler，保持拒绝=对齐）。**
+
+---
+
+## 40. `terminate`（B 区第 4 条）
+
+### 40.1 会话/前置
+
+- Windows 或 Linux Release 植入体（session 或 beacon）；
+- 事前准备一个**可牺牲的测试进程**：`execute --background notepad`（Win）/ `execute --background sleep 300`（Linux），
+  用 `ps` 或在返回里拿它的 PID；**不要**用系统进程/植入体自身 PID 做实验。
+
+### 40.2 技术对比
+
+| 项 | 官方 Go 植入体（`rpc-handlers.go: terminateHandler`） | 我方 C 植入体（`dispatch.c: sliver_rpc_handle_terminate`） |
+|---|---|---|
+| 请求 | `TerminateReq{Pid=1(int32), Force=2(bool), Request=9}` | 同 |
+| 安全规则 | `Pid <= 1 && !Force` → `Cowardly refusing to terminate process without force`；否则 `ps.Kill(pid)` | 平台层 `sliver_proc_terminate(pid, force)`：POSIX **pid <= 0 一律拒绝**（`kill(0)`/`kill(-1)` 语义危险），`force` → SIGKILL 否则 SIGTERM；Windows `OpenProcess(PROCESS_TERMINATE)` + `TerminateProcess`。**没有**官方那句 `Cowardly refusing …` 文案，也无 `Pid<=1 && !Force` 规则 |
+| 响应 | `Terminate{Pid=1, Response=9}`，失败 `Response.Err` 为 `ps.Kill` 的错误文本 | `Terminate{Pid=1, Response=9}`，失败 `Response.Err = "terminate <pid>: failed"`（**不含** win32 码/errno） |
+| 差异 | — | ① 缺少 `Pid<=1 && !Force` 的官方安全文案；② 错误不带系统码。若验收要求严格对齐，这两点要记为差异 |
+
+### 40.3 带参数的命令
+
+```text
+execute --background notepad          (Windows) / execute --background sleep 300   (Linux)
+ps                                    或看 execute 返回的 Pid，记下 <TEST_PID>
+terminate <TEST_PID>
+ps                                    确认 <TEST_PID> 消失
+```
+
+### 40.4 期望 vs 实测
+
+| 命令 | 期望 | 实测（请贴输出） |
+|---|---|---|
+| `terminate <TEST_PID>` | 成功，输出含 `terminated`；`ps` 中该 PID 消失 | |
+| `terminate 999999` | 明确失败（如 `terminate 999999: failed`），不崩溃 | |
+| `terminate <TEST_PID> -F` | 成功强杀（若上一步已把它杀了，请再起一个测试进程） | |
+| 回归 | `whoami`、`ping` 会话正常 | |
+
+### 40.5 错误用例
+
+| 命令 | 期望 | 实测 |
+|---|---|---|
+| `terminate 0`（不带 `-F`） | 明确拒绝（不得真的执行 `kill(0)` 影响整个进程组）；我方文案应是 `terminate 0: failed` | |
+| `terminate 999999` | 明确失败 | |
+| （可选，仅记录）`terminate 1`（不带 `-F`） | 官方会 `Cowardly refusing…`；我方当前**无此文案**，预计失败或成功取决于权限 → 记录实际行为 | |
+
+### 40.6 排障
+
+- 记录每条的命令、PID、完整返回文本（beacon 记 task id）；
+- 若 `terminate 0` 恰好在 POSIX 上杀掉了进程组 → 高优先级缺陷（平台层应有 pid<=0 检查）；
+- 若 `terminate <TEST_PID>` 报失败：查权限（是否同用户/中等完整性）、PID 是否正确。
+
+### 40.7 判定
+
+- 40.4 全部满足 + 40.5 的 `terminate 0` / `terminate 999999` 明确失败 → **`terminate` PASS**；
+- 40.2 列出的两点差异（官方 `Cowardly` 文案、错误不带系统码）**单独记录**为"与官方的差异"，
+  是否修由你决定（不改则不算失败，但要在 `114`/`97` 里保留记录）。
