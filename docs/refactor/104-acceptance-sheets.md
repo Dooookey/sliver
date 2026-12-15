@@ -1794,8 +1794,16 @@ mount
 | `MemfilesRm` | 按 `Fd` 删除 | 同上（拒绝） |
 | 对照 | 参考实现用 Linux `memfd_create` | `src/rpc/exec_rpc.c` 的 `handle_memfiles_unsupported`（三个消息同一文案） |
 
-> **结论先行**：当前 C 植入体对 memfiles 是"**明确拒绝**"（不是静默空列表）。本条验收的是"拒绝路径正确、不崩溃"；
-> 若要对齐官方功能需另立实现任务（Windows `NtCreateSection`/`CreateFileMapping`，Linux `memfd_create`），记为后续缺口。
+> **已核对的文档结论（`08`/`28`/`101`/`102`）**：
+> - **Windows**：官方 Go 植入体的 `handlers_windows.go` 没有注册任何 `MsgMemfiles*` handler → Windows 上"明确拒绝"
+>   才是**与官方对齐**（`102 §2.1`：必须继续 explicitly unsupported，不可用临时文件冒充 memfd 自创语义）；
+> - **Linux**：官方用 `memfd_create` + 扫 `/proc/self/fd`（link 含 `/memfd:`）+ `close(fd)` 实现；我方未实现 →
+>   这是**功能缺口、不是对齐**（`101` 第 49 行：'这是功能缺口而非对齐'）；`102` 已把 W9 的处置从"记为不支持"改为"补实现"；
+> - 另：本 fork 协议里没有 `MemfilesList` 应答消息（`08` 第 58 行），list 的响应类型是 `LS(6)`；
+> - "明确拒绝"而非静默空列表，是防止 harness/用户误判成功（`100`/`97` 固定了三个入口都点名 memfiles 拒绝）。
+>
+> **据此，本条验收分平台**：Windows 验收"明确拒绝"（对齐）；**Linux 记为未实现，验收『拒绝路径』不算通过**，
+> 需另立任务实现 `memfd_create` + `/proc/self/fd` 后复测。
 
 ### 39.3 带参数的命令
 
