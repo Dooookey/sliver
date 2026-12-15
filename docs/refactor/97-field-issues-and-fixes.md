@@ -805,3 +805,15 @@ B-MTLS-1 结论：400 MiB 下载仍成功（3 个 task，2.6 MiB/s）→ **mtls 
 - `shell`/`socks5` 被客户端拒绝（session-only）。
 
 `97 #59` 中"超时后任务随即 completed"的现象据此解释为：中断时已下发的那个 task 在之后完成。无需再做"超时后查状态"的改动。
+
+---
+
+## 61. P1-1 `--debug-file` 收口（2026-12-15，双平台 Release 验收通过）
+
+| 项 | 内容 |
+|---|---|
+| `#137` | **关闭**。Release + `--debug-file <path>` 现在会自动写该文件（INFO 级别，控制台仍静默）；`--debug --debug-file` 为 DEBUG 级别 + 控制台 |
+| 修复链 | ① `server/cppbuild/config.go` 把 `ImplantConfig.DebugFile` 进配置 JSON（`debug_file`）；② `SliverConfigGen.cmake` 生成 `SLIVER_LOG_FILE_DEFAULT`（反斜杠转义）与 `SLIVER_LOG_FILE_PRESENT`；③ `log.c` 环境变量未设时用默认路径；④ `main.c` 的 Windows `%TEMP%` 兜底改为仅在**没有**其它日志路径时生效（此前会覆盖 `--debug-file`，表现为文件 0 字节）；⑤ `log.h`/`main.c`：`SLIVER_LOG_FILE_PRESENT` 让 Release 也编译进 INFO 日志并通过 `#elif` 初始化（此前 Release 下 LOG_* 全是 no-op，不写文件） |
+| 优先级 | `SLIVER_LOG_FILE` 环境变量 > `--debug-file` > Windows `%TEMP%\sliver-implant.log` 兜底 > 无日志 |
+| 验收 | Windows Release：`imp.log` 88 B 并随连接写入；Linux Release：`imp.log` 87 B；两者 `upload 300 MiB` / `download 400 MiB` 正常（session+http 回归） |
+| 说明 | 生成日志仍显示 `Release (runtime log OFF)` = 控制台/调试日志关闭；显式 `--debug-file` 单独启用文件日志 |

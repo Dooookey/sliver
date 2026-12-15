@@ -17,7 +17,7 @@
 
 | 优先级 | 事项 | 改动层 | 必测基线 | 说明 |
 |---|---|---|---|---|
-| **P1-1** | `generate-cpp --debug-file` 接线（`97 #137`） | 生成器 + `cmake/SliverConfigGen.cmake` + `log.c` | AUTO-1、B-MTLS-1、S-MTLS-1 | Release 下取证用；当前只能靠运行时 `SLIVER_LOG_FILE` |
+| ~~P1-1~~ ✅ | `generate-cpp --debug-file` 接线（`97 #137` 关闭，双平台 Release 验收通过） | 生成器 + `cmake/SliverConfigGen.cmake` + `log.c` | AUTO-1、B-MTLS-1、S-MTLS-1 | Release 下取证用；当前只能靠运行时 `SLIVER_LOG_FILE` |
 | **P1-2** | 上传 `--resume` | `client/**` | S-HTTP-1、B-HTTP-1、AUTO-1 | 对称于下载：先 `Ls` 取远端大小，从该偏移发 `Append` 片 |
 | **P1-3** | 大传输 `--background`（`107 §4.7`） | `client/**` | S-HTTP-1、B-HTTP-1、B-MTLS-1、AUTO-1 | 命令立即回提示符，后台逐片推进并打印进度；可选 |
 | **P2-1** | `socks5` V1 流控 | `implant-cpp/src/modes/socks.c` | SOCKS-1、AUTO-1 | 高吞吐场景才需要 |

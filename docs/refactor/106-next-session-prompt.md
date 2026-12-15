@@ -18,7 +18,7 @@
   - beacon+mtls（13–16）**PASS**（190 MiB 片）；beacon+http(s)（17–20）**PASS**（1 MiB 片、400 task、`--resume` 可续）；
   - session+dns（9–12）**N/A**：服务端监听器不响应（`nslookup` 超时、官方 Go 植入体同样失败）。
 - 已验收命令：30 条（见 `104` / `110` 的 CMD-1 基线）。
-- 下一阶段规划：**`111-next-phase-plan.md`**。下一步是 **P1-1：`generate-cpp --debug-file` 接线**（当前 `--debug-file` 不生效，Release 只能靠运行时 `SLIVER_LOG_FILE`）。
+- 下一阶段规划：**`111-next-phase-plan.md`**。P1-1（`--debug-file` 接线）**已完成并双平台 Release 验收通过**（见 `97 #61`）；下一步是 **P1-2 上传 `--resume`**。
 
 ## 工作方式（重要，务必遵守）
 1. **先读 `110-change-gate.md`**：改动前写 G0 声明（改动层 / 必测基线 ID / 回滚），按影响矩阵决定重测范围；
@@ -46,7 +46,7 @@
 - 代码规范：控制台/错误文案 ASCII；`src/rpc` 不出现平台条件分支；C11 `-Wall -Wextra -Wpedantic -Wshadow -Wmissing-prototypes`，WSL `-Werror`。
 
 ## 立即要做的下一步
-**P1-1 `generate-cpp --debug-file` 接线**：先给 G0 声明与差异报告
+**P1-2 上传 `--resume`**：先给 G0 声明与差异报告（当前项见 111）；原 P1-1 已完成
 （生成器传 `-DDEBUG_FILE` → `cmake/SliverConfigGen.cmake` 生成默认路径宏 → `log.c` 初始化使用 → 生成日志回显路径），
 必测 AUTO-1、B-MTLS-1、S-MTLS-1；实现后交用户一条真机验收（`generate-cpp ... --debug-file C:/x.log` 后运行应自动写文件）。
 之后依次：P1-2 上传 `--resume`、P1-3 `--background`、P2 `socks5` V1 流控 / DNS 复验 / `registry` 命令。
