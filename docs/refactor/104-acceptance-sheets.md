@@ -1599,17 +1599,22 @@ server 只是转发字节，不解析）：`bool Append = 8`。
 
 ### 36.3 命令与期望（HKCU 可写路径）
 
+> 客户端约定：**路径最后一个反斜杠后的段是值名/键名**（`strings.CutLast`）：
+> `read/write` 的最后一段是值名，`create/delete/list-*` 的最后一段是键名。
+> `write` 参数是 `<path\valueName> <value>`（两个位置参数）。
+
 | # | 命令 | 期望 | 判定 |
 |---|---|---|---|
-| 1 | `registry create --hive HKCU "Software\\SliverW33Test"` | 成功 | PASS |
-| 2 | `registry write --hive HKCU --type string "Software\\SliverW33Test" TestValue reg-value` | 写入成功（参数顺序：path value） | PASS |
-| 3 | `registry write --hive HKCU --type dword "Software\\SliverW33Test" TestDword 305419896` | 写入成功（0x12345678） | PASS |
-| 4 | `registry read --hive HKCU "Software\\SliverW33Test"` | 输出 `TestValue=reg-value`、`TestDword` | PASS |
-| 5 | `registry list-values --hive HKCU "Software\\SliverW33Test"` | 列出上面两个值 | PASS |
-| 6 | `registry list-subkeys --hive HKCU "Software"` | 非空子键列表 | PASS |
-| 7 | `registry delete --hive HKCU "Software\\SliverW33Test"` | 删除成功；再 `list-subkeys` 不再出现 | PASS |
-| 8 | 错误：`registry read --hive HKCU "Software\\SliverW33NoSuch"` | 明确报错 `could not read value …` | PASS |
-| 9 | `registry read hive --hive HKLM --save C:/Users/Dokey/Desktop/sam.hive SAM` | 非管理员：失败且错误里**同时出现 `HKLM` 与 `SAM`**；或成功导出且文件头 `regf` | PASS（其一） |
+| 1 | `registry create --hive HKCU "Software\\SliverW33Test"` | 成功（建键） | PASS |
+| 2 | `registry write --hive HKCU --type string "Software\\SliverW33Test\\TestValue" reg-value` | 写入成功 | PASS |
+| 3 | `registry write --hive HKCU --type dword "Software\\SliverW33Test\\TestDword" 305419896` | 写入成功（0x12345678） | PASS |
+| 4 | `registry read --hive HKCU "Software\\SliverW33Test\\TestValue"` | 输出 `reg-value` | PASS |
+| 5 | `registry read --hive HKCU "Software\\SliverW33Test\\TestDword"` | 输出 dword 值 | PASS |
+| 6 | `registry list-values --hive HKCU "Software\\SliverW33Test"` | 列出 `TestValue`、`TestDword` | PASS |
+| 7 | `registry list-subkeys --hive HKCU "Software"` | 非空子键列表 | PASS |
+| 8 | `registry delete --hive HKCU "Software\\SliverW33Test"` | 删除成功；再 `list-subkeys --hive HKCU "Software"` 不再出现 | PASS |
+| 9 | 错误：`registry read --hive HKCU "Software\\SliverW33NoSuch\\NoValue"` | 明确报错（不崩溃、不静默成功） | PASS |
+| 10 | `registry read hive --hive HKLM --save C:/Users/Dokey/Desktop/sam.hive SAM` | 非管理员：失败且错误里**同时出现 `HKLM` 与 `SAM`**；或成功导出且文件头 `regf` | PASS（其一） |
 
 ### 36.4 会话级回归
 
