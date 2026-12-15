@@ -894,3 +894,15 @@ Linux 日志只来自 `SLIVER_LOG_FILE` 环境变量或 `--debug-file`（`SLIVER
 
 Windows Release session+http 通过（`104 §37.8`）：列表非空；`info Spooler` 字段齐全；非管理员 start/stop 拒绝
 （win32 5，含服务名）；不存在服务 info/start/stop 均报 win32 1060 且含命令名与服务名；会话未掉线。
+
+---
+
+## 69. `mount` 在 POSIX 未实现（2026-12-15，缺陷）
+
+| 项 | 内容 |
+|---|---|
+| 症状 | Linux Release session：`mount` → `FailedPrecondition desc = mount: unsupported on this platform` |
+| 对照 | 官方 Go 植入体 Linux 走 `/proc/mounts` + `statfs` 实现 `mount` |
+| 现状 | `src/platform/posix/` 没有 `sliver_fs_mounts` 实现（走 `unsupported.c` 的通用拒绝）；Windows 实现正常（`104 §38.8` PASS） |
+| 修复方向 | 在 `src/platform/posix/` 实现 `sliver_fs_mounts`：解析 `/proc/mounts`，每行取 device/mountpoint/fstype，`statfs` 取 Used/Free/Total（`VolumeName=device`、`MountPoint`、`FileSystem=fstype`、`Label` 可留空），失败返回负值由 handler 报 `mount: enumeration failed` |
+| 门禁 | 改动层 `src/platform/posix/**`（POSIX-only）→ AUTO-1（WSL `-Werror` + ctest 16/16）+ Linux `mount` 验收；Windows 不受影响（仍跑 harness 的 `P2 MOUNT ok`） |

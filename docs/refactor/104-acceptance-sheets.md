@@ -1749,3 +1749,21 @@ mount
 ### 38.7 判定
 
 - 38.4 全部满足 → **`mount` PASS**；任一项不符 → 贴输出，按 `97` 记缺陷。
+
+### 38.8 验收结果（2026-12-15）
+
+**Windows Release session+http：PASS**
+
+| 项 | 实测 |
+|---|---|
+| 条目 | 2 条：`C:\`（Fixed disk，NTFS，Used 31.00 GB / Free 28.37 GB / Total 59.37 GB）、`D:\`（CD-ROM，UDF，Label `CCCOMA_X64FRE_ZH-CN_DV9`，5.05 GB） |
+| 字段 | `VolumeName`/`VolumeType`/`MountPoint`/`FileSystem`/`TotalSpace>0`/`FreeSpace<=TotalSpace` 均满足 |
+| 回归 | `ping` → `Ping 915257 / Pong 915257` 正常 |
+
+**Linux Release session+http：未通过（功能缺口）**
+
+- `mount` 返回 `rpc error: code = FailedPrecondition desc = mount: unsupported on this platform`；
+- 官方 Go 植入体在 Linux 上通过 `/proc/mounts` + `statfs` 实现 `mount` → **我方 POSIX 未实现**，记为缺陷 `97 #69`；
+- `ping` 正常（会话未受影响）。
+
+**结论**：Windows `mount` PASS；POSIX `mount` 待实现（见 `97 #69`）。
