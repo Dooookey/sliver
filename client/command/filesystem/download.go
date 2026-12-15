@@ -203,6 +203,13 @@ func waitBeaconTask(ctx context.Context, con *console.SliverClient, taskID strin
 // errBeaconSliceTimeout marks a slice whose task never completed, so the caller can shrink and retry.
 var errBeaconSliceTimeout = fmt.Errorf("beacon slice timed out")
 
+// sliceTooLarge reports whether an implant-side error means "this slice did not fit the transport".
+func sliceTooLarge(text string) bool {
+	lower := strings.ToLower(text)
+	return strings.Contains(lower, "too large") || strings.Contains(lower, "byte limit") ||
+		strings.Contains(lower, "exceeds")
+}
+
 func resolveAsyncDownload(ctx context.Context, con *console.SliverClient, download *sliverpb.Download) error {
 	if download == nil || download.Response == nil || !download.Response.Async {
 		return nil
@@ -313,6 +320,19 @@ func DownloadInChunks(con *console.SliverClient, cmd *cobra.Command, remotePath 
 			}
 			con.PrintErrorf("%s\n", err)
 			con.PrintInfof("Stopped at %d bytes; re-run with --resume to continue\n", offset)
+			return
+		}
+		/* The beacon check above ran before the async reply was resolved, so an error that only arrived
+		 * with the task (the implant's "result too large for this transport") must be handled here too.
+		 * Halve the slice and ask for the same offset again; show the real text when it cannot shrink. */
+		if download.Response != nil && download.Response.Err != "" {
+			if sliceTooLarge(download.Response.Err) && chunk > 1024*1024 {
+				chunk /= 2
+				con.PrintWarnf("%s; retrying the same offset with %d MiB slices\n",
+					download.Response.Err, chunk/(1024*1024))
+				continue
+			}
+			con.PrintErrorf("%s\n", download.Response.Err)
 			return
 		}
 		if !download.Exists {

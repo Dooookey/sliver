@@ -741,3 +741,14 @@ B-MTLS-1 结论：400 MiB 下载仍成功（3 个 task，2.6 MiB/s）→ **mtls 
 3. 与超时同一分支：**把片减半，从同一偏移重试**（1 MiB 为止）。
 
 门禁（110）：改动层 `client/**` → 必测 B-HTTP-1（目标）、S-HTTP-1（下载 + 上传）、B-MTLS-1、AUTO-1。
+
+---
+
+## 57. `#147` beacon 缩小错误响应识别（2026-12-15）
+
+| 项 | 内容 |
+|---|---|
+| 症状 | beacon+http 用 `-c 4194304` 下载，任务 `completed`（不再卡死），控制台却显示 `Remote file big400.bin does not exist`，且不重试 |
+| 根因 | 植入体把超限结果替换为错误响应（`Response.Err = "result too large for this transport …"`）；控制台在 **`resolveAsyncDownload` 之前**检查 `Response.Err`，而 beacon 的错误只有等 task 完成后才出现 → 走到 `!download.Exists` 分支 |
+| 修复 | 在 `resolveAsyncDownload` 之后再次检查 `Response.Err`：`sliceTooLarge()` 命中（too large / byte limit / exceeds）且片 >1 MiB → **片减半、同偏移重试**；否则显示真实错误并返回 |
+| 门禁 | 改动层 `client/**`；`go vet` + 客户端构建通过；真机必测 B-HTTP-1、S-HTTP-1（下载+上传）、B-MTLS-1 |
