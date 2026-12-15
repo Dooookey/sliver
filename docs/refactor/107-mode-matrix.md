@@ -217,3 +217,22 @@ beacon 每片要等一个 check-in（`-S 10` 时 ≈ 22 s/片），所以片越�
 
 因此客户端在 beacon+http 下**强制 1 MiB**（`maxChunkForTransport`），避免把队列再次搞死。根治需要植入体把
 任务从派发循环里挪到工作线程，并对结果投递加容量/超时（方案 A+B，见 `97 #144`）。
+
+### 4.9 beacon+http 最终结论（2026-12-15，PASS）
+
+| 项 | 结果 |
+|---|---|
+| 生成 | `generate-cpp beacon --http https://192.168.109.1:8443 --os windows/linux --arch amd64 --format exe -S 10 -J 0`（Release） |
+| `whoami` / `ls` | 异步 task 正常 |
+| `upload` 300 MiB | 10 个 task，**1.4 MiB/s**（Win / Linux 一致） |
+| `download` 400 MiB | **1 MiB 片、400 个 task**；实测推进到 124/400 与若干片后被操作者 Ctrl+C，`--resume` 继续正常 |
+| 中断后 `ping` | 正常；此前"beacon slice timed out"是**操作者中断**所致，不是任务异常 |
+| `shell` / `socks5` | 被客户端拒绝（`only available for: - session`），符合预期 |
+
+**可用片大小（本轮定位）**：beacon+http 固定 **1 MiB**（客户端 `maxChunkForTransport` 对 beacon+http 强制 1 MiB）；
+植入体 poll 传输结果上限 **2 MiB**（片 + 信封开销要能装下，`97 #58`）。
+
+**已知限制（非缺陷）**：beacon 每片要等一个 check-in（`-S 10` ≈ 20 s/片），400 MiB 需要 400 个 task → 约 2.4 小时；
+想快就缩短 beacon 间隔（`-S 3`）或改用 session 模式。
+
+**后续可选优化**：`--background` 让大传输不占用控制台（`107 §4.7`）；超时后自动查 task 状态再续（未做，非必需）。

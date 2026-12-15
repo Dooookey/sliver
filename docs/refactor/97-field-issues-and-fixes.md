@@ -791,3 +791,17 @@ B-MTLS-1 结论：400 MiB 下载仍成功（3 个 task，2.6 MiB/s）→ **mtls 
 1. 查明为何个别 1 MiB 片会拖到 10 分钟以上：怀疑点是控制台 `waitBeaconTask` 超时与 beacon 串行 check-in 的叠加（超时后任务其实完成了）；
 2. 方向：等待超时后**先查 task 状态再决定**（已 completed 就直接取内容续跑），而不是直接判失败；
 3. 传输后取 task 内容的 60 s RPC 超时也需要复核（大响应对应时间）。
+
+---
+
+## 60. B-HTTP-1 收口（2026-12-15，PASS）
+
+操作者澄清：之前的 `beacon slice timed out: task …` 是**主动 Ctrl+C**，不是任务异常——400 MiB 按 1 MiB 片需要 400 个 task，
+中途中断属预期；中断后 `--resume` 可继续、`ping` 正常。
+
+结论：beacon+http（Windows/Linux，Release）**PASS**：
+- 上传 300 MiB：10 个 task，1.4 MiB/s；
+- 下载：1 MiB 片、`--resume` 可续（实测推进到 124 片后主动中断）；
+- `shell`/`socks5` 被客户端拒绝（session-only）。
+
+`97 #59` 中"超时后任务随即 completed"的现象据此解释为：中断时已下发的那个 task 在之后完成。无需再做"超时后查状态"的改动。

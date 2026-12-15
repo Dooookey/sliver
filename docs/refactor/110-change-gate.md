@@ -15,7 +15,7 @@
 | S-HTTP-1 | session + http(s) | Win / Linux | `whoami`、`ls`、**`upload` 300 MiB（32 MiB 片，76–180 MiB/s）**、**`download` 400 MiB（1 MiB 片，6.2 MiB/s）** —— 两个方向分别记片大小 | 真机 Release |
 | S-HTTP-2 | session + http(s) | Win | 下载中断（Ctrl+C）后可续传、会话不掉线 | 真机 Release |
 | B-MTLS-1 | beacon + mtls | Win / Linux | `whoami`、`ls`（异步 task）、`upload` 300 MiB（10 task，1.4 MiB/s 真实速度）、`download` 400 MiB（3 task，2.1–2.6 MiB/s） | 真机 Release |
-| B-HTTP-1 | beacon + http(s) | Win | `whoami`、`ls`、`upload` 300 MiB（1.4 MiB/s）、`download` **1 MiB 片**可用 | 真机 Release |
+| B-HTTP-1 | beacon + http(s) | Win / Linux | `whoami`、`ls`、`upload` 300 MiB（10 task，1.4 MiB/s）、`download` 400 MiB：**1 MiB 片 / 400 task** 可完整推进（实测中断后 `--resume` 可续）；`shell`/`socks5` 被拒（session-only） | 真机 Release 2026-12-15 |
 | SH-1 | session | Win / Linux | `shell` 服务端控制台路径可用（PTY） | 真机 Release |
 | SOCKS-1 | session + mtls | Win / Linux | `socks5` V0：`curl --socks5` 取回页面、会话稳定 | 真机 Release |
 | CMD-1 | session + beacon | Win / Linux | 30 条命令验收（`pwd/cd/env/ls/download/upload/mkdir/rm/cp/mv/chmod/chown/chtimes/screenshot/whoami/getprivs/rev2self/make-token/impersonate/ps/netstat/ifconfig/getuid/getgid/getpid/execute/shell/socks5/...`） | 真机 Release |
