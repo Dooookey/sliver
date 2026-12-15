@@ -22,7 +22,7 @@
 | ~~P1-3~~ ✅ | 大传输 `--background` + `transfers`（双平台真机验收通过，见 `97 #66`） | `client/**` | S-HTTP-1、B-HTTP-1、B-MTLS-1、AUTO-1 | 命令立即回提示符，后台逐片推进并打印进度；可选 |
 | **P2-1** | `socks5` V1 流控 | `implant-cpp/src/modes/socks.c` | SOCKS-1、AUTO-1 | 高吞吐场景才需要 |
 | **P2-2** | DNS 复验（干净环境） | 无（验证） | dns 9–12 | 先能做 `nslookup` 通再谈植入体 |
-| **P2-3** | `registry` 六条等队列命令 | `src/rpc/dispatch.c`、`src/platform/*` | CMD-1 + 全矩阵（共享层） | 沿用"差异报告 → 实现 → 验收单"节奏 |
+| ~~P2-3~~ ✅ | `registry` 六条（含 read hive）——session+http 与 beacon+http 双通过，见 `97 #67` | `src/rpc/dispatch.c`、`src/platform/*` | CMD-1 + 全矩阵（共享层） | 沿用"差异报告 → 实现 → 验收单"节奏 |
 | **P3** | harness `-Beacon` 夹具对齐 | `tests/` | AUTO-1 | 夹具与真实服务端流程不一致，降级项 |
 | **P3** | 客户端 `--dry-run` | `client/**` | 无 | 只校验分片计划不发包 |
 | 优化 | 上传 Ctrl+C 即时中断（同下载） | `client/**` | S-HTTP-1、B-HTTP-1 | 见 `97 #64` |

@@ -876,3 +876,14 @@ Linux 日志只来自 `SLIVER_LOG_FILE` 环境变量或 `--debug-file`（`SLIVER
 | beacon 前台 Ctrl+C | beacon+http 测 `--resume` 时控制台无法输入 Ctrl+C，点击退出窗口时显示 sliver 客户端命令行 | 疑为 PS 控制台焦点/终端问题；后台传输本就不受前台 Ctrl+C 影响，`transfers --cancel` 可用 |
 | beacon 后台速度显示 | `transfers` 的 SPEED 在 beacon 下显示 `0.0 MiB/s`（1 MiB/10 s ≈ 0.1 MiB/s） | 速度按"总耗时"算，beacon 片间隔长；可改为滚动窗口 |
 | 取任务内容超时 | beacon 后台传输中出现一次 `[!] Could not get beacon task content: DeadlineExceeded` | 控制台取 task 内容的 RPC 超时（大传输/多任务时）；不影响传输本身 |
+
+---
+
+## 67. P2-3 `registry` 收口（2026-12-15，session+http 与 beacon+http 双通过）
+
+| 项 | 结果 |
+|---|---|
+| 验收平台 | Windows Release，session+http 与 beacon+http 各一轮 |
+| 通过项 | `create`、`write`（string + dword）、`read`（string 输出 `reg-value`、dword 输出 `0x12345678`）、`list-values`、`list-subkeys`、`delete`（键移除）、两个错误用例（`could not read value`；`read hive` 的 `HKLM\SAM` 拒绝且点名 `HKLM` 与 `SAM`） |
+| 备注 | beacon 下 `read hive --save C:/Users/Dokey/Desktop/sam.hive` 报 `Could not write registry hive data … The system cannot find the path specified`：这是**控制台侧写本地文件**时路径不存在（操作机不是目标机），不是植入体缺陷；植入体已按预期返回拒绝 |
+| 结论 | **P2-3 收口**；registry 六条（+read hive）纳入 `110` 的 CMD-1 |
