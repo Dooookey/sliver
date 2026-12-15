@@ -1577,14 +1577,14 @@ server 只是转发字节，不解析）：`bool Append = 8`。
 ## 36. `registry` 六条命令（P2-3，验收单，2026-12-15）
 
 > 现状：植入体 7 个 handler（read/write/create/list-subkeys/list-values/delete/read-hive）与平台层均已实现，
-> 本地 harness 断言全绿（`P2 REGISTRY-CREATE/WRITE/READ/VALUES/SUBKEYS/DELETE/HIVE ok`）。
-> 但 `104` 中从未有 registry 的命令级验收，本次按官方控制台命令补齐验收。
+> 本地 harness 断言全绿。**命令名以客户端 help 为准**：`create` / `delete`（不是 `create-key` / `delete-key`），
+> `read hive` 是 `read` 的子命令（`registry read hive ...`，不是 `registry read-hive`）。
 
 ### 36.1 会话/前置
 
 - 目标：Windows 10 VM（可写 HKCU；HKLM 写入可能被 UAC/AV 拒，属预期）
-- 植入体：Release，session 或 beacon 均可（本次用 session+mtls/http）
-- 前置清理（可选）：`registry delete-key --hive HKCU "Software\SliverW33Test"`（若上一轮留下）
+- 植入体：Release，session 或 beacon 均可（本次用 session+http）
+- 前置清理（可选）：`registry delete --hive HKCU "Software\\SliverW33Test"`
 
 ### 36.2 技术对比
 
@@ -1592,24 +1592,24 @@ server 只是转发字节，不解析）：`bool Append = 8`。
 |---|---|
 | `REGISTRY_CREATE_KEY` → `RegistryCreateKey` 响应 `Response`；Windows 平台 `RegCreateKeyEx` | 同消息号/同字段；`registry.c` 平台层调用 `RegCreateKeyEx`，POSIX 返回明确错误 |
 | `REGISTRY_WRITE` → 支持 string/dword/qword/binary，binary 来自 `--path` | 同；字段 `Hive/Path/Key/StringValue/BinaryValue/ByteValue/Type/Request` |
-| `REGISTRY_READ` → 返回 `Value/Type/Binary` | 同；类型 2=string、4=dword、5=binary（详见 `67-param-matrix`） |
+| `REGISTRY_READ` → 返回 `Value/Type/Binary` | 同；类型 2=string、4=dword、5=binary |
 | `REGISTRY_SUBKEYS_LIST` / `REGISTRY_LIST_VALUES` | 同（`SubKeys`/`Values`） |
 | `REGISTRY_DELETE_KEY` | 同；删除不存在的键应报错而不是静默成功 |
-| `REGISTRY_READ_HIVE` | 需 `SeBackupPrivilege`；非管理员应返回点名子键的错误（已验证 `HKLM\SAM` 拒绝文案） |
+| `REGISTRY_READ_HIVE` | 需 `SeBackupPrivilege`；非管理员应返回点名子键的错误 |
 
 ### 36.3 命令与期望（HKCU 可写路径）
 
-| # | 命令 | 期望输出 | 判定 |
+| # | 命令 | 期望 | 判定 |
 |---|---|---|---|
-| 1 | `registry create-key --hive HKCU "Software\SliverW33Test"` | 无错误（或明确成功提示）；随后 `ls` 不改系统 | PASS |
-| 2 | `registry write --hive HKCU --type string "Software\SliverW33Test" TestValue reg-value` | 写入成功 | PASS |
-| 3 | `registry write --hive HKCU --type dword "Software\SliverW33Test" TestDword 305419896` | 写入成功（0x12345678） | PASS |
-| 4 | `registry read --hive HKCU "Software\SliverW33Test"` | 输出 `TestValue=reg-value`、`TestDword`（dword 值 / 字节序按植入体约定） | PASS |
-| 5 | `registry list-values --hive HKCU "Software\SliverW33Test"` | 列出 `TestValue`、`TestDword` | PASS |
-| 6 | `registry list-subkeys --hive HKCU "Software"` | 列出非空子键列表（含系统自带键） | PASS |
-| 7 | `registry delete-key --hive HKCU "Software\SliverW33Test"` | 删除成功；再 `list-subkeys --hive HKCU "Software"` 中不再出现 `SliverW33Test` | PASS |
-| 8 | 错误用例：`registry read --hive HKCU "Software\SliverW33NoSuch"` | 明确报错 `could not read value …`（不崩溃、不静默成功） | PASS |
-| 9 | 错误用例：`registry read-hive --hive HKLM "SAM" --save C:/Users/Dokey/Desktop/sam.hive` | 非管理员时失败，错误里**同时出现 `HKLM` 与 `SAM`**（或成功导出且文件以 `regf` 开头） | PASS（两者其一） |
+| 1 | `registry create --hive HKCU "Software\\SliverW33Test"` | 成功 | PASS |
+| 2 | `registry write --hive HKCU --type string "Software\\SliverW33Test" TestValue reg-value` | 写入成功（参数顺序：path value） | PASS |
+| 3 | `registry write --hive HKCU --type dword "Software\\SliverW33Test" TestDword 305419896` | 写入成功（0x12345678） | PASS |
+| 4 | `registry read --hive HKCU "Software\\SliverW33Test"` | 输出 `TestValue=reg-value`、`TestDword` | PASS |
+| 5 | `registry list-values --hive HKCU "Software\\SliverW33Test"` | 列出上面两个值 | PASS |
+| 6 | `registry list-subkeys --hive HKCU "Software"` | 非空子键列表 | PASS |
+| 7 | `registry delete --hive HKCU "Software\\SliverW33Test"` | 删除成功；再 `list-subkeys` 不再出现 | PASS |
+| 8 | 错误：`registry read --hive HKCU "Software\\SliverW33NoSuch"` | 明确报错 `could not read value …` | PASS |
+| 9 | `registry read hive --hive HKLM --save C:/Users/Dokey/Desktop/sam.hive SAM` | 非管理员：失败且错误里**同时出现 `HKLM` 与 `SAM`**；或成功导出且文件头 `regf` | PASS（其一） |
 
 ### 36.4 会话级回归
 
@@ -1623,6 +1623,5 @@ server 只是转发字节，不解析）：`bool Append = 8`。
 ### 36.6 备注
 
 - 本机 harness 已覆盖（Windows）：`P2 REGISTRY-CREATE ok`、`-WRITE`、`-READ`、`-VALUES`、`-SUBKEYS`、`-DELETE`、`-HIVE`；
-  harness 用的就是 `HKCU\Software\Microsoft\Internet Explorer\LowRegistry\SliverW33*`（低完整性可写路径），
-  因此 VM 上请用 `HKCU\Software\SliverW33Test` 验证"常规路径"也成立。
-- Linux 侧这些命令应返回平台不支持的明确错误（POSIX 平台层），可顺手确认一条。
+  harness 用的是 `HKCU\\Software\\Microsoft\\Internet Explorer\\LowRegistry\\SliverW33*`；
+- Linux 侧这些命令应返回平台不支持的明确错误，可顺手确认一条。
