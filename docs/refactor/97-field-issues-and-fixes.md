@@ -909,3 +909,17 @@ Windows Release session+http 通过（`104 §37.8`）：列表非空；`info Spo
 
 
 **收口（2026-12-15）**：Linux 二次验收通过（`104 §38.9`）：`mount` 列出 25 条、字段齐全。`mount`（Windows+Linux）PASS。
+
+---
+
+## 70. Linux `memfiles` 实现（2026-12-16）
+
+按官方 `handlers_linux.go` 语义实现（Windows 继续明确拒绝，与官方对齐）：
+
+| 项 | 内容 |
+|---|---|
+| 新增 | `include/sliver/memfiles.h`；`src/platform/posix/memfiles.c`（`__NR_memfd_create` + `MFD_CLOEXEC`、扫 `/proc/self/fd` 的 `/memfd:` 链接、`readlink/lstat/stat`、`close`）；`src/platform/win32/memfiles.c`（返回 UNSUPPORTED） |
+| 路由 | `handle_memfiles_list` → `Ls`（`sliver_ls_encode`，路径 `/proc/self/fd/`）；`handle_memfiles_add` → `MemfilesAdd{Fd=1,Response=9}`；`handle_memfiles_rm` 解析 `Fd(1)` 校验 `/memfd:` 后 `close` → `MemfilesRm{Fd=1,Response=9}`；`dispatch.c` 三条消息改接新 handler；CMake 加入平台文件 |
+| 门禁 | WSL `-Werror` 构建 ✓、`ctest 16/16` ✓、Windows 构建 ✓、session harness（Windows 拒绝断言 `P2 MEMFILES-* ok`）✓ |
+| 待验收 | Linux Release：`memfiles add` 返回描述符、`memfiles` 列出该 fd（link 含 `/memfd:`）、`memfiles rm <fd>` 后消失；Windows 仍拒绝（已 PASS，无需重测） |
+| 提交 | 子模块 @bf67c00 |
