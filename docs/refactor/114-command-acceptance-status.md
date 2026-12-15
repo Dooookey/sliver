@@ -29,6 +29,10 @@
 `TASK`、`EXTENSIONS`、`EXT-REJECT`、`REGEXT-OS`、`SSH`、`RUNAS`、`PORTFWD-DIAL`、`SHELL`/`SHELL-PTY`/`SHELL-RESIZE`（已验收）、
 `MEMFILES-LIST/ADD/RM`、`REG`、`REGISTRY-*`（已验收）。
 
+> **更新（2026-12-15）**：`services` 已按 `104 §37` 在 Windows Release session+http 验收通过（见 `97 #68`）；
+> 其余仍在 B 区、待逐条验收：`mount`（验收单 `104 §38`）、`memfiles`、`procdump`、`spawndll`、`sideload`、
+> `execute-assembly`、`migrate`、`terminate`、`children`、`tasks`、`extensions`、`ssh`、`runas`、`portfwd`、`grep`。
+>
 > 其中部分（如 SERVICES 6 条、MOUNT、IFCONFIG、PROCDUMP、SIDELOAD、EXECASSEMBLY、MIGRATE、EXTENSIONS、SSH、RUNAS…）
 > 只在 harness 里由 C 侧断言，**`104` 中没有对应章节** → 不算"用户验收 PASS"，需要的话要补验收单。
 

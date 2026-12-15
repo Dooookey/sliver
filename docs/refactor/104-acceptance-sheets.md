@@ -1689,3 +1689,63 @@ services stop Spooler
 
 - 37.4 四条均可解释（成功，或明确拒绝）+ 37.5 三条报错符合 → **`services` PASS**；
 - 任一失败：贴命令与输出，按 `97` 记缺陷，修完只复测该条。
+
+### 37.8 验收结果（2026-12-15，Windows Release session+http，PASS）
+
+- `services`：列表正常（截取的 `wuauserv … Windows Update Stopped Manual …` 一行完整）；
+- `services info Spooler`：`Display Name: Print Spooler`、Description、Account `LocalSystem`、Binary Path、
+  Startup type `Automatic`、Status `Running`，`Name` 与查询一致；
+- `services start Spooler` / `services stop Spooler`：非管理员 → `start-service Spooler: cannot start (win32 5)`、
+  `stop-service Spooler: cannot stop (win32 5)`（明确拒绝，含服务名与 win32 码）→ 符合"非管理员拒绝即通过"；
+- `services info/start/stop NoSuchServiceXYZ`：`cannot query the service (win32 1060)`、`cannot start (win32 1060)`、
+  `cannot stop (win32 1060)`（含命令名、服务名、win32 码）；
+- 会话未掉线。
+
+**结论：`services`（B 区第 1 条）PASS。**
+
+---
+
+## 38. `mount`（B 区第 2 条）
+
+### 38.1 会话/前置
+
+- Windows 10 VM + Release 植入体（session 或 beacon）；Linux 可另测一条（`/proc/mounts`）。
+- 无参数、无特权要求。
+
+### 38.2 技术对比
+
+| 项 | 官方 Go 植入体 | 我方 C 植入体 |
+|---|---|---|
+| 消息 | `Mount`：`Info[]`（`MountInfo`）+ `Response`(9) | 同 |
+| `MountInfo` 字段 | `VolumeName=1 / VolumeType=2 / MountPoint=3 / Label=4 / FileSystem=5 / UsedSpace=6 / FreeSpace=7 / TotalSpace=8` | 同（`sliver_mount_encode` 写 1..8 + 9） |
+| Windows | `GetLogicalDriveStrings` + `GetVolumeInformation` + `GetDiskFreeSpaceEx` | 同（平台层 win32/mount.c） |
+| POSIX | 解析 `/proc/mounts` / `statfs` | 同（posix/mount.c） |
+
+### 38.3 带参数的命令
+
+```text
+mount
+```
+
+### 38.4 期望 vs 实测
+
+| 项 | 期望 | 实测（请贴输出） |
+|---|---|---|
+| 条目数 | 至少 1 条 | |
+| Windows 条目 | 含 `C:\`；每条的 `MountPoint` 非空、`FileSystem` 非空（如 NTFS）、`TotalSpace > 0` | |
+| `FreeSpace` | ≤ `TotalSpace` | |
+| 会话回归 | 命令后 `whoami` 正常 | |
+
+### 38.5 错误用例
+
+- 无参数命令，无错误用例；若平台不支持应返回明确错误而不是空列表（POSIX 沙箱可顺手看）。
+
+### 38.6 排障
+
+- 记录 `mount` 的完整输出（条目数 + 至少 C: 一行）；
+- 若条目为空：检查平台层 `sliver_mount_list` 返回码与错误文本（`mount: enumeration failed`）；
+- 空字段判定：`MountPoint`/`FileSystem` 为空视为缺陷，`TotalSpace == 0` 视为缺陷。
+
+### 38.7 判定
+
+- 38.4 全部满足 → **`mount` PASS**；任一项不符 → 贴输出，按 `97` 记缺陷。

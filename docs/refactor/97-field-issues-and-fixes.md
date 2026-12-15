@@ -887,3 +887,10 @@ Linux 日志只来自 `SLIVER_LOG_FILE` 环境变量或 `--debug-file`（`SLIVER
 | 通过项 | `create`、`write`（string + dword）、`read`（string 输出 `reg-value`、dword 输出 `0x12345678`）、`list-values`、`list-subkeys`、`delete`（键移除）、两个错误用例（`could not read value`；`read hive` 的 `HKLM\SAM` 拒绝且点名 `HKLM` 与 `SAM`） |
 | 备注 | beacon 下 `read hive --save C:/Users/Dokey/Desktop/sam.hive` 报 `Could not write registry hive data … The system cannot find the path specified`：这是**控制台侧写本地文件**时路径不存在（操作机不是目标机），不是植入体缺陷；植入体已按预期返回拒绝 |
 | 结论 | **P2-3 收口**；registry 六条（+read hive）纳入 `110` 的 CMD-1 |
+
+---
+
+## 68. B 区命令验收：`services` 收口（2026-12-15）
+
+Windows Release session+http 通过（`104 §37.8`）：列表非空；`info Spooler` 字段齐全；非管理员 start/stop 拒绝
+（win32 5，含服务名）；不存在服务 info/start/stop 均报 win32 1060 且含命令名与服务名；会话未掉线。
