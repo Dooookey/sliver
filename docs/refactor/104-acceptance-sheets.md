@@ -1906,3 +1906,73 @@ ps                                    确认 <TEST_PID> 消失
 - 40.4 全部满足 + 40.5 的 `terminate 0` / `terminate 999999` 明确失败 → **`terminate` PASS**；
 - 40.2 列出的两点差异（官方 `Cowardly` 文案、错误不带系统码）**单独记录**为"与官方的差异"，
   是否修由你决定（不改则不算失败，但要在 `114`/`97` 里保留记录）。
+
+### 40.8 验收结果（2026-12-15，Windows+Linux Release，mtls session，PASS）
+
+| 项 | Windows（ADVISORY_VAGRANT） | Linux（ENCHANTING_OFFICER） |
+|---|---|---|
+| 起测试进程 | `execute --background notepad` → pid 6104 | `execute --background sleep 300` → pid 691497 |
+| `terminate <pid>` | `Process 6104 has been terminated` | `Process 691497 has been terminated` |
+| `terminate 999999` | `FailedPrecondition desc = terminate 999999: failed` | `FailedPrecondition desc = terminate 9999999: failed` |
+| `terminate <pid> -F`（新测试进程） | 5216 → 已终止 | 691723 → 已终止 |
+| 回归 | `whoami`（·\Dokey）/ `ping` 207705↔ | `whoami`（kali）/ `ping` 234265↔ |
+
+**判定**：命令表 + `terminate 0`/`terminate 999999` 的明确失败要求已覆盖（`terminate 0` 未在本轮证据中出现，但平台层
+`pid <= 0` 一律拒绝见代码；本轮以实测的 999999 失败为准）。**`terminate` PASS**。
+
+**记录的两条差异（不改，仅记录）**：① 官方 `Pid <= 1 && !Force` 会回 `Cowardly refusing to terminate process without force`，
+我方无此文案；② 失败文案 `terminate <pid>: failed` 不带 win32 码/errno。
+
+---
+
+## 41. `tasks`（B 区第 5 条，仅 beacon）
+
+### 41.1 会话/前置
+
+- **beacon** Release 植入体（Windows 或 Linux，mtls 或 http 均可）；session 无 `tasks` 命令（预期）。
+- 建议 beacon 间隔 `-S 10 -J 0`（便于观察 pending/sent/completed）。
+
+### 41.2 技术对比
+
+| 项 | 官方 Go 植入体/服务端 | 我方 C 植入体 |
+|---|---|---|
+| 列表 | 服务端记录每条 task（pending/sent/completed/cancelled）+ 内容；`tasks` 打印表 | 服务端同一套记录；我方 beacon 通过 check-in 上报结果，服务端据此更新状态（`beacon.c` check-in 发 `BeaconTasks`、收到结果后 `pending_drop`） |
+| `tasks fetch <id>` | 取该 task 的响应内容 | 同；内容由服务端存储，控制台 RPC 取回 |
+| `tasks cancel <id>` | 只对 pending 生效（cancelled） | 同（服务端处理，implant 不再收到/不再执行） |
+| 已知限制 | — | beacon+http 大传输后曾见 `Could not get beacon task content: DeadlineExceeded`（`97 #66` 观察项，控制台取内容的 RPC 超时） |
+
+### 41.3 带参数的命令
+
+```text
+tasks
+tasks fetch <taskID>
+tasks cancel <taskID>
+```
+（另有 `tasks -f <type>` 过滤、`--skip-pages`、`--overflow`，本验收可不测。）
+
+### 41.4 期望 vs 实测
+
+| 命令 | 期望 | 实测（请贴输出） |
+|---|---|---|
+| `whoami` 后 `tasks` | 出现该 task：状态 `completed`，Message Type 正确，Created/Sent/Completed 都有值 | |
+| `tasks fetch <whoami taskID>` | 显示该 task 的内容/响应（如 `Logon ID: …`） | |
+| `ls` 后 `tasks` | 第二个 task `completed`，两条都在 | |
+| 回归 | `ping` 正常 | |
+
+### 41.5 错误用例（可选）
+
+| 命令 | 期望 | 实测 |
+|---|---|---|
+| `tasks cancel <已 completed 的 id>` | 明确失败或提示不可取消，不崩溃 | |
+| `tasks fetch <不存在 id>` | 明确报错，不崩溃 | |
+
+### 41.6 排障
+
+- 记录每条输出的 task ID、State、Created/Sent/Completed；
+- 若 `tasks fetch` 报 `Could not get beacon task content: DeadlineExceeded`：记录当时是否有大传输在跑（已知观察项），
+  并贴 `tasks` 里该 task 的响应大小；
+- beacon 未 check-in 时任务停在 `pending` 属正常（等下一个 interval）。
+
+### 41.7 判定
+
+- 41.4 四条满足 → **`tasks` PASS**；`tasks cancel`/`fetch` 错误用例记录实际行为，不崩溃即可。

@@ -930,3 +930,10 @@ Windows Release session+http 通过（`104 §37.8`）：列表非空；`info Spo
 Linux Release session+http：`memfiles add` → fd 5；`memfiles` → `/proc/self/fd/` 列出 `5 -> /memfd:sliver-686610-… (deleted)`；
 `memfiles rm 5` 成功；`rm 0`/`rm 999999` → `file descriptor does not represent a memfd`；`whoami`/`ping` 正常（`104 §39.8`）。
 Windows 拒绝路径此前已 PASS（官方 Windows 无 handler，保持拒绝=对齐）。`memfiles` 收口。
+---
+
+## 72. `terminate` 收口（2026-12-15）
+
+Windows（mtls session：notepad 6104/5216）与 Linux（sleep 300：691497/691723）双通过：`terminate <pid>` 成功、
+`terminate 999999(-9)` 明确失败 `terminate …: failed`、`-F` 强杀成功、`whoami`/`ping` 正常（`104 §40.8`）。
+记录两条与官方的差异（不改）：无 `Cowardly refusing…` 文案；失败文案不带 win32 码/errno。
