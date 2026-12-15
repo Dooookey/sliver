@@ -1630,3 +1630,62 @@ server 只是转发字节，不解析）：`bool Append = 8`。
 - 本机 harness 已覆盖（Windows）：`P2 REGISTRY-CREATE ok`、`-WRITE`、`-READ`、`-VALUES`、`-SUBKEYS`、`-DELETE`、`-HIVE`；
   harness 用的是 `HKCU\\Software\\Microsoft\\Internet Explorer\\LowRegistry\\SliverW33*`；
 - Linux 侧这些命令应返回平台不支持的明确错误，可顺手确认一条。
+
+---
+
+## 37. `services`（B 区第 1 条：列表 / info / start / stop）
+
+> 按"一次一条命令"补齐 B 区（`114`/`115`）。本条只验 `services` 及其子命令，其余命令等本条收口后再发。
+
+### 37.1 会话/前置
+
+- Windows 10 VM + Release 植入体；session 或 beacon 均可（beacon 走异步 task）；
+- 非管理员会话即可（`start`/`stop` 需要管理员，非管理员时的**明确拒绝**也算通过）。
+
+### 37.2 技术对比
+
+| 项 | 官方 Go 植入体 | 我方 C 植入体 |
+|---|---|---|
+| 列表 | `Services`：`Details[]`（`Name/DisplayName/Description/Status/StartupType/BinPath/Account`）+ `Error`（字段 2）+ `Response`（字段 9） | 同消息、同字段（`sliver_services_encode` 写字段 1/2/9） |
+| 详情 | `ServiceDetail`：`Detail`（字段 1）+ `Message`（字段 2）+ `Response`（字段 9） | 同 |
+| start/stop | `StartServiceByName` / `StopService`，失败时把 SCM 错误写进响应 | 同（失败文案含服务名与 win32 码） |
+| 平台 | Windows SCM（OpenSCManager/EnumServicesStatusEx/QueryServiceConfig 等） | 同（`src/platform/win32/service.c`）；POSIX 返回"平台不支持" |
+
+### 37.3 带参数的命令
+
+```text
+services
+services info Spooler
+services start Spooler
+services stop Spooler
+```
+（`Spooler` 可换成任意已存在服务；`services` 的客户端子命令只有 `info` / `start` / `stop`。）
+
+### 37.4 期望 vs 实测
+
+| 命令 | 期望 | 实测（请贴输出） |
+|---|---|---|
+| `services` | 非空服务列表；每行有名称/显示名/状态 | |
+| `services info Spooler` | 详情中的 `Name` 与查询名一致；有 Status/StartupType/BinPath | |
+| `services start Spooler` | 成功，或明确权限错误（含服务名） | |
+| `services stop Spooler` | 成功，或明确权限错误（含服务名） | |
+
+### 37.5 错误用例
+
+| 命令 | 期望 | 实测 |
+|---|---|---|
+| `services info NoSuchServiceXYZ` | 明确报错，不返回空列表、不崩溃 | |
+| `services start NoSuchServiceXYZ` | 失败，文案含服务名与 win32 码（如 1060） | |
+| `services stop NoSuchServiceXYZ` | 同上 | |
+
+### 37.6 排障
+
+- 记录每条的命令、task id（beacon）、完整返回文本；
+- 非管理员下 `start/stop` 的拒绝属预期（win32 5），不算缺陷；
+- 若 `services` 列表为空：查 SCM 枚举失败原因（返回文本会带 `SCM enumeration failed`）；
+- 会话回归：`whoami` / `ls` 保持可用。
+
+### 37.7 判定
+
+- 37.4 四条均可解释（成功，或明确拒绝）+ 37.5 三条报错符合 → **`services` PASS**；
+- 任一失败：贴命令与输出，按 `97` 记缺陷，修完只复测该条。
