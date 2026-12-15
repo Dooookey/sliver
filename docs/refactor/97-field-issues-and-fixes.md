@@ -752,3 +752,15 @@ B-MTLS-1 结论：400 MiB 下载仍成功（3 个 task，2.6 MiB/s）→ **mtls 
 | 根因 | 植入体把超限结果替换为错误响应（`Response.Err = "result too large for this transport …"`）；控制台在 **`resolveAsyncDownload` 之前**检查 `Response.Err`，而 beacon 的错误只有等 task 完成后才出现 → 走到 `!download.Exists` 分支 |
 | 修复 | 在 `resolveAsyncDownload` 之后再次检查 `Response.Err`：`sliceTooLarge()` 命中（too large / byte limit / exceeds）且片 >1 MiB → **片减半、同偏移重试**；否则显示真实错误并返回 |
 | 门禁 | 改动层 `client/**`；`go vet` + 客户端构建通过；真机必测 B-HTTP-1、S-HTTP-1（下载+上传）、B-MTLS-1 |
+
+---
+
+## 58. beacon poll 结果上限 1 MiB 过紧（2026-12-15）
+
+| 项 | 内容 |
+|---|---|
+| 症状 | 客户端已把 beacon+http 片限到 1 MiB，仍收到 `result too large for this transport …`；`tasks` 显示 Download `completed`，无进度、无文件 |
+| 根因 | 植入体 poll 传输的 `max_envelope` 设成 **1 MiB**，而 1 MiB 下载片的响应信封 ≈ 1.048 MB（+ 信封开销）→ 刚好越线，被替换成错误响应 |
+| 修复 | 上限提到 **2 MiB**：1 MiB 片可过，>1 MiB 的片仍会被缩成明确错误（由客户端 `#147` 的 `sliceTooLarge` 减半重试） |
+| 门禁 | Windows Release 构建 ✓、POSIX 构建 + `ctest 16/16` ✓、session harness `selftest passed` ✓；真机必测 B-HTTP-1、B-MTLS-1 |
+| 备注 | 该上限是"结果信封"上限，不是片大小；计算时要算入片 + 信封开销 |
