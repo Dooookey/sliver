@@ -837,3 +837,13 @@ Linux 日志只来自 `SLIVER_LOG_FILE` 环境变量或 `--debug-file`（`SLIVER
 | 关键实现 | 新增 `remoteUploadInfo()`（区分"不存在"与"0 字节"，并解析 beacon 的异步 `Ls`）；`UploadInChunks(..., start)` 新增起始偏移；`Overwrite` 改为 `overwrite && offset == 0`（续传时即使带 `-o` 也不覆盖） |
 | 边界 | 远端不存在 → 报错（用户确认）；`-c` 与 `--resume` 同用：从远端 size 起按片大小推进（用户确认） |
 | 门禁 | `go vet ./client/command/filesystem/` ✓、客户端构建 ✓、session harness `selftest passed` ✓；必测 S-HTTP-1（上传 32 MiB 片）、B-HTTP-1（上传）、AUTO-1 |
+
+---
+
+## 64. P1-2 收口（2026-12-15）
+
+`upload --resume` 真机验收通过：`--resume` 能从远端大小继续、上传结果正确。
+
+**优化项（不计缺陷）**：上传过程中 **Ctrl+C 无法中断上传**（下载可以）。原因：`UploadInChunks` 的 ctx 来自
+`signal.NotifyContext`，但每个 `Upload` RPC 仍会在中断前的分片上跑完才检查 `ctx.Err()`，且 gRPC 调用未绑定该 ctx 的取消
+（对 `con.Rpc.Upload` 传的是 `ctx`；中断时若正处在 RPC 内部需等服务端返回）。列为优化项：让上传像下载一样在片间即时响应 Ctrl+C。

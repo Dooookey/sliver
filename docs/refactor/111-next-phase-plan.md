@@ -18,13 +18,14 @@
 | 优先级 | 事项 | 改动层 | 必测基线 | 说明 |
 |---|---|---|---|---|
 | ~~P1-1~~ ✅ | `generate-cpp --debug-file` 接线（`97 #137` 关闭，双平台 Release 验收通过） | 生成器 + `cmake/SliverConfigGen.cmake` + `log.c` | AUTO-1、B-MTLS-1、S-MTLS-1 | Release 下取证用；当前只能靠运行时 `SLIVER_LOG_FILE` |
-| **P1-2**（实现完成，待验收） | 上传 `--resume` | `client/**` | S-HTTP-1、B-HTTP-1、AUTO-1 | 对称于下载：先 `Ls` 取远端大小，从该偏移发 `Append` 片 |
-| **P1-3** | 大传输 `--background`（`107 §4.7`） | `client/**` | S-HTTP-1、B-HTTP-1、B-MTLS-1、AUTO-1 | 命令立即回提示符，后台逐片推进并打印进度；可选 |
+| ~~P1-2~~ ✅ | 上传 `--resume`（真机验收通过；Ctrl+C 不能中断上传列为优化项） | `client/**` | S-HTTP-1、B-HTTP-1、AUTO-1 | 对称于下载：先 `Ls` 取远端大小，从该偏移发 `Append` 片 |
+| **P1-3** | 大传输 `--background`（`107 §4.7`；设计见 `112`） | `client/**` | S-HTTP-1、B-HTTP-1、B-MTLS-1、AUTO-1 | 命令立即回提示符，后台逐片推进并打印进度；可选 |
 | **P2-1** | `socks5` V1 流控 | `implant-cpp/src/modes/socks.c` | SOCKS-1、AUTO-1 | 高吞吐场景才需要 |
 | **P2-2** | DNS 复验（干净环境） | 无（验证） | dns 9–12 | 先能做 `nslookup` 通再谈植入体 |
 | **P2-3** | `registry` 六条等队列命令 | `src/rpc/dispatch.c`、`src/platform/*` | CMD-1 + 全矩阵（共享层） | 沿用"差异报告 → 实现 → 验收单"节奏 |
 | **P3** | harness `-Beacon` 夹具对齐 | `tests/` | AUTO-1 | 夹具与真实服务端流程不一致，降级项 |
 | **P3** | 客户端 `--dry-run` | `client/**` | 无 | 只校验分片计划不发包 |
+| 优化 | 上传 Ctrl+C 即时中断（同下载） | `client/**` | S-HTTP-1、B-HTTP-1 | 见 `97 #64` |
 
 ## 3. 建议顺序与门禁
 
