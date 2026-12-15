@@ -6,19 +6,21 @@
 > 统一前置：Windows 10 VM + Release 植入体（session 或 beacon；标注 session-only 的除外），
 > 除非注明，命令后 `whoami`/`ls` 仍正常（会话回归）。
 
-## 1. services（Windows 专属；6 条：列表 / info / start / stop / rm / start-service-by-name）
+## 1. services（Windows 专属；客户端只有 list / info / start / stop）
+
+> 客户端没有 `services rm` 子命令（`remove-service` 只在 harness 的 RPC 断言里）。`services start` 走
+> `StartServiceByName`。
 
 | # | 命令 | 期望 |
 |---|---|---|
 | 1 | `services` | 列出服务（名称/显示名/状态），非空 |
-| 2 | `services info <已存在服务名>` | 显示该服务详情，名称与查询名一致 |
-| 3 | `services start <一个安全的虚拟服务名或已存在服务>` | 成功或明确权限错误（含服务名） |
-| 4 | `services stop <同上>` | 成功或明确权限错误 |
-| 5 | `services rm <测试服务或不存在服务名>` | 成功或明确"服务不存在/权限不足"（错误里含服务名） |
-| 6 | `services start <不存在服务>` | 失败且文案含服务名与 win32 码（如 1060） |
+| 2 | `services info <已存在服务名>`（如 `Spooler`） | 显示该服务详情，名称与查询名一致 |
+| 3 | `services start <已存在服务名>` | 成功或明确权限错误（含服务名） |
+| 4 | `services stop <已存在服务名>` | 成功或明确权限错误 |
+| 5 | `services start <不存在服务>` | 失败且文案含服务名与 win32 码（如 1060） |
 
-**错误用例**：对不存在服务 `info/stop/rm` 必须报错而不是空列表。
-**判定**：6 条均可解释（成功或明确拒绝）→ PASS。
+**错误用例**：`services info <不存在服务>` 必须报错而不是空列表。
+**判定**：4 条均可解释（成功或明确拒绝）→ PASS。
 
 ## 2. mount
 
@@ -28,11 +30,13 @@
 
 ## 3. memfiles（3 条：list / add / rm）
 
+> 客户端 `memfiles add` **不带参数**：在目标上新建 memfd 并返回描述符；`memfiles rm <fd>` 删除。
+
 | # | 命令 | 期望 |
 |---|---|---|
 | 1 | `memfiles` | 列出当前 memfiles（可为空） |
-| 2 | `memfiles add <本地文件路径> <远端名称>`（参数以 `--help` 为准） | 成功；`memfiles` 中出现该名称 |
-| 3 | `memfiles rm <名称>` | 成功；`memfiles` 中不再出现 |
+| 2 | `memfiles add` | 返回 `New memfile descriptor: <N>`；再 `memfiles` 能看到该 fd |
+| 3 | `memfiles rm <N>` | 成功；`memfiles` 中不再出现该 fd |
 
 **已知限制**：Linux memfd 未实现（记 NOTE，不算失败）。
 
