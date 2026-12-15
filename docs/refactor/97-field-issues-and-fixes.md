@@ -847,3 +847,15 @@ Linux 日志只来自 `SLIVER_LOG_FILE` 环境变量或 `--debug-file`（`SLIVER
 **优化项（不计缺陷）**：上传过程中 **Ctrl+C 无法中断上传**（下载可以）。原因：`UploadInChunks` 的 ctx 来自
 `signal.NotifyContext`，但每个 `Upload` RPC 仍会在中断前的分片上跑完才检查 `ctx.Err()`，且 gRPC 调用未绑定该 ctx 的取消
 （对 `con.Rpc.Upload` 传的是 `ctx`；中断时若正处在 RPC 内部需等服务端返回）。列为优化项：让上传像下载一样在片间即时响应 Ctrl+C。
+
+---
+
+## 65. P1-3 大传输 `--background`（2026-12-15，实现完成待真机验收）
+
+| 项 | 内容 |
+|---|---|
+| 用法 | `download -B big400.bin out.bin` / `upload -B big300.bin re_up300.bin`；`transfers`、`transfers <id>`、`transfers --cancel <id>`、`transfers --clear` |
+| 实现 | 新 `client/console/transfers.go`：进程内传输注册表（ID 自增、带锁；Kind/Target/Remote/Local/Total/Done/State/Err/Start/End），`NewTransfer/SetTotal/Progress/Finish/SetCancel/List/Get/Cancel/HasRunning/Clear`；新 `client/command/filesystem/transfers.go` 注册 `transfers` 命令；`download.go`/`upload.go` 的分片循环加 `bg *console.Transfer` 参数：后台时逐片打印换成注册表更新，完成/失败由 goroutine 打一行 `[+]/[!] Background <kind> #ID complete/failed: …` |
+| 行为约定 | 后台用独立 `context.WithCancel`（前景 Ctrl+C 不影响后台；`transfers --cancel <id>` 取消）；同目标同文件重复启动报错；beacon 仍走 `waitBeaconTask`；`--resume` 的远端大小判断在启动前同步完成 |
+| 不支持 | 目录下载（`--recurse`）与 `-c 0` 单发路径仍走前景（未加后台）；`--background` 对它们无效 |
+| 门禁 | `go vet`（filesystem + console）✓、客户端构建 ✓、session harness `selftest passed` ✓；真机必测：AUTO-1、S-HTTP-1、B-HTTP-1、S-MTLS-1、B-MTLS-1 |

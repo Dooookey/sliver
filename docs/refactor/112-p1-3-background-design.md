@@ -64,3 +64,9 @@ type Transfer struct {
 - 改动层：`client/**`（新注册表 + 两个命令的 flag + 新 `transfers` 命令），**不碰** `src/rpc`/`src/proto`；
 - 必测基线：**AUTO-1**、**S-HTTP-1**（下载 1 MiB/上传 32 MiB）、**B-HTTP-1**（上传 + 下载 1 MiB 片）、**S-MTLS-1**、**B-MTLS-1** 抽查；
 - 回滚：单提交 `git revert`。
+
+## 7. 实现状态（2026-12-15）
+
+已按本设计实现：`client/console/transfers.go`（注册表）、`client/command/filesystem/transfers.go`（命令）、`download.go`/`upload.go` 分片循环接入 `bg *console.Transfer`。
+已确认的实现选择：完成/失败打印一行（带 `#ID`）；`--background` 同时支持 download 与 upload；`transfers` 名称与参数照 §1。
+已知限制：`--recurse` 与 `-c 0` 仍走前景；同目标同文件重复后台启动报错；`transfers` 无实时刷新（重复执行看最新值）。

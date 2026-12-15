@@ -169,6 +169,7 @@ func Commands(con *console.SliverClient) []*cobra.Command {
 		// response can be pulled at all. 0 keeps the original single-shot behaviour.
 		f.Int64P("chunk-size", "c", 190*1024*1024, "split large files into chunks of this many bytes (0 disables)")
 		f.BoolP("resume", "R", false, "resume a previous --chunk-size download from the local file size")
+		f.BoolP("background", "B", false, "run the chunked download in the background (see transfers)")
 		f.Int64P("timeout", "t", flags.DefaultTimeout, "grpc timeout in seconds")
 	})
 	flags.BindFlagCompletions(downloadCmd, func(comp *carapace.ActionMap) {
@@ -198,6 +199,7 @@ func Commands(con *console.SliverClient) []*cobra.Command {
 		// 0 restores the single-shot behaviour.
 		f.Int64P("chunk-size", "c", 32*1024*1024, "split large files into chunks of this many bytes (0 disables)")
 		f.BoolP("resume", "R", false, "resume an interrupted upload from the remote file size")
+		f.BoolP("background", "B", false, "run the chunked upload in the background (see transfers)")
 		f.Int64P("timeout", "t", flags.DefaultTimeout, "grpc timeout in seconds")
 		f.BoolP("overwrite", "o", false, "overwrite file if it exists")
 	})
@@ -349,6 +351,7 @@ func Commands(con *console.SliverClient) []*cobra.Command {
 		cdCmd,
 		downloadCmd,
 		uploadCmd,
+		TransfersCommand(con),
 		memfilesCmd,
 		mountCmd,
 		grepCmd,

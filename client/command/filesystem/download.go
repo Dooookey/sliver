@@ -57,11 +57,29 @@ func DownloadCmd(cmd *cobra.Command, con *console.SliverClient, args []string) {
 	// response cannot exceed the implant's per-response limit, and the console has no Start/Stop
 	// flag of its own, so this loop is what makes >192 MiB files (and resuming them) possible.
 	if !recurse && chunkSize > 0 {
+		dst := filepath.Base(remotePath)
 		if len(args) > 1 {
-			DownloadInChunks(con, cmd, remotePath, args[1], chunkSize, resume)
-		} else {
-			DownloadInChunks(con, cmd, remotePath, filepath.Base(remotePath), chunkSize, resume)
+			dst = args[1]
 		}
+		background, _ := cmd.Flags().GetBool("background")
+		if background {
+			target := ""
+			if session, beacon := con.ActiveTarget.GetInteractive(); session != nil {
+				target = session.Name
+			} else if beacon != nil {
+				target = beacon.Name
+			}
+			if console.HasRunningTransfer("download", target, remotePath) {
+				con.PrintErrorf("Background download already running for %s on %s; use 'transfers' to follow it\n",
+					remotePath, target)
+				return
+			}
+			tr := console.NewTransfer("download", target, remotePath, dst, 0)
+			con.PrintInfof("Background download #%d started (use 'transfers' to follow)\n", tr.Info.ID)
+			go DownloadInChunks(con, cmd, remotePath, dst, chunkSize, resume, tr)
+			return
+		}
+		DownloadInChunks(con, cmd, remotePath, dst, chunkSize, resume, nil)
 		return
 	}
 
@@ -234,10 +252,41 @@ func resolveAsyncDownload(ctx context.Context, con *console.SliverClient, downlo
 // slow inside a VM whose security products inspect every read), and Ctrl+C stops the loop cleanly so
 // --resume can pick it up.
 func DownloadInChunks(con *console.SliverClient, cmd *cobra.Command, remotePath string,
-	dst string, chunkSize int64, resume bool) {
+	dst string, chunkSize int64, resume bool, bg *console.Transfer) {
 
 	const minChunk = 8 * 1024 * 1024
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	// In the background the per-slice lines are replaced by the registry; only the final one-line
+	// completion/failure notice is printed (see transfers).
+	infof := func(format string, a ...interface{}) {
+		if bg == nil {
+			con.PrintInfof(format, a...)
+		}
+	}
+	warnf := func(format string, a ...interface{}) {
+		if bg == nil {
+			con.PrintWarnf(format, a...)
+		}
+	}
+	successf := func(format string, a ...interface{}) {
+		if bg == nil {
+			con.PrintSuccessf(format, a...)
+		}
+	}
+	failf := func(format string, a ...interface{}) {
+		if bg != nil {
+			bg.Finish(fmt.Errorf(format, a...))
+			return
+		}
+		con.PrintErrorf(format, a...)
+	}
+	var ctx context.Context
+	var stop context.CancelFunc
+	if bg != nil {
+		ctx, stop = context.WithCancel(context.Background())
+		bg.SetCancel(stop)
+	} else {
+		ctx, stop = signal.NotifyContext(context.Background(), os.Interrupt)
+	}
 	defer stop()
 
 	var offset int64
@@ -245,7 +294,7 @@ func DownloadInChunks(con *console.SliverClient, cmd *cobra.Command, remotePath 
 		if info, err := os.Stat(dst); err == nil {
 			offset = info.Size()
 			if offset > 0 {
-				con.PrintInfof("Resuming %s at %d bytes\n", dst, offset)
+				infof("Resuming %s at %d bytes\n", dst, offset)
 			}
 		}
 	}
@@ -257,7 +306,7 @@ func DownloadInChunks(con *console.SliverClient, cmd *cobra.Command, remotePath 
 	}
 	out, err := os.OpenFile(dst, openFlags, 0o644)
 	if err != nil {
-		con.PrintErrorf("Failed to open local file %s: %s\n", dst, err)
+		failf("Failed to open local file %s: %s\n", dst, err)
 		return
 	}
 	defer out.Close()
@@ -267,21 +316,27 @@ func DownloadInChunks(con *console.SliverClient, cmd *cobra.Command, remotePath 
 		chunk = defaultChunkForTransport(con, chunkSize)
 	}
 	if capped := maxChunkForTransport(con, chunk); capped != chunk {
-		con.PrintInfof("chunk capped at %d bytes for this transport\n", capped)
+		infof("chunk capped at %d bytes for this transport\n", capped)
 		chunk = capped
 	}
 	total := remoteFileSize(con, cmd, remotePath)
+	if bg != nil {
+		bg.SetTotal(total)
+	}
 	if total > 0 {
-		con.PrintInfof("%s: %d bytes to transfer\n", filepath.Base(remotePath), total)
+		infof("%s: %d bytes to transfer\n", filepath.Base(remotePath), total)
 	}
 	started := time.Now()
 	for {
 		if ctx.Err() != nil {
-			con.PrintWarnf("Interrupted; re-run with --resume to continue from %d bytes\n", offset)
+			warnf("Interrupted; re-run with --resume to continue from %d bytes\n", offset)
 			return
 		}
-		ctrl := make(chan bool)
-		con.SpinUntil(fmt.Sprintf("Downloading %s @ %d", filepath.Base(remotePath), offset), ctrl)
+		var ctrl chan bool
+		if bg == nil {
+			ctrl = make(chan bool)
+			con.SpinUntil(fmt.Sprintf("Downloading %s @ %d", filepath.Base(remotePath), offset), ctrl)
+		}
 		download, err := con.Rpc.Download(ctx, &sliverpb.DownloadReq{
 			Request:          con.ActiveTarget.Request(cmd),
 			Path:             remotePath,
@@ -289,25 +344,27 @@ func DownloadInChunks(con *console.SliverClient, cmd *cobra.Command, remotePath 
 			Stop:             offset + chunk,
 			RestrictedToFile: true,
 		})
-		ctrl <- true
-		<-ctrl
+		if ctrl != nil {
+			ctrl <- true
+			<-ctrl
+		}
 		if err != nil {
 			if ctx.Err() != nil {
-				con.PrintWarnf("Interrupted; re-run with --resume to continue from %d bytes\n", offset)
+				warnf("Interrupted; re-run with --resume to continue from %d bytes\n", offset)
 				return
 			}
 			if status.Code(err) == codes.DeadlineExceeded && chunk > minChunk {
 				chunk /= 2
-				con.PrintWarnf("%d MiB slice exceeded the timeout, retrying at %d MiB\n",
+				warnf("%d MiB slice exceeded the timeout, retrying at %d MiB\n",
 					(chunk*2)/(1024*1024), chunk/(1024*1024))
 				continue
 			}
-			con.PrintErrorf("%s\n", err)
-			con.PrintInfof("Stopped at %d bytes; re-run with --resume to continue\n", offset)
+			failf("%s\n", err)
+			infof("Stopped at %d bytes; re-run with --resume to continue\n", offset)
 			return
 		}
 		if download.Response != nil && download.Response.Err != "" {
-			con.PrintErrorf("%s\n", download.Response.Err)
+			failf("%s\n", download.Response.Err)
 			return
 		}
 		if err := resolveAsyncDownload(ctx, con, download); err != nil {
@@ -315,11 +372,11 @@ func DownloadInChunks(con *console.SliverClient, cmd *cobra.Command, remotePath 
 				/* A hung task blocks the whole beacon queue, so do not leave it behind: shrink the slice
 				 * and ask for the same offset again at a size the transport demonstrably carries. */
 				chunk /= 2
-				con.PrintWarnf("%s; retrying the same offset with %d MiB slices\n", err, chunk/(1024*1024))
+				warnf("%s; retrying the same offset with %d MiB slices\n", err, chunk/(1024*1024))
 				continue
 			}
-			con.PrintErrorf("%s\n", err)
-			con.PrintInfof("Stopped at %d bytes; re-run with --resume to continue\n", offset)
+			failf("%s\n", err)
+			infof("Stopped at %d bytes; re-run with --resume to continue\n", offset)
 			return
 		}
 		/* The beacon check above ran before the async reply was resolved, so an error that only arrived
@@ -328,16 +385,19 @@ func DownloadInChunks(con *console.SliverClient, cmd *cobra.Command, remotePath 
 		if download.Response != nil && download.Response.Err != "" {
 			if sliceTooLarge(download.Response.Err) && chunk > 1024*1024 {
 				chunk /= 2
-				con.PrintWarnf("%s; retrying the same offset with %d MiB slices\n",
+				warnf("%s; retrying the same offset with %d MiB slices\n",
 					download.Response.Err, chunk/(1024*1024))
 				continue
 			}
-			con.PrintErrorf("%s\n", download.Response.Err)
+			failf("%s\n", download.Response.Err)
 			return
 		}
 		if !download.Exists {
 			if offset == 0 {
-				con.PrintErrorf("Remote file %s does not exist\n", remotePath)
+				failf("Remote file %s does not exist\n", remotePath)
+				if bg != nil {
+					return
+				}
 			}
 			break
 		}
@@ -345,7 +405,7 @@ func DownloadInChunks(con *console.SliverClient, cmd *cobra.Command, remotePath 
 		if download.Encoder == "gzip" {
 			decoded, derr := new(encoders.Gzip).Decode(data)
 			if derr != nil {
-				con.PrintErrorf("Failed to decode chunk: %s\n", derr)
+				failf("Failed to decode chunk: %s\n", derr)
 				return
 			}
 			data = decoded
@@ -354,16 +414,19 @@ func DownloadInChunks(con *console.SliverClient, cmd *cobra.Command, remotePath 
 			break
 		}
 		if _, werr := out.Write(data); werr != nil {
-			con.PrintErrorf("Failed to write data %v\n", werr)
+			failf("Failed to write data %v\n", werr)
 			return
 		}
 		offset += int64(len(data))
+		if bg != nil {
+			bg.Progress(offset)
+		}
 		if total > 0 {
 			pct := int(offset * 100 / total)
 			if pct > 100 {
 				pct = 100
 			}
-			con.PrintInfof("[%3d%%] %d/%d bytes  %.1f MiB/s\n", pct, offset, total,
+			infof("[%3d%%] %d/%d bytes  %.1f MiB/s\n", pct, offset, total,
 				float64(offset)/1024/1024/time.Since(started).Seconds())
 		}
 		if int64(len(data)) < chunk {
@@ -371,11 +434,23 @@ func DownloadInChunks(con *console.SliverClient, cmd *cobra.Command, remotePath 
 		}
 	}
 	elapsed := time.Since(started).Seconds()
+	if bg != nil {
+		bg.Progress(offset)
+		bg.Finish(nil)
+		if elapsed > 0 {
+			con.PrintSuccessf("[+] Background download #%d complete: %s -> %s (%d bytes, %.1f MiB/s)\n",
+				bg.Info.ID, remotePath, dst, offset, float64(offset)/1024/1024/elapsed)
+		} else {
+			con.PrintSuccessf("[+] Background download #%d complete: %s -> %s (%d bytes)\n",
+				bg.Info.ID, remotePath, dst, offset)
+		}
+		return
+	}
 	if elapsed > 0 {
-		con.PrintSuccessf("Wrote %d bytes (1 file successfully, 0 files unsuccessfully) to %s (%.1f MiB/s)\n",
+		successf("Wrote %d bytes (1 file successfully, 0 files unsuccessfully) to %s (%.1f MiB/s)\n",
 			offset, dst, float64(offset)/1024/1024/elapsed)
 	} else {
-		con.PrintSuccessf("Wrote %d bytes (1 file successfully, 0 files unsuccessfully) to %s\n", offset, dst)
+		successf("Wrote %d bytes (1 file successfully, 0 files unsuccessfully) to %s\n", offset, dst)
 	}
 }
 
