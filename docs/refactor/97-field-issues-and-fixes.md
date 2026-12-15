@@ -859,3 +859,20 @@ Linux 日志只来自 `SLIVER_LOG_FILE` 环境变量或 `--debug-file`（`SLIVER
 | 行为约定 | 后台用独立 `context.WithCancel`（前景 Ctrl+C 不影响后台；`transfers --cancel <id>` 取消）；同目标同文件重复启动报错；beacon 仍走 `waitBeaconTask`；`--resume` 的远端大小判断在启动前同步完成 |
 | 不支持 | 目录下载（`--recurse`）与 `-c 0` 单发路径仍走前景（未加后台）；`--background` 对它们无效 |
 | 门禁 | `go vet`（filesystem + console）✓、客户端构建 ✓、session harness `selftest passed` ✓；真机必测：AUTO-1、S-HTTP-1、B-HTTP-1、S-MTLS-1、B-MTLS-1 |
+
+---
+
+## 66. P1-3 `--background` 收口（2026-12-15）
+
+真机验收通过：
+- Windows Release session+http：下载 400 MiB 后台完成（14.5 MiB/s），`transfers` 进度从 30%→83%→100%，完成行带 `#1`；上传 300 MiB 后台完成（208.9 MiB/s）；
+- Windows Release beacon+http：后台下载（1 MiB 片，可 `transfers 3/4` 查进度）、`--cancel 3` 生效（状态 cancelled、进度停在 6291456）、`--resume` 续传启动、重复启动被拒、失败用例 `no files match pattern` 记入 `transfers` 的 error；`--clear` 只清已结束记录；
+- Linux Release session+http：下载 400 MiB 后台完成（9.1 MiB/s）、上传 300 MiB 后台完成（54.8 MiB/s）。
+
+**观察项（不计缺陷）**
+
+| 项 | 现象 | 说明 |
+|---|---|---|
+| beacon 前台 Ctrl+C | beacon+http 测 `--resume` 时控制台无法输入 Ctrl+C，点击退出窗口时显示 sliver 客户端命令行 | 疑为 PS 控制台焦点/终端问题；后台传输本就不受前台 Ctrl+C 影响，`transfers --cancel` 可用 |
+| beacon 后台速度显示 | `transfers` 的 SPEED 在 beacon 下显示 `0.0 MiB/s`（1 MiB/10 s ≈ 0.1 MiB/s） | 速度按"总耗时"算，beacon 片间隔长；可改为滚动窗口 |
+| 取任务内容超时 | beacon 后台传输中出现一次 `[!] Could not get beacon task content: DeadlineExceeded` | 控制台取 task 内容的 RPC 超时（大传输/多任务时）；不影响传输本身 |

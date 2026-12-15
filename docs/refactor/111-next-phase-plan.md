@@ -19,7 +19,7 @@
 |---|---|---|---|---|
 | ~~P1-1~~ ✅ | `generate-cpp --debug-file` 接线（`97 #137` 关闭，双平台 Release 验收通过） | 生成器 + `cmake/SliverConfigGen.cmake` + `log.c` | AUTO-1、B-MTLS-1、S-MTLS-1 | Release 下取证用；当前只能靠运行时 `SLIVER_LOG_FILE` |
 | ~~P1-2~~ ✅ | 上传 `--resume`（真机验收通过；Ctrl+C 不能中断上传列为优化项） | `client/**` | S-HTTP-1、B-HTTP-1、AUTO-1 | 对称于下载：先 `Ls` 取远端大小，从该偏移发 `Append` 片 |
-| **P1-3**（实现完成，待验收） | 大传输 `--background`（`107 §4.7`；设计见 `112`，实现记录见 `97 #65`） | `client/**` | S-HTTP-1、B-HTTP-1、B-MTLS-1、AUTO-1 | 命令立即回提示符，后台逐片推进并打印进度；可选 |
+| ~~P1-3~~ ✅ | 大传输 `--background` + `transfers`（双平台真机验收通过，见 `97 #66`） | `client/**` | S-HTTP-1、B-HTTP-1、B-MTLS-1、AUTO-1 | 命令立即回提示符，后台逐片推进并打印进度；可选 |
 | **P2-1** | `socks5` V1 流控 | `implant-cpp/src/modes/socks.c` | SOCKS-1、AUTO-1 | 高吞吐场景才需要 |
 | **P2-2** | DNS 复验（干净环境） | 无（验证） | dns 9–12 | 先能做 `nslookup` 通再谈植入体 |
 | **P2-3** | `registry` 六条等队列命令 | `src/rpc/dispatch.c`、`src/platform/*` | CMD-1 + 全矩阵（共享层） | 沿用"差异报告 → 实现 → 验收单"节奏 |
@@ -34,5 +34,7 @@
 2. **P1-2 上传 `--resume`**：纯客户端，与下载对称，风险低。
 3. **P1-3 `--background`**：改善体验；可先做 `download --background` 一个方向。
 4. 之后进 P2（socks5 V1、DNS 复验、registry）。
+
+**P1 阶段完成**（P1-1/P1-2/P1-3 均已验收）；下一步从 P2 开始，建议顺序：P2-1 `socks5` V1 流控 → P2-3 `registry` 六条 → P2-2 DNS 复验（需干净环境）。
 
 每个事项开工前先按 `110 §2` 写 G0 声明（改动层 / 必测基线 / 回滚），完成后填验收记录。
