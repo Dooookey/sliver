@@ -16,10 +16,13 @@ import (
 // stable: they are part of the generator<->template contract, exactly like the
 // Go text/template placeholders were.
 type buildConfig struct {
-	Name              string `json:"name"`
-	BuildID           string `json:"build_id"`
-	Strategy          string `json:"strategy"`
-	Beacon            bool   `json:"beacon"`
+	Name     string `json:"name"`
+	BuildID  string `json:"build_id"`
+	Strategy string `json:"strategy"`
+	Beacon   bool   `json:"beacon"`
+	/* The --debug-file path: SliverConfigGen turns it into SLIVER_LOG_FILE_DEFAULT so a release build can
+	 * start writing its log without the operator setting SLIVER_LOG_FILE. */
+	DebugFile         string `json:"debug_file"`
 	ReconnectInterval int64  `json:"reconnect_interval_ns"`
 	BeaconInterval    int64  `json:"beacon_interval_ns"`
 	BeaconJitter      int64  `json:"beacon_jitter_ns"`
@@ -122,6 +125,7 @@ func WriteConfigJSON(path, name string, build *clientpb.ImplantBuild, config *cl
 		BuildID:           firstNonEmpty(config.ID, build.ID, name),
 		Strategy:          config.ConnectionStrategy,
 		Beacon:            config.IsBeacon,
+		DebugFile:         config.DebugFile,
 		ReconnectInterval: config.ReconnectInterval,
 		BeaconInterval:    config.BeaconInterval,
 		BeaconJitter:      config.BeaconJitter,
