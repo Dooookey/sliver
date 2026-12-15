@@ -1767,3 +1767,64 @@ mount
 - `ping` 正常（会话未受影响）。
 
 **结论**：Windows `mount` PASS；POSIX `mount` 待实现（见 `97 #69`）。
+
+### 38.9 Linux 二次验收（2026-12-15，PASS，修复 `97 #69` 后）
+
+- 重新生成 Linux 植入体（含 `src/platform/posix/unsupported.c` 去掉 `SLIVER_MSG_MOUNT_REQ` 门禁的修复）后：
+  `mount` 列出 25 条（`/dev/sda1 -> /` 78.28 GB、`/dev` 916.04 MB、`/run` 196.45 MB 等），
+  `Mount Point` / `File System` 非空，`Total Space > 0` 的条目有合理值；
+- 其余条目（sysfs/proc 等伪文件系统）Total 为 0 B 属正常；
+- 会话未掉线。
+
+---
+
+## 39. `memfiles`（B 区第 3 条）
+
+### 39.1 会话/前置
+
+- Windows 或 Linux Release 植入体（session 或 beacon）；
+- 无参数要求。
+
+### 39.2 技术对比
+
+| 项 | 官方 Go 植入体 | 我方 C 植入体 |
+|---|---|---|
+| 列表 `MemfilesList` | 返回 memfiles 列表 | **未实现**：返回 `Response.Err = "memfiles are not supported on this build (the reference implements them with memfd on Linux)"` |
+| `MemfilesAdd` | 创建 memfd / section，返回 `Fd`（字段 1） | 同上（拒绝） |
+| `MemfilesRm` | 按 `Fd` 删除 | 同上（拒绝） |
+| 对照 | 参考实现用 Linux `memfd_create` | `src/rpc/exec_rpc.c` 的 `handle_memfiles_unsupported`（三个消息同一文案） |
+
+> **结论先行**：当前 C 植入体对 memfiles 是"**明确拒绝**"（不是静默空列表）。本条验收的是"拒绝路径正确、不崩溃"；
+> 若要对齐官方功能需另立实现任务（Windows `NtCreateSection`/`CreateFileMapping`，Linux `memfd_create`），记为后续缺口。
+
+### 39.3 带参数的命令
+
+```text
+memfiles
+memfiles add
+memfiles rm 0
+```
+
+### 39.4 期望 vs 实测
+
+| 命令 | 期望 | 实测（请贴输出） |
+|---|---|---|
+| `memfiles` | 明确报错，文案含 `memfiles are not supported on this build` | |
+| `memfiles add` | 同上（同一文案），不崩溃 | |
+| `memfiles rm 0` | 同上（同一文案），不崩溃 | |
+| 会话回归 | 命令后 `whoami`/`ping` 正常 | |
+
+### 39.5 错误用例
+
+- 本命令只有拒绝路径；若出现**空列表且无错误**，则视为缺陷（静默成功）；
+- 任何崩溃/会话掉线视为缺陷。
+
+### 39.6 排障
+
+- 记录三条命令各自的完整返回文本（beacon 记 task id）；
+- 若文案不一致（例如缺 `memfiles` 字样），贴输出。
+
+### 39.7 判定
+
+- 39.4 四条满足 → **`memfiles` PASS（拒绝路径）**；同时记为"功能未实现（与官方差异）"。
+- 若要功能实现：另开任务，按新实现走 G0（改动层 `src/rpc` + `src/platform/{win32,posix}` -> 全矩阵 + 双平台真机验收）。

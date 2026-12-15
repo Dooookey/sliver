@@ -897,7 +897,7 @@ Windows Release session+http 通过（`104 §37.8`）：列表非空；`info Spo
 
 ---
 
-## 69. `mount` 在 POSIX 未实现（2026-12-15，缺陷）
+## 69. `mount` 在 POSIX 被“不支持的平台”门禁误拦（2026-12-15，已修）
 
 | 项 | 内容 |
 |---|---|
@@ -906,3 +906,6 @@ Windows Release session+http 通过（`104 §37.8`）：列表非空；`info Spo
 | 现状（已修） | POSIX **已有** `sliver_fs_mounts`（`src/platform/posix/fs.c:385`，解析 `/proc/mounts` + `statvfs`），但 `src/platform/posix/unsupported.c` 的 `g_windows_only[]` 把 `SLIVER_MSG_MOUNT_REQ` 列为 Windows-only，dispatch 在调用 handler 之前就返回 `mount: unsupported on this platform` → 已删掉该条目（一行） |
 | 修复方向 | 在 `src/platform/posix/` 实现 `sliver_fs_mounts`：解析 `/proc/mounts`，每行取 device/mountpoint/fstype，`statfs` 取 Used/Free/Total（`VolumeName=device`、`MountPoint`、`FileSystem=fstype`、`Label` 可留空），失败返回负值由 handler 报 `mount: enumeration failed` |
 | 门禁 | 改动层 `src/platform/posix/unsupported.c`（POSIX-only）→ WSL `-Werror` 构建 ✓、`ctest 16/16` ✓、Windows 构建 ✓；**需重新生成 Linux 植入体**复测 `mount` |
+
+
+**收口（2026-12-15）**：Linux 二次验收通过（`104 §38.9`）：`mount` 列出 25 条、字段齐全。`mount`（Windows+Linux）PASS。

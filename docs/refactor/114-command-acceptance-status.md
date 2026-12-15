@@ -30,7 +30,7 @@
 `MEMFILES-LIST/ADD/RM`、`REG`、`REGISTRY-*`（已验收）。
 
 > **更新（2026-12-15）**：`services` 已按 `104 §37` 在 Windows Release session+http 验收通过（见 `97 #68`）；
-> 其余仍在 B 区、待逐条验收：`mount`（Windows PASS，POSIX 缺口，`97 #69`）、`memfiles`、`procdump`、`spawndll`、`sideload`、
+> 其余仍在 B 区、待逐条验收：`mount`（Windows+Linux PASS，`104 §38.9`）、`memfiles`、`procdump`、`spawndll`、`sideload`、
 > `execute-assembly`、`migrate`、`terminate`、`children`、`tasks`、`extensions`、`ssh`、`runas`、`portfwd`、`grep`。
 >
 > 其中部分（如 SERVICES 6 条、MOUNT、IFCONFIG、PROCDUMP、SIDELOAD、EXECASSEMBLY、MIGRATE、EXTENSIONS、SSH、RUNAS…）
