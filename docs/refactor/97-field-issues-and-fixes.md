@@ -814,6 +814,6 @@ B-MTLS-1 结论：400 MiB 下载仍成功（3 个 task，2.6 MiB/s）→ **mtls 
 |---|---|
 | `#137` | **关闭**。Release + `--debug-file <path>` 现在会自动写该文件（INFO 级别，控制台仍静默）；`--debug --debug-file` 为 DEBUG 级别 + 控制台 |
 | 修复链 | ① `server/cppbuild/config.go` 把 `ImplantConfig.DebugFile` 进配置 JSON（`debug_file`）；② `SliverConfigGen.cmake` 生成 `SLIVER_LOG_FILE_DEFAULT`（反斜杠转义）与 `SLIVER_LOG_FILE_PRESENT`；③ `log.c` 环境变量未设时用默认路径；④ `main.c` 的 Windows `%TEMP%` 兜底改为仅在**没有**其它日志路径时生效（此前会覆盖 `--debug-file`，表现为文件 0 字节）；⑤ `log.h`/`main.c`：`SLIVER_LOG_FILE_PRESENT` 让 Release 也编译进 INFO 日志并通过 `#elif` 初始化（此前 Release 下 LOG_* 全是 no-op，不写文件） |
-| 优先级 | `SLIVER_LOG_FILE` 环境变量 > `--debug-file` > Windows `%TEMP%\sliver-implant.log` 兜底 > 无日志 |
+| 优先级 | `SLIVER_LOG_FILE` 环境变量 > `--debug-file` > Windows `%TEMP%\sliver-implant.log` 兜底（**仅 `_WIN32` 编译；POSIX 无此兜底**） > 无日志。即 Linux 只有前两级：环境变量或 `--debug-file`；debug 构建不带路径时也不写文件 |
 | 验收 | Windows Release：`imp.log` 88 B 并随连接写入；Linux Release：`imp.log` 87 B；两者 `upload 300 MiB` / `download 400 MiB` 正常（session+http 回归） |
 | 说明 | 生成日志仍显示 `Release (runtime log OFF)` = 控制台/调试日志关闭；显式 `--debug-file` 单独启用文件日志 |
