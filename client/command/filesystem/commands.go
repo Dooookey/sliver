@@ -197,6 +197,7 @@ func Commands(con *console.SliverClient) []*cobra.Command {
 		// 32 MiB keeps the target's inflate buffer small (a 190 MiB slice broke a session);
 		// 0 restores the single-shot behaviour.
 		f.Int64P("chunk-size", "c", 32*1024*1024, "split large files into chunks of this many bytes (0 disables)")
+		f.BoolP("resume", "R", false, "resume an interrupted upload from the remote file size")
 		f.Int64P("timeout", "t", flags.DefaultTimeout, "grpc timeout in seconds")
 		f.BoolP("overwrite", "o", false, "overwrite file if it exists")
 	})

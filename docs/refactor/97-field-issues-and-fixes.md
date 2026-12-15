@@ -817,3 +817,23 @@ B-MTLS-1 结论：400 MiB 下载仍成功（3 个 task，2.6 MiB/s）→ **mtls 
 | 优先级 | `SLIVER_LOG_FILE` 环境变量 > `--debug-file` > Windows `%TEMP%\sliver-implant.log` 兜底（**仅 `_WIN32` 编译；POSIX 无此兜底**） > 无日志。即 Linux 只有前两级：环境变量或 `--debug-file`；debug 构建不带路径时也不写文件 |
 | 验收 | Windows Release：`imp.log` 88 B 并随连接写入；Linux Release：`imp.log` 87 B；两者 `upload 300 MiB` / `download 400 MiB` 正常（session+http 回归） |
 | 说明 | 生成日志仍显示 `Release (runtime log OFF)` = 控制台/调试日志关闭；显式 `--debug-file` 单独启用文件日志 |
+
+---
+
+## 62. 决定：POSIX 不加日志兜底路径（2026-12-15）
+
+Windows 的 `%TEMP%\sliver-implant.log` 兜底仅 `_WIN32` 编译；Linux 无此目录，也**不新增** `/tmp` 兜底。
+Linux 日志只来自 `SLIVER_LOG_FILE` 环境变量或 `--debug-file`（`SLIVER_LOG_FILE_DEFAULT`）；两者都没有时不写文件。
+理由：`--debug-file` 已覆盖 Release 取证诉求，新增 `/tmp` 兜底会引入遗留文件且需多平台重测。
+
+---
+
+## 63. P1-2 上传 `--resume`（2026-12-15，实现完成待真机验收）
+
+| 项 | 内容 |
+|---|---|
+| 参数 | `upload` 新增 `-R/--resume`（与下载的 `-R` 一致） |
+| 流程 | `--resume` 时先用 `Ls` 取远端父目录（beacon 走 task 等待）判断存在与大小：不存在 → **报错**；远端 >= 本地 → 提示无需上传；否则从远端 size 起按片上传，首片 `Append=true, Overwrite=false` |
+| 关键实现 | 新增 `remoteUploadInfo()`（区分"不存在"与"0 字节"，并解析 beacon 的异步 `Ls`）；`UploadInChunks(..., start)` 新增起始偏移；`Overwrite` 改为 `overwrite && offset == 0`（续传时即使带 `-o` 也不覆盖） |
+| 边界 | 远端不存在 → 报错（用户确认）；`-c` 与 `--resume` 同用：从远端 size 起按片大小推进（用户确认） |
+| 门禁 | `go vet ./client/command/filesystem/` ✓、客户端构建 ✓、session harness `selftest passed` ✓；必测 S-HTTP-1（上传 32 MiB 片）、B-HTTP-1（上传）、AUTO-1 |

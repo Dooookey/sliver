@@ -267,12 +267,57 @@ func tarDirectory(sourcePath string, pathAsSpecified string, sourceFilter string
 
 // UploadCmd - Upload a file to the remote system
 
+// remoteUploadInfo reports whether remotePath exists on the target and its size. Unlike remoteFileSize it
+// distinguishes "missing" from "size 0" and resolves the asynchronous Ls of a beacon.
+func remoteUploadInfo(con *console.SliverClient, cmd *cobra.Command, remotePath string) (bool, int64, error) {
+	sep := strings.LastIndexAny(remotePath, "/\\")
+	var dir, base string
+	switch {
+	case sep > 0:
+		dir, base = remotePath[:sep], remotePath[sep+1:]
+	case len(remotePath) > 1 && remotePath[1] == ':':
+		dir, base = remotePath[:2]+"\\", remotePath[2:]
+	default:
+		dir, base = ".", remotePath
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ls, err := con.Rpc.Ls(ctx, &sliverpb.LsReq{Request: con.ActiveTarget.Request(cmd), Path: dir})
+	if err != nil {
+		return false, 0, err
+	}
+	if ls == nil {
+		return false, 0, fmt.Errorf("ls returned no response")
+	}
+	if ls.Response != nil && ls.Response.Err != "" {
+		return false, 0, fmt.Errorf("%s", ls.Response.Err)
+	}
+	if ls.Response != nil && ls.Response.Async {
+		con.PrintInfof("Waiting for beacon task %s (next check-in)\n", ls.Response.TaskID)
+		task, ok := waitBeaconTask(ctx, con, ls.Response.TaskID, 10*time.Minute)
+		if !ok {
+			return false, 0, fmt.Errorf("beacon task %s did not complete in time", ls.Response.TaskID)
+		}
+		var done sliverpb.Ls
+		if err := proto.Unmarshal(task.Response, &done); err != nil {
+			return false, 0, err
+		}
+		ls = &done
+	}
+	for _, fi := range ls.Files {
+		if strings.EqualFold(filepath.Base(fi.Name), base) {
+			return true, fi.Size, nil
+		}
+	}
+	return false, 0, nil
+}
+
 // UploadInChunks streams localPath to the target in chunkSize slices. Slice 0 carries Overwrite so
 // the file starts empty; every later slice carries Append, which the implant honours by opening the
 // destination for append instead of refusing "already exists". That keeps the transfer one RPC per
 // slice with no server change.
 func UploadInChunks(con *console.SliverClient, cmd *cobra.Command, localPath, remotePath string,
-	chunkSize int64, overwrite bool) {
+	chunkSize int64, overwrite bool, start int64) {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -308,9 +353,16 @@ func UploadInChunks(con *console.SliverClient, cmd *cobra.Command, localPath, re
 	if t := transportOf(con); strings.Contains(t, "http") && chunkSize > 32*1024*1024 {
 		chunkSize = 32 * 1024 * 1024
 	}
+	if start < 0 || start >= total {
+		con.PrintErrorf("Nothing to upload: remote is at %d of %d bytes\n", start, total)
+		return
+	}
+	if start > 0 {
+		con.PrintInfof("Resuming %s at %d bytes\n", remotePath, start)
+	}
 	buf := make([]byte, chunkSize)
 	started := time.Now()
-	var offset int64
+	offset := start
 	for offset < total {
 		if ctx.Err() != nil {
 			con.PrintWarnf("Interrupted at %d bytes\n", offset)
@@ -331,13 +383,14 @@ func UploadInChunks(con *console.SliverClient, cmd *cobra.Command, localPath, re
 		ctrl := make(chan bool)
 		con.SpinUntil(fmt.Sprintf("Uploading %s @ %d", base, offset), ctrl)
 		req := &sliverpb.UploadReq{
-			Request:   con.ActiveTarget.Request(cmd),
-			Path:      remotePath,
-			Data:      encoded,
-			Encoder:   "gzip",
-			IsIOC:     false,
-			FileName:  base,
-			Overwrite: overwrite || offset == 0,
+			Request:  con.ActiveTarget.Request(cmd),
+			Path:     remotePath,
+			Data:     encoded,
+			Encoder:  "gzip",
+			IsIOC:    false,
+			FileName: base,
+			// A resumed transfer starts at offset > 0: append, never overwrite (even when -o was given).
+			Overwrite: overwrite && offset == 0,
 			Append:    offset > 0,
 		}
 		up, uerr := con.Rpc.Upload(ctx, req)
@@ -380,8 +433,8 @@ func UploadInChunks(con *console.SliverClient, cmd *cobra.Command, localPath, re
 			float64(offset)/1024/1024/time.Since(started).Seconds())
 	}
 	elapsed := time.Since(started).Seconds()
-	con.PrintSuccessf("Uploaded %d bytes to %s (%.1f MiB/s)\n", offset, remotePath,
-		float64(offset)/1024/1024/elapsed)
+	con.PrintSuccessf("Uploaded %d bytes to %s (%.1f MiB/s)\n", offset-start, remotePath,
+		float64(offset-start)/1024/1024/elapsed)
 }
 
 func UploadCmd(cmd *cobra.Command, con *console.SliverClient, args []string) {
@@ -407,10 +460,34 @@ func UploadCmd(cmd *cobra.Command, con *console.SliverClient, args []string) {
 	// Chunked path: a big local file does not fit in one UploadReq. The implant appends when the
 	// request carries Append, so the console sends MIME-sized slices and keeps only Overwrite on the
 	// first one. -c 0 restores the single-shot behaviour.
+	resume, _ := cmd.Flags().GetBool("resume")
 	if chunkSize, _ := cmd.Flags().GetInt64("chunk-size"); chunkSize > 0 {
-		if info, statErr := os.Stat(localPath); statErr == nil && info.Mode().IsRegular() && info.Size() > chunkSize {
+		info, statErr := os.Stat(localPath)
+		if resume && statErr == nil && info.Mode().IsRegular() {
+			if remotePath == "" {
+				remotePath = filepath.Base(localPath)
+			}
+			exists, rsize, rerr := remoteUploadInfo(con, cmd, remotePath)
+			if rerr != nil {
+				con.PrintErrorf("Failed to stat remote %s: %s\n", remotePath, rerr)
+				return
+			}
+			if !exists {
+				con.PrintErrorf("Remote file %s does not exist; nothing to resume\n", remotePath)
+				return
+			}
+			if rsize >= info.Size() {
+				con.PrintInfof("Remote %s already has %d of %d bytes; nothing to upload\n",
+					remotePath, rsize, info.Size())
+				return
+			}
 			overwrite, _ := cmd.Flags().GetBool("overwrite")
-			UploadInChunks(con, cmd, localPath, remotePath, chunkSize, overwrite)
+			UploadInChunks(con, cmd, localPath, remotePath, chunkSize, overwrite, rsize)
+			return
+		}
+		if statErr == nil && info.Mode().IsRegular() && info.Size() > chunkSize {
+			overwrite, _ := cmd.Flags().GetBool("overwrite")
+			UploadInChunks(con, cmd, localPath, remotePath, chunkSize, overwrite, 0)
 			return
 		}
 	}

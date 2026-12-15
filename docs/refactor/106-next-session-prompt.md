@@ -18,7 +18,7 @@
   - beacon+mtls（13–16）**PASS**（190 MiB 片）；beacon+http(s)（17–20）**PASS**（1 MiB 片、400 task、`--resume` 可续）；
   - session+dns（9–12）**N/A**：服务端监听器不响应（`nslookup` 超时、官方 Go 植入体同样失败）。
 - 已验收命令：30 条（见 `104` / `110` 的 CMD-1 基线）。
-- 下一阶段规划：**`111-next-phase-plan.md`**。P1-1（`--debug-file` 接线）**已完成并双平台 Release 验收通过**（见 `97 #61`）；下一步是 **P1-2 上传 `--resume`**。
+- 下一阶段规划：**`111-next-phase-plan.md`**。P1-1（`--debug-file` 接线）**已完成并双平台 Release 验收通过**（见 `97 #61`）；P1-2（上传 `--resume`）**已实现待验收**（见 `97 #63`），下一步验收后进入 P1-3 `--background`。
 
 ## 工作方式（重要，务必遵守）
 1. **先读 `110-change-gate.md`**：改动前写 G0 声明（改动层 / 必测基线 ID / 回滚），按影响矩阵决定重测范围；
