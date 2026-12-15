@@ -764,3 +764,30 @@ B-MTLS-1 结论：400 MiB 下载仍成功（3 个 task，2.6 MiB/s）→ **mtls 
 | 修复 | 上限提到 **2 MiB**：1 MiB 片可过，>1 MiB 的片仍会被缩成明确错误（由客户端 `#147` 的 `sliceTooLarge` 减半重试） |
 | 门禁 | Windows Release 构建 ✓、POSIX 构建 + `ctest 16/16` ✓、session harness `selftest passed` ✓；真机必测 B-HTTP-1、B-MTLS-1 |
 | 备注 | 该上限是"结果信封"上限，不是片大小；计算时要算入片 + 信封开销 |
+
+---
+
+## 59. 2026-12-15 回归结果与剩余问题
+
+**通过**
+
+| 基线 | 平台 | 结果 |
+|---|---|---|
+| S-HTTP-1 | Windows | 下载 400 MiB（1 MiB 片，续传，10.1 MiB/s）+ 上传 300 MiB（32 MiB 片，96.1 MiB/s）✅ |
+| S-HTTP-1 | Linux | 下载 400 MiB（1 MiB 片，8.5 MiB/s）+ 上传 300 MiB（56.9 MiB/s）✅ |
+| B-MTLS-1 | Windows / Linux | 400 MiB 下载（3 个 task）+ 300 MiB 上传（10 个 task）✅ |
+
+**B-HTTP-1（beacon + http）仍不完全通过**
+
+| 项 | 结果 |
+|---|---|
+| 上传 300 MiB | ✅ 10 个 task，1.4 MiB/s（Windows / Linux） |
+| 下载 400 MiB（1 MiB 片） | ⚠️ 能推进但会**间歇性**出现 `beacon slice timed out: task …`：Windows 到 130 MB（124 片）、Linux 到 4–8 MB 时触发 |
+| 关键事实 | 超时后该 task **紧接着显示 completed**（`[+] … completed task 40af113d`）→ 任务并未丢失，只是**比控制台等待上限（10 分钟）晚完成** |
+| 另见 | 大传输后 `whoami` 出现 `Could not get beacon task content: DeadlineExceeded`（取内容 60 s 默认 RPC 超时） |
+
+**下一步（先诊断，不盲改）**
+
+1. 查明为何个别 1 MiB 片会拖到 10 分钟以上：怀疑点是控制台 `waitBeaconTask` 超时与 beacon 串行 check-in 的叠加（超时后任务其实完成了）；
+2. 方向：等待超时后**先查 task 状态再决定**（已 completed 就直接取内容续跑），而不是直接判失败；
+3. 传输后取 task 内容的 60 s RPC 超时也需要复核（大响应对应时间）。
