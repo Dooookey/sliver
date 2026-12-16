@@ -2503,3 +2503,8 @@ sideload -p /bin/bash D:/GOPATH/src/C2/sliver/sl.so hello world
 ### 48.4 判定
 - Windows 标记文件产生 + 返回成功 + 会话稳定；Linux 返回 `sideload ok hello world`；错误用例明确报错 → **sideload 双平台 PASS**。
 - 若有差异，把完整输出、`ps`/文件检查结果发我。
+
+### 48.5 首轮验收（2026-12-16）
+
+- **Linux：PASS**。`sideload -p /bin/bash D:/GOPATH/src/C2/sliver/sl.so hello world` → 输出 `sideload ok hello world`（LD_PRELOAD memfd + LD_PARAMS 生效，宿主被 `_exit(0)` 结束，Result 正常回传）。
+- **Windows：未通过**。`sideload -p notepad.exe D:/.../sl_marker.dll` 返回空 Output，桌面无 `sl_ok.txt`。已加 `sideload:` LOG_DEBUG 诊断（`97 #88`），待 `--debug` 构建日志定位。

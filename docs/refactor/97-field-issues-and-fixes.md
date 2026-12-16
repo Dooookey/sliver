@@ -1116,3 +1116,15 @@ Windows（00e09121，id 1，2222→Kali:22）与 Linux（878ec6c6，id 3，2224�
 | harness | `SIDELOAD-REMOTE` 改为验证"宿主无法启动时明确报错 `sideload: cannot start the host process`"（不再期待旧拒绝）；空请求仍答 `Data is required` |
 | 门禁 | Windows 构建 ✓；WSL `-Werror` + `ctest 16/16` ✓；session harness ✓（本轮 9448 端口被 DSH GUI 占用，用 `-Port 19448` 跑通） |
 | 待验收 | 见 `104 §48`：Windows（DLL/EXE 经 Donut 注入 notepad 等宿主，产出标记文件）与 Linux（.so 经 LD_PRELOAD 注入宿主，stdout 经 LD_PARAMS 验证） |
+
+---
+
+## 88. Windows `sideload` 静默成功但无输出/无标记文件（2026-12-16，未通，待诊断日志）
+
+| 项 | 内容 |
+|---|---|
+| 现象 | Windows Release session+mtls（227c9e90）：`sideload -p notepad.exe D:/GOPATH/src/C2/sliver/sl_marker.dll` → `[*] Output:` 为空，桌面没有 `sl_ok.txt`；会话正常。Linux（同提交）`sideload -p /bin/bash D:/.../sl.so hello world` → `sideload ok hello world` **PASS** |
+| 可能方向 | 宿主已启动且线程已创建但 Donut shellcode 未执行 DllMain（宿主主线程保持挂起、参数为 NULL、payload 是否为 Donut 转换后的 shellcode、DLL 自身是否为 x64 且含 DllMain）；或线程立即异常退出被我们当作成功等待结束 |
+| 已加诊断 | `src/platform/win32/sideload.c`：`LOG_DEBUG` 记录 CreateRemoteThread 的 tid/remote/arg/kill、线程退出码（`GetExitCodeThread`）与 captured 字节数；`OpenProcess`/`WriteProcessMemory`/`CreateRemoteThread` 失败时 `LOG_WARN` 打 Win32 码（`@a089c89`） |
+| 下一步 | 用 `--debug --debug-file C:/Users/Dokey/Desktop/sl.log` 生成 Windows 植入体复测同一条命令，把日志里 `sideload:` 行发我（重点 remote thread exit code） |
+| 备注 | 另请确认 `sl_marker.dll` 是 x64 且 DllMain 里写的路径为 `C:\Users\Dokey\Desktop\sl_ok.txt` |
