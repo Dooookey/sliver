@@ -2279,6 +2279,32 @@ runas -u <user> -P 错误的密码 -d <domain> -p notepad
 
 ---
 
+
+### 46.8 更正与说明（2026-12-16，来自首轮实测）
+
+**`-i` 是控制台机器（controller，即运行 sliver-server/控制台的那台）上的路径，不是目标机路径。**
+`client/command/exec/ssh.go` 用 `os.ReadFile(privateKeyPath)` 在控制台侧读文件，把字节作为 `SSHCommandReq.PrivKey(6)` 发给植入体；
+植入体把 key 写到目标机临时文件后调用 `ssh`，用完删除。因此此前 `-i C:/Users/Dokey/.ssh/id_ed25519` / `-i /home/kali/.ssh/...`
+报 `open ...: The system cannot find the path specified` 是**控制台机器上没有这个路径**，不是植入体缺陷。
+
+植入体构造的命令行（`dispatch.c: handle_ssh_command`）：
+
+```
+ssh -o StrictHostKeyChecking=no -o BatchMode=yes -p <port> [-i <tmpkey>] <user>@<host> <command>
+```
+- `BatchMode=yes` → 不会交互等待；`StrictHostKeyChecking=no` → 不需要 known_hosts；
+- 带 `-P` 但没带 `-i` → 直接拒绝：`ssh: password authentication needs sshpass, which this implant does not bundle; use PrivKey instead`；
+- 未给 key 也未给 password → 交给 ssh 以 BatchMode 认证，会快速失败；
+- 成功时返回远程命令的 stdout（退出码非 0 时见错误字段）。
+
+**最简验收（Windows 目标 → Kali sshd）**：把私钥放在**控制台机器**可读路径（例如 `D:/GOPATH/src/C2/sliver/id_ed25519`，
+即此前 download 的落点），然后：
+
+```text
+ssh -l kali -p 22 -i D:/GOPATH/src/C2/sliver/id_ed25519 192.168.109.142 "id"
+```
+期望直接输出 `uid=1000(kali) gid=1000(kali) ...`；不再报 open 错误。
+
 ## 46. `ssh`（B 区第 10 条）
 
 ### 46.1 会话/前置
