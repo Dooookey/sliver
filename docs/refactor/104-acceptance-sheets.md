@@ -2215,6 +2215,20 @@ procdump -n notepad -s C:/Users/Dokey/Desktop/test2.dmp
 
 ---
 
+
+### 45.8 验收结果（2026-12-16，Windows session+mtls，PASS）
+
+| # | 实测 |
+|---|---|
+| 1 | `runas -u slivertest -P P@ssw0rd! -p notepad -a ""` → `[*] Successfully ran notepad on COMPETITIVE_PLOWMAN`（**立即返回、会话未掉**） |
+| 2 | `ps -f` 显示 `6488 5344 DESKTOP-MD1B0D6\slivertest x64 notepad.exe`（owner 为新用户） |
+| 3 | 错误密码 `-P P@ssw0rd!123` → `FailedPrecondition desc = runas: could not start 'notepad' as 'slivertest'`（明确失败，会话未掉） |
+| 4 | 不存在用户 `-u nosuchuser_xyz` → 同上文案（明确失败） |
+| 5 | `runas -p notepad`（无用户名）→ 客户端侧 `Please specify a username` |
+| 6 | `terminate 6488` 可正常清理；会话持续可用 |
+
+**结论：`runas` PASS。** 记录：失败文案 `runas: could not start '<prog>' as '<user>'` **不带 win32 码**（与官方 `ps.Kill` 错误文本的差异，同 `terminate`）。
+
 ## 45. `runas`（B 区第 9 条，Windows 专属）
 
 ### 45.1 会话/前置
@@ -2262,3 +2276,56 @@ runas -u <user> -P 错误的密码 -d <domain> -p notepad
 ### 45.7 判定
 
 - 错误凭据明确失败（含 win32 码） + 有有效凭据时成功且进程可见 → **`runas` PASS**；无有效凭据 → 记 NOTE。
+
+---
+
+## 46. `ssh`（B 区第 10 条）
+
+### 46.1 会话/前置
+
+- Windows 或 Linux Release 植入体（session 或 beacon）；
+- 目标机上存在 `ssh` 可执行文件（我方实现是**调用系统 ssh 客户端**，`src/platform/*/ssh.c` 的 `sliver_ssh_exec` → `sliver_proc_exec("ssh", …)`；官方 Go 是内置 SSH 客户端、不依赖系统 ssh）；
+- 测试用的 SSH 主机/账号任意（最好是同一 VM 上另起的 sshd 或另一台机器）。
+
+### 46.2 技术对比
+
+| 项 | 官方 Go 植入体（内置 SSH 客户端） | 我方 C 植入体 |
+|---|---|---|
+| 参数 | `-l login`、`-p port`、`-i private-key`、`-P password`、`host command...`（`args[0]` 是 host，其余 join 为命令） | 同请求字段（`SSHCommandReq`） |
+| 实现 | Go `golang.org/x/crypto/ssh`，非交互 | **外部 `ssh` 命令**（`sliver_proc_exec("ssh", …)`）：依赖目标机有 ssh 客户端；密码认证在无 tty 下可能无法交互；私钥文件需在目标机上 |
+| 输出 | stdout/stderr/pid/status | 同（`sliver_proc_exec` 捕获） |
+| 差异 | — | 依赖系统 ssh；密码交互很可能失败（需用 key 或目标机免密） |
+
+### 46.3 带参数的命令
+
+```text
+ssh -l <user> -p 22 -i <目标机上的私钥路径> <host> "<命令>"
+ssh -l <user> -p 22 -P <password> <host> "id"
+```
+
+### 46.4 期望 vs 实测
+
+| 命令 | 期望 | 实测（请贴输出） |
+|---|---|---|
+| `ssh -l <user> -p 22 -i <key> <host> "id"` | 输出远程命令结果（如 `uid=…`），无报错 | |
+| `ssh -l <user> -p 22 <host> "id"`（无凭据） | 明确失败（认证失败/无法交互），不挂起 | |
+| 不存在的 host `ssh -l x -p 22 203.0.113.1 "id"` | 明确连接失败（超时/拒绝），会话不卡死 | |
+| 回归 | `whoami`/`ping`（session）正常 | |
+
+### 46.5 错误用例
+
+| 命令 | 期望 |
+|---|---|
+| 缺参数（`ssh` 无 host） | 客户端侧参数错误 |
+| 不存在的私钥路径 | 明确失败 |
+
+### 46.6 排障
+
+- 记录完整输出（stdout + stderr）与是否超时；
+- 若目标机没有 `ssh` 命令 → 记"依赖系统 ssh，目标机无此命令则失败"，作为与官方（内置客户端）的差异记录；
+- 若密码认证卡住（无 tty 交互）→ 记录为已知限制（用 key 认证验成功路径）。
+
+### 46.7 判定
+
+- 46.4 前三条（成功路径可用 key 验；失败路径明确失败不挂起）满足 → **`ssh` PASS**；
+- "依赖系统 ssh 客户端、密码非交互受限"作为与官方的差异记录（是否改内置客户端另议，属大改动）。

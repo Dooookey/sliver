@@ -994,3 +994,11 @@ Linux 无参数调用 `procdump` → `Invalid process target`（预期）。**�
 
 **复测口径**：`runas -u slivertest -P P@ssw0rd! -p notepad -a ""` → 命令立即返回、**会话不掉线**、目标机 `ps` 出现 notepad（owner slivertest）；
 错误密码（如 `-P wrongpass`）→ 明确失败（win32 1326），会话不掉线。
+---
+
+## 78. `runas` 收口（2026-12-16，PASS，`97 #77` 修复后复测）
+
+修复后复测（Windows session+mtls，子模块 `98004c1`）：`runas -u slivertest -P P@ssw0rd! -p notepad -a ""` → 立即返回
+`Successfully ran notepad`，会话不掉；`ps -f` 见 `notepad.exe` owner `DESKTOP-MD1B0D6\slivertest`；错误密码/不存在用户
+→ `runas: could not start '<prog>' as '<user>'`（明确失败，会话不掉）；无用户名 → 客户端侧 `Please specify a username`；
+`terminate` 可清理。差异记录：失败文案不带 win32 码。`104 §45.8`。
