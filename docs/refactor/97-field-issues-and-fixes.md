@@ -1035,3 +1035,24 @@ Linux 无参数调用 `procdump` → `Invalid process target`（预期）。**�
 | 排除 | 同一命令、同一 controller 侧 key、同一 Kali sshd；debug 日志显示 `rpc: ssh kali@192.168.109.142 exit 0 (229/41 bytes)`，说明处理逻辑本身正确 |
 | 待查 | 两构建唯一差异是 `SLIVER_DEBUG_LOG`/`SLIVER_LOG_FILE_PRESENT`；疑似与日志带来的时序有关（worker 线程回包过快/过慢的竞态），或 release 构建下 `ssh.exe` 启动/捕获路径的某个条件 |
 | 下一步 | 用 Release + `--debug-file`（INFO 日志开、DEBUG 编译掉）并在 `handle_ssh_command`/`ssh_worker`/`run_ssh_command` 加临时 `LOG_INFO`（入口、线程启动、执行前、收到捕获长度、发送结果）再对比输出 |
+
+---
+
+## 82. `ssh` 输出与构建/命令量相关（2026-12-16，未收口）
+
+证据（同一源码 `04a3825`）：
+
+| 构建 | 命令 | 结果 |
+|---|---|---|
+| Release + `--debug-file`（`SLIVER_LOG_FILE_PRESENT=1`、`SLIVER_DEBUG_LOG=0`） | `ssh … "id"` | 输出正常（229 B，`uid=1000(kali)`），会话不掉 |
+| 同上 | `ssh … "cat /etc/passwd"` | **输出为空**，会话不掉 |
+| 纯 Release（runtime log OFF，无 debug-file） | `ssh … "id"` | 输出为空（`#81`），会话不掉 |
+
+结论：问题与新发现的 `SLIVER_LOG_FILE_PRESENT` 编译开关（日志代码是否编入）以及输出大小/内容都有关。
+- `id` 229 B 在 `LOG_FILE_PRESENT=1` 下能回，说明 worker 线程回包路径本身通；
+- `cat /etc/passwd`（约 1.5–2.5 KB、多行）在同样构建下为空 → 疑似回包大小/多行相关（暂未定位）；
+- `id` 在无日志构建下为空 → 说明 `LOG_FILE_PRESENT=0` 时仍有问题（与 `#81` 同一现象）。
+
+**下一步诊断**：在 `run_ssh_command`/`ssh_worker` 用 `LOG_INFO`（`--debug-file` 构建下可见）打印：
+`handle entry len`、`worker start/end (out.len)`、`exec rc/captured.len/stderr.len`、`send result`；
+并用 `ssh … "echo hello"`（小、单行）、`ssh … "ls /"`（中、多行）、`ssh … "head -3 /etc/passwd"` 区分"大小" vs "多行"。
