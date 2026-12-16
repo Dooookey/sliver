@@ -1177,3 +1177,17 @@ payload（Donut 转换后的 shellcode）或 VM 环境。`0xC0000409`（fast-fai
 
 **2026-12-16 `spawndll` 收口（PASS）：** 真机 `--debug` 日志：`host pid 5228 … offset 1024 len 84480`，
 `remote thread exit code 0x00001234`（= 桩函数返回值，证明确在导出偏移执行），宿主终止、会话在线。`104 §49.3`。
+
+---
+
+## 90. `execute-assembly` 对齐官方实现（2026-12-16，实现完成，待真机验收）
+
+| 项 | 内容 |
+|---|---|
+| 参照 | `server/rpc/rpc-tasks.go ExecuteAssembly`：服务端先 `generate.DonutFromAssembly` 把 .NET 程序集转成 Donut shellcode，再发 `InvokeExecuteAssemblyReq{Data=shellcode, Process, PPid, ProcessArgs}`（非 in-process 路径）；植入体 `taskrunner.ExecuteAssembly` 与 SpawnDll 同构：挂起建宿主 → 写 shellcode → 远程线程（入口=Data 基址，无参数）→ 等线程 → 杀宿主 → 返回 stdout+stderr |
+| 旧实现 | 只支持 `Process` 为空：把程序集写临时文件用 PowerShell `EntryPoint.Invoke` 跑（与官方语义差异大，Process 非空即拒） |
+| 新实现 | `handle_execute_assembly` 完全解码 `Data(1)/Process(2)/PPid(10)/ProcessArgs(11)`，校验 Data、Process 必填；调用 `sliver_spawndll_run`（offset=0、args=""、kill=1）；async worker + `sliver_rpc_send_async(SLIVER_MSG_EXECUTE_ASSEMBLY)`；输出写 `ExecuteAssembly.Output(1)`；POSIX 返回 `execute-assembly: not implemented on this platform`（参考实现在 Linux 也没注册该消息） |
+| 已知差异 | `--in-process`（`InvokeInProcExecuteAssemblyReq`，CLR 进程内托管）未实现——与 `spawndll/execute-assembly` 的进程内 CLR 托管是另一条链路，本提交只对齐默认（out-of-process）路径 |
+| harness | EXECASSEMBLY-PROC 改为验证"宿主无法启动→`cannot start the host process`"；EXECASSEMBLY-ARGS 现返回 `Process is required`（断言仍是"不报 not implemented"） |
+| 门禁 | Windows 构建 ✓、WSL `-Werror`+`ctest 16/16` ✓、session harness ✓（`-Port 19448`） |
+| 待验收 | 见 `104 §50`：.NET 测试程序集（csc 编译）经 `execute-assembly -p notepad.exe` 运行，检查桌面标记文件与 Output |

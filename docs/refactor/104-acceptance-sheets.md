@@ -2586,3 +2586,47 @@ rpc: spawndll ran in pid 5228 (status 0, 0 bytes)
 - **退出码 0x00001234** = 桩函数返回值 → 证明在导出偏移处真的执行了；
 - 宿主进程被终止（Kill=1），会话保持在线。
 **结论：`spawndll` PASS**（Windows-only；POSIX 返回 UNSUPPORTED 与官方一致；错误用例由 harness 覆盖）。
+
+---
+
+## 50. `execute-assembly`（默认 out-of-process 路径）
+
+### 50.1 前置
+
+服务端先 `DonutFromAssembly` 把 .NET 程序集转成 shellcode 再发给植入体（`rpc-tasks.go ExecuteAssembly`），植入体只需在宿主进程里跑这段 shellcode（与 `spawndll` 同一核心）。准备一个最小 .NET 测试程序集（Windows 自带 `csc.exe`，.NET Framework 4.x）：
+
+```csharp
+// asm_ok.cs
+using System;
+class A {
+    static void Main(string[] args) {
+        Console.WriteLine("exec-assembly ok " + string.Join(",", args));
+        System.IO.File.WriteAllText(@"C:\Users\Dokey\Desktop\asm_ok.txt", "ok " + string.Join(",", args));
+    }
+}
+```
+```powershell
+C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /out:asm_ok.exe asm_ok.cs
+```
+把 `asm_ok.exe` 放到 `D:\GOPATH\src\C2\sliver\asm_ok.exe`（客户端读控制台机器本地文件）。
+
+### 50.2 命令
+
+```text
+execute-assembly -p notepad.exe D:/GOPATH/src/C2/sliver/asm_ok.exe hi there
+```
+（`-p` 默认 `notepad.exe`；`Arguments` 从文件路径后的参数来）
+
+### 50.3 期望 vs 实测
+
+| 项 | 期望 | 实测 |
+|---|---|---|
+| 输出 | `Output:` 含 `exec-assembly ok hi,there`（宿主 stdout 被捕获；DLL 路径时可能为空） | |
+| 文件 | 桌面出现 `asm_ok.txt`，内容 `ok hi,there` | |
+| 宿主 | 默认执行完即终止 notepad（ExecuteAssembly 总是 wait+kill），会话不掉线 | |
+| `--debug` 日志 | `rpc: type 34 -> handler table row …`、`sideload: host pid … offset 0 …`、`remote thread exit code 0x00000000`、`rpc: execute-assembly ran in pid …` | |
+| 错误用例 | `execute-assembly -p no-such-host.exe D:/GOPATH/src/C2/sliver/asm_ok.exe` → `cannot start the host process` | |
+
+### 50.4 判定
+- Output 出现 `exec-assembly ok hi,there` + `asm_ok.txt` 生成 + 会话稳定 → **`execute-assembly`（out-of-process）PASS**。
+- 已知差异：`-i/--in-process`（`InvokeInProcExecuteAssemblyReq`，CLR 进程内托管）未实现，不在本次验收范围。
