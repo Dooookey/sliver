@@ -2727,3 +2727,20 @@ migrate -p <notepad 的 PID>
 ### 52.4 判定
 - 新 session 注册且宿主为新进程 + 错误用例符合 → **`migrate` PASS**。
 - 说明：`migrate` 的 `ProcName` 匹配是**精确（忽略大小写）**的进程名，不是子串——输入 `notepad` 不会匹配 `notepad.exe`。
+
+### 52.5 验收结果（2026-12-16，Windows，MinGW 构建，**PASS**）
+
+用 `--toolchain mingw` 生成的 C 植入体（UNCONSCIOUS_WEEDER，575 KiB，`423ff280` + Windows 主机构建支持）：
+- `migrate -n notepad.exe --shellcode-encoder none` → `Successfully migrated to 2560`；
+- `sessions`：旧 session `a69d49d4`（UNCONSCIOUS_WEEDER.exe，2608）仍在；**新 session `f2a2ce19`** 同名为 UNCONSCIOUS_WEEDER，
+  **Process = `C:\Windows\system32\NOTEPAD.EXE (2560)`**，HEALTH [ALIVE]；notepad 存活；
+- 根因链：Windows 主机默认 `msvc` 工具链 → 静态 CRT（libcmt/libvcruntime）带 **CFG 插桩** → `GuardFlags=0x100 CF_INSTRUMENTED`
+  → 服务端 migrate 对该 C exe 做 Donut 转换 → 手工映射的镜像不在进程 CFG 位图 → fast-fail（0xC0000409）→ notepad 崩、无新 session；
+  官方 Go 植入体（Go 链接器不产生 CFG）migrate 成功 = 对照确认。
+- 修复链（Go 服务端 + 构建）：
+  1. `--toolchain` 真实构建路径丢字段 → `GenerateCpp` 补 `buildOpts.Toolchain = req.Toolchain`（`5e71f763`）；
+  2. Windows 主机 catalog 无 mingw → `host.go` 探针 + `target.go` 目录行 + `windows-mingw-native.cmake`（`bae42aaa`/`ec9660b`）；
+  3. MinGW 不支持 `__try/__except` → `privs.c` 用 `#if defined(_MSC_VER)` 包住、MinGW 直接调用（`423ff28`）；
+  4. 产物检查把 MinGW UCRT 的 `api-ms-win-crt` 当动态 CRT 拒 → 从黑名单去掉（UCRT 是 Win10+ 系统组件）（`57dee9c3`）；
+  5. 本地验证 MinGW 产物 `GuardFlags 0x0`（无 CFG）、单测通过。
+**结论：`migrate` PASS（需 MinGW 构建；MSVC 构建因静态 CRT 的 CFG 在 Donut 下仍不可用，待定默认工具链策略）。**

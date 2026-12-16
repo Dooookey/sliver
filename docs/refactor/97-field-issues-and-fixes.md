@@ -1237,3 +1237,10 @@ payload（Donut 转换后的 shellcode）或 VM 环境。`0xC0000409`（fast-fai
 | harness | 两条 migrate 断言从"报错文本"改为"Err 为空（Success=false）"；`P2 MIGRATE ok` / `P2 MIGRATE-NAME ok` 通过 |
 | 门禁 | Windows 构建 ✓、WSL `-Werror` + `ctest 16/16` ✓、session harness ✓（`-Port 19448`） |
 | 待验收 | 见 `104 §52`：`migrate -n notepad.exe` / `migrate -p <pid>` → 新 session 注册，旧 session 保留（不自杀）；错误用例 |
+
+
+**2026-12-16 `migrate` 收口（PASS，MinGW 构建）：** `--toolchain mingw` 生成（575 KiB）→ `migrate -n notepad.exe --shellcode-encoder none` →
+`Successfully migrated to 2560`，新 session `f2a2ce19` 宿主 `NOTEPAD.EXE (2560)` ALIVE，旧 session 仍在线；notepad 存活。
+根因：MSVC 静态 CRT 的 CFG 插桩在 Donut 手动映射下 fast-fail（0xC0000409）；Go 官方植入体无 CFG 故成功。
+配套修复：`GenerateCpp` 丢 Toolchain（5e71f763）、Windows 主机 mingw 探针+catalog+toolchain 文件（bae42aaa/ec9660b）、
+MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee9c3）。`104 §52.5`。
