@@ -1976,3 +1976,69 @@ tasks cancel <taskID>
 ### 41.7 判定
 
 - 41.4 四条满足 → **`tasks` PASS**；`tasks cancel`/`fetch` 错误用例记录实际行为，不崩溃即可。
+
+### 41.8 验收结果（2026-12-16，Windows+Linux Release beacon+http，PASS）
+
+| 项 | Windows（SCATTERED_HORNET） | Linux（ANCIENT_BENCH） |
+|---|---|---|
+| `whoami` 后 `tasks` | 24a67145 `pending` → `completed`（CurrentTokenOwner，Created/Sent/Completed 都有值） | `whoami` 后 `tasks` 为空（该命令在 Linux 侧不走 beacon task 记录） |
+| `ls` 后 `tasks` | 3f62f9e3 `pending` → `completed`（Ls，两条记录都在） | b2727f82 `pending` → `completed`（Ls） |
+| `tasks cancel <已完成 id>` | `rpc error: InvalidArgument desc = Invalid beacon task ID` | 同上（Linux：`Invalid beacon task ID`） |
+| `tasks fetch 111111` | `No beacon task found with id 111111` | 同上 |
+| 回归 | — | — |
+
+**说明（用户更正）**：`ping` 是 **session 模式**的命令，beacon 下不可用（本轮证据里 `ping` 报 `Please select a session via use` 即此原因）；
+本验收单 41.4 写的"回归 ping"有误，改为以 `tasks` 记录与 `ls`/`whoami` 结果为准。
+
+**判定**：`tasks` 列表/pending→completed/`fetch`/`cancel` 行为符合预期 → **`tasks` PASS**（records: `97 #73`）。
+
+---
+
+## 42. `extensions`（B 区第 6 条：列表；load/install/rm 与 wasm call 另发）
+
+### 42.1 会话/前置
+
+- Windows 或 Linux Release 植入体（session 或 beacon 均可）。
+- 本轮只测 **`extensions`（列表）** 这一条命令；`extensions load/install/rm` 与 `wasm call` 各自单独验收。
+
+### 42.2 技术对比
+
+| 项 | 官方 Go 植入体 | 我方 C 植入体 |
+|---|---|---|
+| 列表消息 | `ListExtensions` 响应：重复字段 1（扩展名） | 同（`handle_list_extensions` 逐行输出 `sliver_buf_put_string(out, 1, name)`） |
+| 注册表 | 服务端下发 `RegisterExtension{Name, Data, ...}`，implant 存盘并写 index | 同（`src/rpc/handlers/ext.c`：写 `<temp>/ext/<name>.wasm` + `index.txt`；`handle_register_extension`） |
+| 空列表 | 没有扩展时返回空列表而非错误 | 同（`index.txt` 不存在 → 空响应、`Response.Err` 为空） |
+| wasm 执行 | 需要 wasm 运行时（`wasm3`） | 由 `SLIVER_ENABLE_WASM_EXT` 门控；未开启时 `call-extension` 返回明确拒绝（`call-extension: …`），列表/注册不受影响 |
+| 临时目录 | 平台临时目录 | `ext_dir()`（POSIX `/tmp` 或 `TMPDIR`；Windows `%TEMP%`） |
+
+### 42.3 带参数的命令
+
+```text
+extensions
+```
+（可选：`extensions list` 同义，若客户端 help 显示；以 help 为准。）
+
+### 42.4 期望 vs 实测
+
+| 命令 | 期望 | 实测（请贴输出） |
+|---|---|---|
+| `extensions` | 列出当前扩展（可为空）；不报错、不崩溃；若之前没装过扩展，应显示为空列表/无条目 | |
+| 会话回归 | `whoami`（session）或 `ls`（beacon）正常 | |
+
+### 42.5 错误用例
+
+| 命令 | 期望 | 实测 |
+|---|---|---|
+| （可选）`extensions load <不存在的目录/名>` | 明确报错，不崩溃 | |
+| （可选）`wasm call <不存在的名字>` | 明确拒绝或"未找到"，不崩溃 | |
+
+### 42.6 排障
+
+- 记录 `extensions` 完整输出（空也应记录"空列表且无 error"）；
+- 若报 `list-extensions: no usable temp directory`：检查目标机临时目录是否可写（沙箱里常见）；
+- 若列表出现历史残留名，记录名字（来自 `index.txt`）。
+
+### 42.7 判定
+
+- 42.4 满足 → **`extensions`（列表）PASS**；42.5 只记录实际行为。
+- 之后单独验收：`extensions load` / `extensions install` / `extensions rm` / `wasm call`。

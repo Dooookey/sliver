@@ -937,3 +937,10 @@ Windows 拒绝路径此前已 PASS（官方 Windows 无 handler，保持拒绝=�
 Windows（mtls session：notepad 6104/5216）与 Linux（sleep 300：691497/691723）双通过：`terminate <pid>` 成功、
 `terminate 999999(-9)` 明确失败 `terminate …: failed`、`-F` 强杀成功、`whoami`/`ping` 正常（`104 §40.8`）。
 记录两条与官方的差异（不改）：无 `Cowardly refusing…` 文案；失败文案不带 win32 码/errno。
+---
+
+## 73. `tasks` 收口（2026-12-16）
+
+Windows（SCATTERED_HORNET）与 Linux（ANCIENT_BENCH）beacon+http 通过：`tasks` 列表/pending→completed 正确、
+`tasks cancel <已完成 id>` → `Invalid beacon task ID`、`tasks fetch 111111` → `No beacon task found with id 111111`。
+**更正**：`ping` 是 session 模式命令，beacon 下不可用（41.4 的"回归 ping"写错，已改口径）。
