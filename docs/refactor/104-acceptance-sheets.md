@@ -2416,3 +2416,26 @@ portfwd rm -i <上一步返回的 id>
 `cat /etc/passwd` 全文返回（连续 3 次）；无 `UNPROTECTED PRIVATE KEY FILE`；会话不掉。
 **结论：`ssh` 双平台 PASS**（Windows：worker 线程 + 按长度编码 + NUL 可继承 + SW_HIDE + ssh 专属 stdin 管道；
 Linux：临时 key chmod 0600）。
+
+### 47.9 验收结果（2026-12-16，Windows + Linux session+mtls，**PASS**）
+
+| 平台 | add | 控制台端口 | 经端口 ssh | rm | 说明 |
+|---|---|---|---|---|---|
+| Windows（00e09121） | `-r 192.168.109.142:22 -b 127.0.0.1:2222` → id **1** | `Test-NetConnection` True | 经 2222 拿到 `uid=1000(kali)` | `rm -i 1` ✓，之后端口 refused | `rm -i 0` → `Must specify a valid portfwd id`：**id 从 1 开始**，正常 |
+| Linux（878ec6c6） | `-r 192.168.109.142:22 -b 127.0.0.1:2224` → id **3** | True | 经 2224 拿到 `uid=1000(kali)` | `rm -i 3` ✓ | 同上 |
+
+**错误用例预期更正**（原先写成"add 失败"是验收单的错）：
+
+`portfwd add -r 127.0.0.1:59999` 也显示创建成功并出现在 `portfwd` 列表 —— 这**与官方参考实现一致**：
+`client/command/portfwd/portfwd-add.go` 只做 `validatePortfwdRemoteAddress` + `tcpProxy.Start()`（在**控制台机器**绑本地监听）+ 打印
+`Port forwarding …`；真正向目标机 dial 是在**每次有连接进来时**才发生（`client/core/portfwd.go` 的
+`ChannelProxy.HandleConn → dialImplant → Rpc.CreateTunnel → Rpc.Portfwd`）。因此对端不可达不会让 `add` 报错。
+
+**真正的错误呈现方式（可选复测）**：保留错误的转发，在控制台机器连它：
+`Test-NetConnection 127.0.0.1 -Port 2223`（本地监听会 accept），随后 tunnel 建立时向目标机 dial `127.0.0.1:59999` 失败，
+连接被关闭；服务端日志出现 `[tcpproxy] Failed to dial implant …`（客户端 `log.Printf`）。这是参考行为，不是缺陷。
+
+**`-k/--keepalive`**：help 里有；参考实现里它只在**每次连接**的 `Portfwd` RPC 请求中作为 `KeepAlive`(秒) 发送
+（`portfwd.go:364`），`portfwd add` 本身不发；我方 `portfwd add` 行为与之一致（帮参数、延迟 dial 相同）。
+
+**结论：`portfwd`（dial 方向）双平台 PASS。** 已知差异（既存）：仅 dial（`rportfwd` 未实现）。

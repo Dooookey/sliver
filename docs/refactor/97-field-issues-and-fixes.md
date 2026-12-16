@@ -1090,3 +1090,15 @@ Linux Release session+mtls（源码 `ec16dcf6`）复测通过：`ssh … "id"` �
 至此 ssh 在 Windows（`97 #79–#83` 修复后连续 5 次有输出、无弹窗、会话不掉）与 Linux（`ec16dcf6` chmod 0600）
 均通过 → **ssh PASS**。
 遗留（已排期，非阻塞）：`97 #84`（`--debug-file` 只写启动行）。
+
+---
+
+## 86. `portfwd` 收口（2026-12-16，双平台 PASS；验收单错误用例预期修正）
+
+Windows（00e09121，id 1，2222→Kali:22）与 Linux（878ec6c6，id 3，2224→Kali:22）：`portfwd add` 成功、控制台端口可连、
+经端口 ssh 拿到 `uid=1000(kali)`、`portfwd rm -i <id>` 后端口 refused、会话不掉。
+- 验收单原错误用例（add 到 127.0.0.1:59999 应报错）**预期写错了**：参考 `portfwd add` 只在控制台起本地监听
+  （`client/command/portfwd/portfwd-add.go`），dial 在每次连接时经 `ChannelProxy.dialImplant` 发生
+  （`client/core/portfwd.go`）→ add 成功属正常，失败表现为连上后连接被关闭 + 服务端 `log.Printf("[tcpproxy] Failed to dial implant …")`。
+- `portfwd rm -i 0` 报 `Must specify a valid portfwd id`：id 从 1 自增，正常。
+- `-k/--keepalive` 只在每连接 `Portfwd` RPC 的 `KeepAlive` 字段出现，`add` 不发；与我方一致。
