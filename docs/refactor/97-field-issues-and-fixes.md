@@ -1244,3 +1244,17 @@ payload（Donut 转换后的 shellcode）或 VM 环境。`0xC0000409`（fast-fai
 根因：MSVC 静态 CRT 的 CFG 插桩在 Donut 手动映射下 fast-fail（0xC0000409）；Go 官方植入体无 CFG 故成功。
 配套修复：`GenerateCpp` 丢 Toolchain（5e71f763）、Windows 主机 mingw 探针+catalog+toolchain 文件（bae42aaa/ec9660b）、
 MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee9c3）。`104 §52.5`。
+
+---
+
+## 94. MSVC 产物 `migrate` 断连（静态 CRT 的 CFG，Donut 映射 fast-fail）与暂定方案（2026-12-16）
+
+| 项 | 内容 |
+|---|---|
+| 现象 | Windows 主机默认 `msvc` 生成的 C 植入体：`migrate -n notepad.exe --shellcode-encoder none` → 服务端 `Successfully migrated to <pid>`，但 notepad 崩溃退出、无新 session；日志 `rpc: migrate injected 851060 bytes into pid …`。官方 Go 植入体同命令成功（新 session、notepad 存活） |
+| 根因 | 服务端 migrate 对 **C exe（getSliverShellcode 的 EXECUTABLE 分支）做 Donut 转换**再注入；MSVC 14.44 工具集静态 CRT（`libcmt.lib`/`libvcruntime.lib`）带 **CFG 插桩**（扫描确认含 `__guard_dispatch_icall*`），产物 `GuardFlags=0x100 CF_INSTRUMENTED`。Donut 手工映射的镜像不在 notepad 的 CFG 位图 → 首次 guarded 间接调用 **fast-fail 0xC0000409** → 宿主进程退出。官方 Go 植入体由 Go 链接器生成，无 CFG 插桩，故 migrate 成功 |
+| 已排除 | ① TLS：`__declspec(thread)` 已删（PE `TLS (0,0)` 验证过），删后仍崩；② 控制流保护开关（Exploit Protection）关掉仍崩；③ 注入动作本身：`RemoteTask` 语义（VirtualAllocEx RW → 写 → VirtualProtectEx(PAGE_EXECUTE_READ) → CreateRemoteThread(lpParameter=0)、不等待）与官方一致，harness + 日志证实注入成功；④ 我们的 .obj 已无 `__guard_dispatch_icall` 符号（`/guard:cf-` 生效） |
+| 已尝试 | `/guard:cf-`（`SliverOptions.cmake` 全局 + `SliverWarnings.cmake` 每目标）、link `/GUARD:NO`（CMakeLists）→ 生成工程都带上了，但 `GuardFlags` 仍 `0x100`：因为工具集预编译的 `libcmt/libvcruntime` 自带 CFG 对象，编译/链接开关去不掉 |
+| 已验证的替代方案 | `--toolchain mingw`（Windows 主机）：`GuardFlags=0x0`、无 TLS 问题 → `migrate -n notepad.exe` 成功（新 session `f2a2ce19` 宿主 `NOTEPAD.EXE (2560)` ALIVE，notepad 存活）。配套改动：`GenerateCpp` 传播 `req.Toolchain`（`5e71f763`）、Windows 主机 mingw 探针 + catalog 行 + `windows-mingw-native.cmake`（`bae42aaa`/`ec9660b`）、MinGW `__try` 守卫（`423ff28`）、artifact 检查去掉 `api-ms-win-crt`（`57dee9c3`） |
+| 排期（用户决定） | **全量去除 CRT（无 CRT / minicrt）放到 implant 生成物免杀阶段统一接入**；"MSVC 构建下 migrate 断连" 的根因与本次方案先记入文档，**等全量去 CRT 完成后用无 CRT 的 MSVC 产物再复测 migrate**（预期：无 libcmt → 无 CFG → Donut 可跑）。在此之前 migrate 的验收结论基于 MinGW 构建 |
+| 备注 | 无 CRT 接入时注意：自写 startup（WinMainCRTStartup 等价物）、`__security_*`、`_initterm`、最小 libc；保持 `/guard:cf-` + `/GUARD:NO`；确认第三方静态库（mbedtls/wasm3）不吃回 CFG；PE 解析验收 `GuardFlags==0`、`TLS (0,0)`；然后在 VM 上重测 `migrate` |

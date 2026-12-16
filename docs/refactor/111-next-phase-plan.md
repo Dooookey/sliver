@@ -38,3 +38,10 @@
 **P1 阶段完成**（P1-1/P1-2/P1-3 均已验收）；下一步从 P2 开始，建议顺序：P2-1 `socks5` V1 流控 → P2-3 `registry` 六条 → P2-2 DNS 复验（需干净环境）。
 
 每个事项开工前先按 `110 §2` 写 G0 声明（改动层 / 必测基线 / 回滚），完成后填验收记录。
+
+
+## 4. 排期补充（2026-12-16）
+
+| 优先级 | 事项 | 改动层 | 必测基线 | 说明 |
+|---|---|---|---|---|
+| 待排期（免杀阶段） | **implant 生成物全量去除 CRT（无 CRT / minicrt）**；完成后复测 MSVC 下的 `migrate` | `implant-cpp` 构建/启动层（CMakeLists + startup + 最小 libc） | AUTO-1、Windows 全量命令基线、`104 §52`（migrate） | 起因：MSVC 静态 CRT（`libcmt/libvcruntime`）带 CFG 插桩，Donut 映射进 notepad 时 fast-fail，`migrate` 断连（`97 #94`）。当前临时方案：`--toolchain mingw`（migrate 已验证 PASS）。无 CRT 接入后验证 PE `GuardFlags==0`、`TLS (0,0)`，再 VM 复测 `migrate` |

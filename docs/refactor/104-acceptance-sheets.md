@@ -2744,3 +2744,7 @@ migrate -p <notepad 的 PID>
   4. 产物检查把 MinGW UCRT 的 `api-ms-win-crt` 当动态 CRT 拒 → 从黑名单去掉（UCRT 是 Win10+ 系统组件）（`57dee9c3`）；
   5. 本地验证 MinGW 产物 `GuardFlags 0x0`（无 CFG）、单测通过。
 **结论：`migrate` PASS（需 MinGW 构建；MSVC 构建因静态 CRT 的 CFG 在 Donut 下仍不可用，待定默认工具链策略）。**
+
+> **MSVC 构建说明（2026-12-16）：** 默认 `msvc` 工具链的产物因静态 CRT 带 CFG 插桩，被 Donut 映射后 fast-fail（0xC0000409），
+> `migrate` 会断连且无新 session（`97 #94`）。本次 `migrate` PASS 基于 **`--toolchain mingw`** 构建。
+> 全量去除 CRT（无 CRT/minicrt）排在 **implant 生成物免杀阶段**接入，完成后用无 CRT 的 MSVC 产物复测 `migrate`；在此之前默认 msvc 的 migrate 不通过。
