@@ -1128,3 +1128,14 @@ Windows（00e09121，id 1，2222→Kali:22）与 Linux（878ec6c6，id 3，2224�
 | 已加诊断 | `src/platform/win32/sideload.c`：`LOG_DEBUG` 记录 CreateRemoteThread 的 tid/remote/arg/kill、线程退出码（`GetExitCodeThread`）与 captured 字节数；`OpenProcess`/`WriteProcessMemory`/`CreateRemoteThread` 失败时 `LOG_WARN` 打 Win32 码（`@a089c89`） |
 | 下一步 | 用 `--debug --debug-file C:/Users/Dokey/Desktop/sl.log` 生成 Windows 植入体复测同一条命令，把日志里 `sideload:` 行发我（重点 remote thread exit code） |
 | 备注 | 另请确认 `sl_marker.dll` 是 x64 且 DllMain 里写的路径为 `C:\Users\Dokey\Desktop\sl_ok.txt` |
+
+
+**2026-12-16 诊断（`a089c89`）：** `--debug` 日志给出：
+```
+sideload: host pid 2288 thread 5900 remote 000001EF6AFA0000 len 122996 arg 0000000000000000 kill 1
+sideload: remote thread exit code 0xc0000409 (wait rc 0)
+sideload: host pid 2288 terminated, captured 0 bytes
+```
+线程确实启动（tid 5900，payload 122996 B）后以 `0xC0000409`（STATUS_STACK_BUFFER_OVERRUN / fast-fail，常见于 CFG/GS/CRT invalid-parameter 的 `__fastfail`）退出，
+所以没有标记文件。下一步对照：用**官方 Go 植入体**（`generate --mtls …`）在同一 VM 上跑同一条 `sideload -p notepad.exe …/sl_marker.dll`：
+官方同样失败 → payload/DLL/Donut 环境问题；官方成功 → 我方 `CreateProcess(CREATE_SUSPENDED)` 的宿主状态与 Go 参考的 `exec.Command` 有差异，需逐项比对。
