@@ -100,7 +100,9 @@ func checkStatic(path string, data []byte) error {
 		return nil
 	}
 	// PE: crude but effective import-name scan.
-	for _, runtime := range []string{"VCRUNTIME140", "MSVCP140", "ucrtbase.dll", "api-ms-win-crt", "libgcc_s_", "libwinpthread"} {
+	// api-ms-win-crt-* is the OS UCRT on Windows 10+ (a MinGW-w64 UCRT build imports it; it is not
+	// a redistributable runtime). Still reject the MSVC / dynamic-GCC runtimes.
+	for _, runtime := range []string{"VCRUNTIME140", "MSVCP140", "ucrtbase.dll", "libgcc_s_", "libwinpthread"} {
 		if bytes.Contains(data, []byte(runtime)) {
 			return fmt.Errorf("cppbuild: %s imports %s; rebuild with static CRT (-DIMPLANT_STATIC_CRT=ON)", path, runtime)
 		}
