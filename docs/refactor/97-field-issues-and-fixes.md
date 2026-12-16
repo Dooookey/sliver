@@ -950,3 +950,18 @@ Windows（SCATTERED_HORNET）与 Linux（ANCIENT_BENCH）beacon+http 通过：`t
 
 Windows（IMMEDIATE_WHARF）与 Linux（ILL_PROSE）session+mtls：`extensions list` 返回空、无报错；`whoami`/`ls` 正常。
 更正：命令是 `extensions list`（`extensions` 只打印帮助）；服务端控制台下只有 `list` 子命令（load/install/rm 在客户端命令集）。
+---
+
+## 75. `grep` 验收未通过（2026-12-16）
+
+Windows、Linux session+mtls 双端证据一致：
+
+| # | 症状 | 根因 | 修复方向 |
+|---|---|---|---|
+| 75a | 命中行只显示 `result.txt: Line 20:`，**没有行文本** | `sliver_grep_encode` 不写 `Positions(2)`；客户端用 `grepLineResult(Positions, …)` 渲染 | 用匹配偏移生成 `GrepLinePosition{Start=1,End=2}` 并写入 |
+| 75b | `-A 1`/`-B 1` 无效果 | 编码器不写 `LinesBefore(4)`/`LinesAfter(5)`（handler 已填但没序列化） | 在 `GrepResult` 里写入 before/after |
+| 75c | `-r` 目录：Windows `cannot read path`，**Linux 静默 0 命中** | `fopen(dir)` Windows 失败、Linux 成功但读不到；`recursive` 解码后未用 | 先 `stat` 判目录：未实现递归时双端一致明确报错（或实现递归） |
+
+命中数与行号本身正确（Windows http 2 行、hello 1 行；Linux hello 1 行）。修复涉及 `src/proto` + `src/rpc`（共享层），按 `110` 全矩阵 + 双平台 grep 复测。
+
+---

@@ -2055,6 +2055,26 @@ extensions
 
 ---
 
+
+### 43.8 验收结果（2026-12-16，Windows+Linux session+mtls，**未通过**）
+
+| 现象 | Windows | Linux | 判定 |
+|---|---|---|---|
+| 命中行**不显示行文本**：只有 `result.txt: Line 20:`，冒号后为空 | 有 | 有 | **缺陷 #75a** |
+| `-A 1` / `-B 1` 与不带时输出完全相同 | 有 | 有 | **缺陷 #75b** |
+| `grep "hello" <目录> -r` | `grep: cannot read path` | `Found 0 matching lines …`（**静默 0 命中**） | **缺陷 #75c**（Linux 静默成功） |
+| `grep "hello" result.txt` 命中计数/行号 | 1/2 行正确（Line 20 / Line 13,18） | 1 行正确（Line 5） | 计数与行号正确 |
+
+**根因（已核对代码）**
+
+| # | 根因 | 位置 |
+|---|---|---|
+| 75a | `sliver_grep_encode` 只写 `LineNumber(1)` 与 `Line(3)`，**不写 `Positions(2)`**；客户端 `printGrepResults` 用 `grepLineResult(lineResult.Positions, line, …)` 渲染文本 → Positions 为空则文本为空 | `src/proto/proto.c: sliver_grep_encode`；客户端 `client/command/filesystem/grep.go` |
+| 75b | 编码器同样**不写 `LinesBefore(4)` / `LinesAfter(5)`**（handler 已填 `hits.before/after`，但从未序列化） | 同上 |
+| 75c | handler 只用 `fopen(path)` 读文件：Windows 打开目录失败 → 报 `cannot read path`；Linux `fopen(目录)` 成功但 `fgets` 读不到内容 → 0 命中且无错误。`-r` 的 `recursive` 字段解码后未使用 | `src/rpc/dispatch.c: handle_grep_v2 / grep_file_ctx` |
+
+**结论：`grep` 未通过**（计数/行号正确，但文本与上下文丢失、`-r` 跨平台不一致）。修复方向：编码 Positions(2)（Start/End 由匹配偏移算出）+ LinesBefore(4)/LinesAfter(5)；`grep_file_ctx` 前 `stat` 判目录：递归未实现时**两端一致地明确报错**（或实现递归）。改动层 `src/proto` + `src/rpc` → 共享层，按 `110` 走全矩阵 + 双平台真机复测 `grep`。
+
 ## 43. `grep`（B 区第 7 条）
 
 ### 43.1 会话/前置
