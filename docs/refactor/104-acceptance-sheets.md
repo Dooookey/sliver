@@ -2042,3 +2042,67 @@ extensions
 
 - 42.4 满足 → **`extensions`（列表）PASS**；42.5 只记录实际行为。
 - 之后单独验收：`extensions load` / `extensions install` / `extensions rm` / `wasm call`。
+
+### 42.8 验收结果（2026-12-16，Windows+Linux Release session+mtls，PASS）
+
+- 命令实际为 **`extensions list`**（`extensions` 单独执行只打印帮助——验收单 42.3 的写法已在此更正）；
+- 服务端控制台里 `extensions` 下**只有 `list`** 子命令（`load`/`install`/`rm` 只在客户端 `sliver-client` 的命令集里，见
+  `client/command/extensions/commands.go` 的 `SliverCommands` 与 `Commands` 两个入口）；
+- Windows（IMMEDIATE_WHARF）与 Linux（ILL_PROSE）：`extensions list` **返回空**、无报错、不崩溃；`whoami`、`ls` 正常；
+- 空列表 = 当前 session 没有已加载扩展，符合预期（空 registry 不是错误）。
+
+**判定：`extensions`（列表）PASS。**（`load`/`install`/`rm` 与 `wasm call` 不在本次范围。）
+
+---
+
+## 43. `grep`（B 区第 7 条）
+
+### 43.1 会话/前置
+
+- Windows 或 Linux Release 植入体（session 或 beacon）；
+- 目标上准备一个**文本文件**（内容可分辨，如含 `hello` 与 `world` 各若干行）。
+
+### 43.2 技术对比
+
+| 项 | 官方 Go 植入体 | 我方 C 植入体（`dispatch.c: handle_grep_v2`） |
+|---|---|---|
+| 请求字段 | `GrepReq{Pattern, Path, Recursive, Before, After, Flags, Request}` | `sliver_grep_req_decode` 解 `Pattern/Path/Recursive/Before/After`；**`-i` insensitive、`-e` exact 对应的 Flags 未解码** |
+| 文件 | 按行匹配，支持 `-A/-B/-C` | `grep_file_ctx(path, pattern, before, after, …)`：**支持文件 + 上下文行** |
+| 目录（`-r`） | 递归遍历文件 | **`recursive` 只解码不使用**：传入目录会走 `grep_file_ctx(目录)` → 预计 `grep: cannot read path`（**已知缺口**，`103` 记"递归待对"） |
+| 结果 | `Grep{FileName, Matches[]}` | `sliver_grep_encode` 同消息；命中上限 64 条 |
+
+### 43.3 带参数的命令
+
+```text
+grep "hello" <远端文本文件> -A 1
+grep "hello" <远端文本文件> -B 1
+grep "hello" <远端含该文本的目录> -r
+grep "(不存在的词)" <远端文本文件>
+```
+
+### 43.4 期望 vs 实测
+
+| 命令 | 期望 | 实测（请贴输出） |
+|---|---|---|
+| `grep "hello" <文件>` | 输出命中行（带行号/文件名），无错误 | |
+| `grep "hello" <文件> -A 1` | 命中行 + 后一行 | |
+| `grep "hello" <文件> -B 1` | 命中行 + 前一行 | |
+| `grep "(不存在的词)" <文件>` | 无命中、无错误 | |
+
+### 43.5 已知缺口（记录实际行为，不算本轮失败）
+
+| 命令 | 预期行为 | 实测 |
+|---|---|---|
+| `grep "hello" <目录> -r` | **当前实现不支持递归**：预计 `grep: cannot read path`（不崩溃、会话不掉） | |
+| `grep -i` / `grep -e` | 我方未解码 Flags → 按普通大小写/子串匹配，记录实际行为即可 | |
+
+### 43.6 排障
+
+- 记录每条输出的命中行数、是否有行号、是否带前后文；
+- 若普通文件 grep 也报 `cannot read path`：查路径与读权限；
+- 若 `-r` 返回空列表且无错误（"静默成功"）→ 记缺陷（应显式报错或实现递归）。
+
+### 43.7 判定
+
+- 43.4 全部满足 + 43.5 的 `-r` 行为符合"明确报错或实现递归" → **`grep` PASS（文件级）**；
+- 递归 / `-i` / `-e` 记为功能缺口，是否补由你决定（若补，按 `src/rpc` 共享层走全矩阵）。

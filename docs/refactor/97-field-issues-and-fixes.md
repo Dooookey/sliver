@@ -944,3 +944,9 @@ Windows（mtls session：notepad 6104/5216）与 Linux（sleep 300：691497/6917
 Windows（SCATTERED_HORNET）与 Linux（ANCIENT_BENCH）beacon+http 通过：`tasks` 列表/pending→completed 正确、
 `tasks cancel <已完成 id>` → `Invalid beacon task ID`、`tasks fetch 111111` → `No beacon task found with id 111111`。
 **更正**：`ping` 是 session 模式命令，beacon 下不可用（41.4 的"回归 ping"写错，已改口径）。
+---
+
+## 74. `extensions list` 收口（2026-12-16）
+
+Windows（IMMEDIATE_WHARF）与 Linux（ILL_PROSE）session+mtls：`extensions list` 返回空、无报错；`whoami`/`ls` 正常。
+更正：命令是 `extensions list`（`extensions` 只打印帮助）；服务端控制台下只有 `list` 子命令（load/install/rm 在客户端命令集）。
