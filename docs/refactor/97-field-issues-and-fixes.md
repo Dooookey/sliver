@@ -1002,3 +1002,15 @@ Linux 无参数调用 `procdump` → `Invalid process target`（预期）。**�
 `Successfully ran notepad`，会话不掉；`ps -f` 见 `notepad.exe` owner `DESKTOP-MD1B0D6\slivertest`；错误密码/不存在用户
 → `runas: could not start '<prog>' as '<user>'`（明确失败，会话不掉）；无用户名 → 客户端侧 `Please specify a username`；
 `terminate` 可清理。差异记录：失败文案不带 win32 码。`104 §45.8`。
+
+---
+
+## 79. `ssh` 导致会话掉线（2026-12-16，待修）
+
+| 项 | 内容 |
+|---|---|
+| 现象 | Windows session+mtls：`ssh -l kali -p 22 -i D:/GOPATH/src/C2/sliver/id_ed25519 192.168.109.142 "id"` → `[!] Lost session ab42199a …`、`rpc error: code = Internal desc = implant connection closed` |
+| 已定位的同类根因 | `handle_ssh_command` 在 session 读循环里同步调用 `sliver_ssh_exec → sliver_proc_exec("ssh.exe", …)`；`src/platform/win32/exec.c:459` 的 `sliver_proc_exec` **最多等 60 s**（`WaitForSingleObject(pi.hProcess, 20)` 循环 + deadline 60 s）→ 读循环被占、心跳超时 → 服务端判 `Lost session`。与 `runas`（`#77`）同一类问题（同步等待子进程） |
+| 还需排除 | ① Kali `sshd` 是否在 `192.168.109.142:22` 监听（`ss -ltn | grep :22` 未起 / 密码 / 权限问题会让 ssh 挂或慢）；② `-i` 已是控制台侧路径（`os.ReadFile`，见 `104 §46.8`），本轮路径正确 |
+| 修复方向 | 不在 session 读循环里同步等待子进程：把 `ssh` 的执行+等待+输出收集放到 worker 线程（回复由 dispatch 线程异步回写），或给 `sliver_ssh_exec` 设较短上限并保证会话心跳不被阻塞 |
+| 备注 | `104 §46.8` 的验收命令不变（路径正确）；修复后复测同一条 |
