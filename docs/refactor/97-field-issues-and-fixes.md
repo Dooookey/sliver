@@ -979,3 +979,18 @@ Windows session+mtls：`procdump -p 1632 -s test.dmp` → `Process dump stored i
 `D:\GOPATH\src\C2\sliver\test.dmp`（32988 B，头 `MDMP`）。`-s` 是控制台本地路径（`PrintProcessDump` 用 `os.OpenFile`），
 不是目标机路径——这解释了用户"找不到文件"；`C:/Users/Dokey/...` 在操作机不存在 → `Error creating file`。
 Linux 无参数调用 `procdump` → `Invalid process target`（预期）。**结论：PASS**；使用提示已写入 `104 §44.8`。
+
+---
+
+## 77. `runas` 导致会话掉线（2026-12-16，已修）
+
+| 项 | 内容 |
+|---|---|
+| 现象 | `runas -u dokey -P 123465. -p notepad -a ""` → `[!] Lost session 662757af OUTSTANDING_EXTREME …`、`Active session disconnected` |
+| 根因 | `src/platform/win32/runas.c` 的 `sliver_run_as` **等待子进程退出（最多 60 s）** 并抓输出；而 handler 跑在 session 读循环上（同步 dispatch），GUI 子进程（notepad）把这 60 s 全占住 → 心跳/读超时 → 服务端判会话丢失。Go 参考的 `runAsHandler` 调 `priv.RunAs` 后**立即返回**（`RunAs{Response}`，不抓输出） |
+| 修复 | `sliver_run_as` 改为 `CreateProcessWithLogonW` 成功后**立即 `CloseHandle` 返回**（保留 `hide_window` / `net_only` 的启动参数，不再建临时文件/不等待/不抓输出；签名不变，`out` 为空） |
+| 门禁 | Windows 构建 ✓、WSL `-Werror` ✓、`ctest 16/16` ✓、session harness ✓；**待真机复测**（子模块 @98004c1） |
+| 复测账号 | VM 里的测试用户 `slivertest`，密码 `P@ssw0rd!`（见 `104 §18` 的 make-token 验收行；本地账号，`-d` 可留空） |
+
+**复测口径**：`runas -u slivertest -P P@ssw0rd! -p notepad -a ""` → 命令立即返回、**会话不掉线**、目标机 `ps` 出现 notepad（owner slivertest）；
+错误密码（如 `-P wrongpass`）→ 明确失败（win32 1326），会话不掉线。
