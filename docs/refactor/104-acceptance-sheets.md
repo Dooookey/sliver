@@ -2673,3 +2673,17 @@ execute-assembly -i -M -E D:/GOPATH/src/C2/sliver/asm_ok.exe hi there
 
 ### 51.4 判分
 - 输出有 `exec-assembly ok hi,there` + 无新宿主进程 + 会话稳定 → **`execute-assembly -i` PASS**（`execute-assembly` 即完整对齐官方）。
+
+### 51.5 验收结果（2026-12-16，Windows Release/`--debug`，**PASS**）
+
+源码 `38e4bff0`（DISASTROUS_VIOLIN/9a9988b7）：
+- `execute-assembly -i …/asm_ok.exe hi there` → `Output: exec-assembly ok hi,there`
+- `execute-assembly -i -r v4.0.30319 …` → 同上
+- `execute-assembly -i -M -E …` → 同上；日志 `execasm: patched AmsiScanBuffer / AmsiInitialize / AmsiScanString / EtwEventWrite`
+- 日志链路：`GetDefaultDomain → QI(IID_AppDomain) → Load_3 hr=0 → get_EntryPoint → ToString sig=Void Main(System.String[]) → Invoke_3 hr=0 → drain done out=27 err=0 → in-process done (28 bytes)`；
+- 进程内执行，无新宿主进程；会话保持在线。
+
+修复链：`97 #91` 初版 → `#92`（CCW 需 `QI(IID_AppDomain)`；参数 SAFEARRAY 二次释放 double-free；`-M/-E` patch；日志已留）。
+**待确认**：纯 Release 下第一次执行曾闪 cmd 窗口 → 去掉 `AllocConsole`（`e948047`），待 Release 复测确认无闪窗且输出正常。
+
+**结论：`execute-assembly`（out-of-process + in-process）功能 PASS（闪窗修复待复测确认）。**

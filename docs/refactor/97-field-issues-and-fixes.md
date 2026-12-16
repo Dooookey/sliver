@@ -1210,3 +1210,11 @@ payload（Donut 转换后的 shellcode）或 VM 环境。`0xC0000409`（fast-fai
 | CMake | 平台源列表加 `execasm.c`；`sliver_core` 追加链接 `oleaut32`（SAFEARRAY/SysAllocString） |
 | 门禁 | Windows 构建 ✓、WSL `-Werror` + `ctest 16/16` ✓、session harness ✓（`-Port 19448`） |
 | 待验收 | 见 `104 §51`：`execute-assembly -i …/asm_ok.exe hi there` → Output `exec-assembly ok hi,there`，且不产生宿主进程 |
+
+
+**2026-12-16 in-process 修复链与收口：**
+1) `GetDefaultDomain` 返回裸 IUnknown CCW，必须 `QueryInterface(IID_AppDomain)` 后再按 `AppDomainVtbl` 调 `Load_3`（否则下标 45 是堆内 stub，调用崩溃）→ `70378ed`；
+2) 参数 `SAFEARRAY<VARIANT>` 清理时 `VariantClear` 已释放内层 `SAFEARRAY<BSTR>`，又 `SafeArrayDestroy` 一次 → double free，Invoke 后崩 → `38e4bff`；
+3) 真机通过：`execute-assembly -i …/asm_ok.exe hi there` → `Output: exec-assembly ok hi,there`；`-r v4.0.30319`、`-M -E` 同样通过；日志 `drain done out=27 err=0`、会话不掉；
+4) 纯 Release 首次执行闪 cmd 窗口（`AllocConsole` 导致）→ 去掉 `AllocConsole`，仅 `CreatePipe`+`SetStdHandle`（.NET Console 对非控制台句柄按重定向处理）→ `e948047`，待 Release 复测确认。
+`104 §51.5`。
