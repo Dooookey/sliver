@@ -1014,3 +1014,6 @@ Linux 无参数调用 `procdump` → `Invalid process target`（预期）。**�
 | 还需排除 | ① Kali `sshd` 是否在 `192.168.109.142:22` 监听（`ss -ltn | grep :22` 未起 / 密码 / 权限问题会让 ssh 挂或慢）；② `-i` 已是控制台侧路径（`os.ReadFile`，见 `104 §46.8`），本轮路径正确 |
 | 修复方向 | 不在 session 读循环里同步等待子进程：把 `ssh` 的执行+等待+输出收集放到 worker 线程（回复由 dispatch 线程异步回写），或给 `sliver_ssh_exec` 设较短上限并保证会话心跳不被阻塞 |
 | 备注 | `104 §46.8` 的验收命令不变（路径正确）；修复后复测同一条 |
+
+
+**修复（2026-12-17，子模块 @ffebbd8）**：`handle_ssh_command` 改为 `run_ssh_command`（原同步逻辑）；新 `handle_ssh_command` 复制请求到 `ssh_job_t`、起 detached worker（execute 同款）并返回 `-2`；worker 用 `sliver_rpc_send_async(SLIVER_MSG_SSH_COMMAND_REQ)` 回写结果。Kali 环境已确认正常（`sshd` 监听 22，手工 `ssh -i ~/.ssh/id_ed25519 -l kali 192.168.109.142 id` 成功）。门禁：Windows 构建 ✓、WSL `-Werror` ✓、`ctest 16/16` ✓、session harness `P2 SSH ok` ✓；**待真机复测**。
