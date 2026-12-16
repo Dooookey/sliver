@@ -2630,3 +2630,16 @@ execute-assembly -p notepad.exe D:/GOPATH/src/C2/sliver/asm_ok.exe hi there
 ### 50.4 判定
 - Output 出现 `exec-assembly ok hi,there` + `asm_ok.txt` 生成 + 会话稳定 → **`execute-assembly`（out-of-process）PASS**。
 - 已知差异：`-i/--in-process`（`InvokeInProcExecuteAssemblyReq`，CLR 进程内托管）未实现，不在本次验收范围。
+
+### 50.5 验收结果（2026-12-16，Windows Release session+mtls，**PASS**）
+
+源码 `24b867b8`（ALLIED_SELF/5e56ebe7）：
+```
+execute-assembly -p notepad.exe D:/GOPATH/src/C2/sliver/asm_ok.exe hi there
+[*] Output:
+exec-assembly ok hi,there
+```
+- 服务端 Donut 转换 + 植入体宿主注入链路生效（宿主 stdout 回传 `exec-assembly ok hi,there`）；
+- Linux 侧客户端把该命令限制为 Windows-only（`RestrictTargets(WindowsCmdsFilter)`），与官方一致；
+- 已知差异：`-i/--in-process`（`InvokeInProcExecuteAssemblyReq`，CLR 进程内托管）未实现，不在本次范围。
+**结论：`execute-assembly`（out-of-process）PASS。**

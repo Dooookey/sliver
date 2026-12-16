@@ -1191,3 +1191,7 @@ payload（Donut 转换后的 shellcode）或 VM 环境。`0xC0000409`（fast-fai
 | harness | EXECASSEMBLY-PROC 改为验证"宿主无法启动→`cannot start the host process`"；EXECASSEMBLY-ARGS 现返回 `Process is required`（断言仍是"不报 not implemented"） |
 | 门禁 | Windows 构建 ✓、WSL `-Werror`+`ctest 16/16` ✓、session harness ✓（`-Port 19448`） |
 | 待验收 | 见 `104 §50`：.NET 测试程序集（csc 编译）经 `execute-assembly -p notepad.exe` 运行，检查桌面标记文件与 Output |
+
+
+**2026-12-16 `execute-assembly` 收口（PASS）：** Windows Release（24b867b8）`execute-assembly -p notepad.exe asm_ok.exe hi there` →
+`Output: exec-assembly ok hi,there`；Linux 侧客户端限 Windows-only（与官方一致）。`-i/--in-process` 仍未实现（差异记录）。`104 §50.5`。
