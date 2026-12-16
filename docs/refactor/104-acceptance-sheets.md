@@ -2531,3 +2531,43 @@ sideload -p /bin/bash D:/GOPATH/src/C2/sliver/sl.so hello world
 - 错误用例 `sideload -p no-such-host.exe …` 由 harness 断言（`cannot start the host process`）。
 
 **结论：`sideload` 双平台验收通过**（Linux .so + LD_PRELOAD/LD_PARAMS；Windows EXE payload + 标记文件；DLL 限制=官方一致）。
+
+---
+
+## 49. `spawndll`（Windows-only，完整功能验收）
+
+### 49.1 前置
+
+服务端要求 DLL 含导出函数名匹配 `-e`（默认 `ReflectiveLoader`）；它用 `getExportOffsetFromMemory` 求**文件偏移**，植入体把原始 DLL 字节写进宿主后在 `Data+Offset` 建远程线程（线程参数=Args 拼接串）。测试用一个**无导入、位置无关**的桩函数（返回特征退出码，便于在 `--debug` 日志确认真的执行了）：
+
+```c
+// sl_refl.c  (x64 Native Tools)
+__declspec(dllexport) unsigned int __stdcall ReflectiveLoader(void *p) {
+    (void)p;
+    return 0x1234;
+}
+```
+```powershell
+cl /nologo /LD /GS- /NODEFAULTLIB /ENTRY:ReflectiveLoader sl_refl.c /Fe:sl_refl.dll
+```
+（需要真正的反射加载器时用 sRDI 的 ReflectiveLoader，这里只验协议链路。）
+
+### 49.2 命令（`-p` 宿主，默认 `c:\windows\system32\notepad.exe`；`-e` 导出名，默认 `ReflectiveLoader`）
+
+```text
+spawndll -p notepad.exe D:/GOPATH/src/C2/sliver/sl_refl.dll
+```
+
+### 49.3 期望 vs 实测
+
+| 项 | 期望 | 实测 |
+|---|---|---|
+| 命令返回 | 无 rpc error（`Result` 为空属预期：宿主 stdout/stderr 无输出） | |
+| `--debug` 日志 | `sideload: host pid … remote … offset <非0> len …` 与 `remote thread exit code 0x00001234` → 证明在导出偏移处执行 | |
+| 宿主 | Kill=1（默认）时被终止；会话不掉线（`ping`/`whoami`） | |
+| 错误用例 | `spawndll -p no-such-host.exe D:/GOPATH/src/C2/sliver/sl_refl.dll` → `cannot start the host process` | |
+| 错误用例 | 不带 ProcessName（直接发 RPC 才有）→ `ProcessName is required`（harness 已断言） | |
+
+### 49.4 判分
+- 命令成功返回 + 日志 `remote thread exit code 0x00001234` + 会话稳定 → **`spawndll` PASS**。
+- 若退出码仍 `0xC0000409`（与 sideload 的 DLL 同）→ 记录为同环境的 Donut/CRT 类限制或桩函数问题（桩无 CRT 导入，理论不应 fast-fail）。

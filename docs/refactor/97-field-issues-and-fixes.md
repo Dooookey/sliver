@@ -1160,3 +1160,16 @@ payload（Donut 转换后的 shellcode）或 VM 环境。`0xC0000409`（fast-fai
 **2026-12-16 收口（`sideload` PASS）：** ① `sl_marker.dll` → 线程退出 `0xC0000409`（CRT 在 Donut 手动映射下 fast-fail，官方 Go 植入体一致）；
 ② `sl_marker.exe` → 线程退出 `0x00000000`，桌面出现 `sl_ok.txt`（内容 `ok`），宿主被终止、会话不掉。
 控制台 Output 为空属预期（Result=宿主 stdout/stderr，Donut shellcode 的输出不接宿主管道；官方同）。`sideload` 双平台 PASS。
+
+---
+
+## 89. `spawndll` 完整功能补齐（2026-12-16，实现完成，待真机验收）
+
+| 项 | 内容 |
+|---|---|
+| 参照 | 服务端 `server/rpc/rpc-tasks.go: SpawnDll`（先 `getExportOffsetFromMemory(Data, EntryPoint)` 求导出函数**文件偏移**，再发 `SpawnDllReq{Data, ProcessName, Offset, Args, Kill, PPid, ProcessArgs}`）；植入体 `taskrunner.SpawnDll` |
+| 改动（子模块 @2ace6a2） | `sliver_sideload_req_t` 增加 `offset`；win32 `spawn_dll_run` 的 `CreateRemoteThread` 起始地址改为 `remote + offset`；`sliver_sideload_run` / `sliver_spawndll_run` 共用；POSIX `sliver_spawndll_run` 返回 UNSUPPORTED（Windows-only）；`handle_spawn_dll` 改为完整解码 + worker 线程（`sliver_rpc_send_async(SLIVER_MSG_SPAWN_DLL)`），Result 写 field 1；空请求 → `Data is required`，Data 无 ProcessName → `ProcessName is required` |
+| harness | spawn-dll 三条改为：空请求 `Data is required`、不可达宿主 `cannot start the host process`、缺 ProcessName `ProcessName is required` |
+| 门禁 | Windows 构建 ✓、WSL `-Werror` + `ctest 16/16` ✓、session harness ✓（`-Port 19448`） |
+| 待验收 | 见 `104 §49`：最小"反射 DLL 桩"（导出 `ReflectiveLoader` 返回特征退出码 0x1234）在 `--debug` 日志里看 remote thread exit code |
+| 备注 | 宿主启动失败文案前缀仍是 `sideload:`（共用 spawn_dll_run 的错误文本），仅文案不统一 |
