@@ -1017,3 +1017,11 @@ Linux 无参数调用 `procdump` → `Invalid process target`（预期）。**�
 
 
 **修复（2026-12-17，子模块 @ffebbd8）**：`handle_ssh_command` 改为 `run_ssh_command`（原同步逻辑）；新 `handle_ssh_command` 复制请求到 `ssh_job_t`、起 detached worker（execute 同款）并返回 `-2`；worker 用 `sliver_rpc_send_async(SLIVER_MSG_SSH_COMMAND_REQ)` 回写结果。Kali 环境已确认正常（`sshd` 监听 22，手工 `ssh -i ~/.ssh/id_ed25519 -l kali 192.168.109.142 id` 成功）。门禁：Windows 构建 ✓、WSL `-Werror` ✓、`ctest 16/16` ✓、session harness `P2 SSH ok` ✓；**待真机复测**。
+---
+
+## 80. `ssh` 收口（2026-12-16，PASS）
+
+修复后真机：`ssh -l kali -p 22 -i D:/GOPATH/src/C2/sliver/id_ed25519 192.168.109.142 "id"` → Output `uid=1000(kali) …`，
+会话保持在线；日志 `rpc: ssh kali@192.168.109.142 exit 0 (229/41 bytes)`。StdErr 有一行
+`fcntl(-2, F_GETFL): Bad file descriptor`（Windows OpenSSH 在 NUL stdin 下的噪音，观察项）。
+两次修复：#79 worker 线程（会话不再掉）+ 捕获缓冲按长度编码（输出不再为空）。`104 §46.9`。

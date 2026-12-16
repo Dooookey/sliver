@@ -2305,6 +2305,18 @@ ssh -l kali -p 22 -i D:/GOPATH/src/C2/sliver/id_ed25519 192.168.109.142 "id"
 ```
 期望直接输出 `uid=1000(kali) gid=1000(kali) ...`；不再报 open 错误。
 
+
+### 46.9 复测结果（2026-12-16，Windows session+mtls，**PASS**）
+
+- `ssh -l kali -p 22 -i D:/GOPATH/src/C2/sliver/id_ed25519 192.168.109.142 "id"` →
+  `[*] Output:` `uid=1000(kali) gid=1000(kali) groups=…`，**会话保持在线**（不再 Lost session）；
+- 同一次返回的 `StdErr` 有一行 `fcntl(-2, F_GETFL): Bad file descriptor` —— Windows OpenSSH 客户端在 stdin 为 NUL 设备时打的噪音，不影响命令输出；
+  记为观察项（不影响判定）；
+- 日志证明路径正确：`rpc: ssh kali@192.168.109.142 exit 0 (229/41 bytes)`；
+- 根因链闭环：同步 60 s proc_exec 阻塞读循环（`#79`）→ worker 线程；随后输出为空 → 捕获缓冲非 NUL 终止而 `put_string` 用 `strlen`（本提交按长度编码）。
+
+**结论：`ssh` PASS（成功路径、会话稳定）。** 已知差异/观察：依赖目标机 `ssh` 客户端；密码认证无 key 时明确拒绝（需 sshpass）；`StdErr` 的 fcntl 噪音。
+
 ## 46. `ssh`（B 区第 10 条）
 
 ### 46.1 会话/前置
@@ -2355,3 +2367,40 @@ ssh -l <user> -p 22 -P <password> <host> "id"
 
 - 46.4 前三条（成功路径可用 key 验；失败路径明确失败不挂起）满足 → **`ssh` PASS**；
 - "依赖系统 ssh 客户端、密码非交互受限"作为与官方的差异记录（是否改内置客户端另议，属大改动）。
+
+---
+
+## 47. `portfwd`（B 区第 11 条，**仅 session**；当前只实现 dial）
+
+### 47.1 前置
+
+- **session**（非 beacon）；Windows 或 Linux 均可。客户端 `portfwd` 加了 `flags.RestrictTargets(SessionCmdsFilter)`，beacon 不可用属预期。
+- 目标机可到达一个 TCP 服务（例如 Kali 的 sshd `192.168.109.142:22`）。
+
+### 47.2 命令（三条，看 help：`-r/--remote <host:port>`，`-b/--bind 127.0.0.1:8080`，`-i/--id`）
+
+```text
+portfwd add -r 192.168.109.142:22 -b 127.0.0.1:2222
+portfwd rm -i <上一步返回的 id>
+```
+（另可在控制台看 `portfwd` 列表，如有。）
+
+### 47.3 期望 vs 实测
+
+| 项 | 期望 | 实测（请贴输出） |
+|---|---|---|
+| `portfwd add …` | 返回 portfwd id、绑定 `127.0.0.1:2222` 成功 | |
+| 控制台上验证转发端口 | `Test-NetConnection 127.0.0.1 -Port 2222`（PowerShell）或 `nc -zv 127.0.0.1 2222` 成功；最好能 `ssh -p 2222 -l kali 127.0.0.1 id` 拿到 `uid=1000(kali)` | |
+| `portfwd rm -i <id>` | 移除成功；转发端口不再接受连接 | |
+| 错误用例：`portfwd add -r 127.0.0.1:59999 -b 127.0.0.1:2223` | 连接失败明确报错（或工具标记失败）；不崩溃、会话不掉 | |
+| 回归 `whoami`/`ping` | 正常 | |
+
+### 47.4 说明
+
+- 我方当前只实现 **dial** 方向（目标 → 远端），没有完整 `portfwd` 语义（`rportfwd` 未实现）；
+- 控制台绑定发生在**控制台机器**（`-b` 的本地地址），`-r` 是**目标机视角**的主机端口。
+
+### 47.5 判定
+
+- `portfwd add` 成功且通过绑定端口能访问到远端服务；`rm` 后关闭；错误端口明确失败 → **`portfwd`（dial）PASS**；
+- 若 add 成功但访问不通 → 记录为缺陷并贴输出。
