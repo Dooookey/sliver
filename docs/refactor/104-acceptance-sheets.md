@@ -2696,3 +2696,34 @@ execute-assembly -i -M -E D:/GOPATH/src/C2/sliver/asm_ok.exe hi there
 - 桌面 `asm_ok.txt` 生成、内容正确；会话在线；进程内执行、无新宿主进程。
 
 **结论：`execute-assembly`（out-of-process + in-process）双路径 PASS，完全对齐官方（含 -r/-M/-E）。**
+
+---
+
+## 52. `migrate`（Windows-only）
+
+### 52.1 前置
+
+- Windows session；目标机里有一个**同用户、同会话、x64** 的目标进程（例如手动打开 `notepad.exe`；也可以 `execute -o notepad.exe` 之类产生）；
+- 服务端生成新的 shellcode（或取缓存）并注入；注入成功后新植入体会回连注册新 session；我方**不终止旧 session**（与参考一致）。
+
+### 52.2 命令（`-p/--pid` 或 `-n/--process-name`，`--shellcode-encoder` 由服务端/client 处理）
+
+```text
+migrate -n notepad.exe
+migrate -p <notepad 的 PID>
+```
+
+### 52.3 期望 vs 实测
+
+| 项 | 期望 | 实测 |
+|---|---|---|
+| `migrate -n notepad.exe` | 返回成功（无 rpc error）；随后 `sessions` 出现**新 session**（服务端生成的名字，windows/amd64），旧 session 仍在 | |
+| `migrate -p <pid>` | 同上 | |
+| 目标进程 | 新 session 的进程是 `notepad.exe`（`ps`/`info` 可见） | |
+| 错误用例：`migrate -p 999999` | 失败并带错误文本（`injection into pid … failed` 形态） | |
+| 错误用例：`migrate -n no-such-proc.exe` | 无 Err 文本（Success=false，客户端提示失败/无输出）；会话不掉 | |
+| 回归 | 旧 session `whoami`/`ps` 正常 | |
+
+### 52.4 判定
+- 新 session 注册且宿主为新进程 + 错误用例符合 → **`migrate` PASS**。
+- 说明：`migrate` 的 `ProcName` 匹配是**精确（忽略大小写）**的进程名，不是子串——输入 `notepad` 不会匹配 `notepad.exe`。

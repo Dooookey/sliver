@@ -1224,3 +1224,16 @@ payload（Donut 转换后的 shellcode）或 VM 环境。`0xC0000409`（fast-fai
 `Output: exec-assembly ok hi,there`、桌面 `asm_ok.txt` 内容正确、**无 cmd 闪窗**、会话在线。闪窗的两轮修复：`e948047` 去
 `AllocConsole` → Release 无输出（.NET Console 无控制台时不写）→ `560f86b` 隐藏 helper 控制台（`CREATE_NEW_CONSOLE`+`SW_HIDE`
 → `AttachConsole` → 终止 helper）+ `SetStdHandle` 管道。`104 §51.6`。
+
+---
+
+## 93. `migrate` 对齐官方 handler（2026-12-16，实现完成，待真机验收）
+
+| 项 | 内容 |
+|---|---|
+| 参照 | `implant/sliver/handlers/handlers_windows.go migrateHandler` + `taskrunner.RemoteTask`（Windows-only；`handlers_linux.go` 未注册 `MsgInvokeMigrateReq`） |
+| 官方行为 | `Pid==0` 且 `ProcName==""` → `Migrate{Success=false, Response={}}`（**无 Err 文本**）；`ProcName` 用 `strings.EqualFold(proc.Executable(), ProcName)` **精确忽略大小写匹配**（非子串）；找不到 → 同样空 Response；找到后 `RemoteTask(pid, Data, rwx=false)`（OpenProcess + injectTask：Alloc/Write/VirtualProtectEx(PAGE_EXECUTE_READ)/CreateRemoteThread，不等线程），成功 `Success=true, Pid`，失败 `Success=false, Response.Err=err`；不终止自己 |
+| 我方改动（子模块 @85851e8） | `migrate_name_matches` 由子串改为精确忽略大小写；`pid==0`（无 pid、名字未找到）→ `sliver_empty_response_encode(out, NULL)`（Success 缺省=false + Response{}，无 Err）；`Data` 为空才报 `migrate: Data is required`；注入仍走 `sliver_migrate_inject → sliver_inject_shellcode(pid,data,len,1)`（成功/失败响应形态不变） |
+| harness | 两条 migrate 断言从"报错文本"改为"Err 为空（Success=false）"；`P2 MIGRATE ok` / `P2 MIGRATE-NAME ok` 通过 |
+| 门禁 | Windows 构建 ✓、WSL `-Werror` + `ctest 16/16` ✓、session harness ✓（`-Port 19448`） |
+| 待验收 | 见 `104 §52`：`migrate -n notepad.exe` / `migrate -p <pid>` → 新 session 注册，旧 session 保留（不自杀）；错误用例 |
