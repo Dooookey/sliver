@@ -1173,3 +1173,7 @@ payload（Donut 转换后的 shellcode）或 VM 环境。`0xC0000409`（fast-fai
 | 门禁 | Windows 构建 ✓、WSL `-Werror` + `ctest 16/16` ✓、session harness ✓（`-Port 19448`） |
 | 待验收 | 见 `104 §49`：最小"反射 DLL 桩"（导出 `ReflectiveLoader` 返回特征退出码 0x1234）在 `--debug` 日志里看 remote thread exit code |
 | 备注 | 宿主启动失败文案前缀仍是 `sideload:`（共用 spawn_dll_run 的错误文本），仅文案不统一 |
+
+
+**2026-12-16 `spawndll` 收口（PASS）：** 真机 `--debug` 日志：`host pid 5228 … offset 1024 len 84480`，
+`remote thread exit code 0x00001234`（= 桩函数返回值，证明确在导出偏移执行），宿主终止、会话在线。`104 §49.3`。

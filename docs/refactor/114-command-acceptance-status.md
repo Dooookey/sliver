@@ -30,7 +30,7 @@
 `MEMFILES-LIST/ADD/RM`、`REG`、`REGISTRY-*`（已验收）。
 
 > **更新（2026-12-15）**：`services` 已按 `104 §37` 在 Windows Release session+http 验收通过（见 `97 #68`）；
-> 其余仍在 B 区、待逐条验收：`mount`（Windows+Linux PASS，`104 §38.9`）、`memfiles`（Linux PASS + Windows 拒绝=对齐，`104 §39.8`）、`terminate`（双平台 PASS，`104 §40.8`）、`tasks`（beacon 双平台 PASS，`104 §41.8`）、`extensions list`（双平台 PASS，`104 §42.8`）、`grep`（文件级，双平台 PASS，`104 §43.9`）、`procdump`（Windows PASS，`104 §44.8`）、`runas`（Windows PASS，`104 §45.8`）、`ssh`（双平台 PASS，`104 §46.10`）、`portfwd`（dial，双平台 PASS，`104 §47.9`）、`sideload`（双平台 PASS，`104 §48.6`）、`procdump`、`spawndll`、
+> 其余仍在 B 区、待逐条验收：`mount`（Windows+Linux PASS，`104 §38.9`）、`memfiles`（Linux PASS + Windows 拒绝=对齐，`104 §39.8`）、`terminate`（双平台 PASS，`104 §40.8`）、`tasks`（beacon 双平台 PASS，`104 §41.8`）、`extensions list`（双平台 PASS，`104 §42.8`）、`grep`（文件级，双平台 PASS，`104 §43.9`）、`procdump`（Windows PASS，`104 §44.8`）、`runas`（Windows PASS，`104 §45.8`）、`ssh`（双平台 PASS，`104 §46.10`）、`portfwd`（dial，双平台 PASS，`104 §47.9`）、`sideload`（双平台 PASS，`104 §48.6`）、`spawndll`（Windows PASS，`104 §49.3`）、`procdump`、`spawndll`、
 > `execute-assembly`、`migrate`、`terminate`、`children`、`tasks`、`extensions`、`ssh`、`runas`、`portfwd`、`grep`。
 >
 > 其中部分（如 SERVICES 6 条、MOUNT、IFCONFIG、PROCDUMP、SIDELOAD、EXECASSEMBLY、MIGRATE、EXTENSIONS、SSH、RUNAS…）

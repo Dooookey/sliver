@@ -2571,3 +2571,18 @@ spawndll -p notepad.exe D:/GOPATH/src/C2/sliver/sl_refl.dll
 ### 49.4 判分
 - 命令成功返回 + 日志 `remote thread exit code 0x00001234` + 会话稳定 → **`spawndll` PASS**。
 - 若退出码仍 `0xC0000409`（与 sideload 的 DLL 同）→ 记录为同环境的 Donut/CRT 类限制或桩函数问题（桩无 CRT 导入，理论不应 fast-fail）。
+
+### 49.3 验收结果（2026-12-16，Windows，`--debug`，**PASS**）
+
+日志（源码含 `2ace6a2`，`--debug` 植入体）：
+```
+rpc: type 40 -> handler table row 27
+sideload: host pid 5228 thread 4504 remote 0000023A0BE30000 offset 1024 len 84480 arg 0 kill 1
+sideload: remote thread exit code 0x00001234 (wait rc 0)
+sideload: host pid 5228 terminated, captured 0 bytes
+rpc: spawndll ran in pid 5228 (status 0, 0 bytes)
+```
+- `offset 1024`（服务端 `getExportOffsetFromMemory` 得到的 ReflectiveLoader 文件偏移）非 0，线程入口 = `remote+1024`；
+- **退出码 0x00001234** = 桩函数返回值 → 证明在导出偏移处真的执行了；
+- 宿主进程被终止（Kill=1），会话保持在线。
+**结论：`spawndll` PASS**（Windows-only；POSIX 返回 UNSUPPORTED 与官方一致；错误用例由 harness 覆盖）。
