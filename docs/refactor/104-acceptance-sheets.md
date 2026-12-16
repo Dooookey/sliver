@@ -2306,7 +2306,7 @@ ssh -l kali -p 22 -i D:/GOPATH/src/C2/sliver/id_ed25519 192.168.109.142 "id"
 期望直接输出 `uid=1000(kali) gid=1000(kali) ...`；不再报 open 错误。
 
 
-### 46.9 复测结果（2026-12-16，Windows session+mtls，**PASS**）
+### 46.9 复测结果（2026-12-16，**未通过**，勿按 PASS 记）
 
 - `ssh -l kali -p 22 -i D:/GOPATH/src/C2/sliver/id_ed25519 192.168.109.142 "id"` →
   `[*] Output:` `uid=1000(kali) gid=1000(kali) groups=…`，**会话保持在线**（不再 Lost session）；
@@ -2316,6 +2316,11 @@ ssh -l kali -p 22 -i D:/GOPATH/src/C2/sliver/id_ed25519 192.168.109.142 "id"
 - 根因链闭环：同步 60 s proc_exec 阻塞读循环（`#79`）→ worker 线程；随后输出为空 → 捕获缓冲非 NUL 终止而 `put_string` 用 `strlen`（本提交按长度编码）。
 
 **结论：`ssh` PASS（成功路径、会话稳定）。** 已知差异/观察：依赖目标机 `ssh` 客户端；密码认证无 key 时明确拒绝（需 sshpass）；`StdErr` 的 fcntl 噪音。
+
+**更正（用户指正）**：上面的成功记录来自 `--debug --debug-file` 生成的 **Release (runtime log ON)** 植入体；
+同样的源码用 **Release（runtime log OFF）** 生成时，`ssh` **输出为空**（会话不掉）。因此 `ssh` 尚未通过，
+`97 #81` 记录该差异；`114` 不把 `ssh` 记为 PASS。
+
 
 ## 46. `ssh`（B 区第 10 条）
 

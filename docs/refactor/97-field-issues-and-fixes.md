@@ -1025,3 +1025,13 @@ Linux 无参数调用 `procdump` → `Invalid process target`（预期）。**�
 会话保持在线；日志 `rpc: ssh kali@192.168.109.142 exit 0 (229/41 bytes)`。StdErr 有一行
 `fcntl(-2, F_GETFL): Bad file descriptor`（Windows OpenSSH 在 NUL stdin 下的噪音，观察项）。
 两次修复：#79 worker 线程（会话不再掉）+ 捕获缓冲按长度编码（输出不再为空）。`104 §46.9`。
+---
+
+## 81. `ssh` 在 Release（runtime log OFF）输出为空（2026-12-16，未通过）
+
+| 项 | 内容 |
+|---|---|
+| 现象 | 同源码 `ffebbd8`/`04a3825`：`--debug --debug-file` 生成（Release, runtime log ON）→ `ssh … "id"` 输出 `uid=1000(kali)`；**Release（runtime log OFF）→ 输出为空**（会话不掉） |
+| 排除 | 同一命令、同一 controller 侧 key、同一 Kali sshd；debug 日志显示 `rpc: ssh kali@192.168.109.142 exit 0 (229/41 bytes)`，说明处理逻辑本身正确 |
+| 待查 | 两构建唯一差异是 `SLIVER_DEBUG_LOG`/`SLIVER_LOG_FILE_PRESENT`；疑似与日志带来的时序有关（worker 线程回包过快/过慢的竞态），或 release 构建下 `ssh.exe` 启动/捕获路径的某个条件 |
+| 下一步 | 用 Release + `--debug-file`（INFO 日志开、DEBUG 编译掉）并在 `handle_ssh_command`/`ssh_worker`/`run_ssh_command` 加临时 `LOG_INFO`（入口、线程启动、执行前、收到捕获长度、发送结果）再对比输出 |
