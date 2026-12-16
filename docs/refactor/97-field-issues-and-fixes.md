@@ -1139,3 +1139,12 @@ sideload: host pid 2288 terminated, captured 0 bytes
 线程确实启动（tid 5900，payload 122996 B）后以 `0xC0000409`（STATUS_STACK_BUFFER_OVERRUN / fast-fail，常见于 CFG/GS/CRT invalid-parameter 的 `__fastfail`）退出，
 所以没有标记文件。下一步对照：用**官方 Go 植入体**（`generate --mtls …`）在同一 VM 上跑同一条 `sideload -p notepad.exe …/sl_marker.dll`：
 官方同样失败 → payload/DLL/Donut 环境问题；官方成功 → 我方 `CreateProcess(CREATE_SUSPENDED)` 的宿主状态与 Go 参考的 `exec.Command` 有差异，需逐项比对。
+
+
+**2026-12-16 对照（官方 Go 植入体）：** 官方 `generate --mtls … --os windows --arch amd64 --format exe`
+（WIDE_WRIST，session 04459565）执行同一条 `sideload -p notepad.exe D:/GOPATH/src/C2/sliver/sl_marker.dll`
+**同样只有空 Output**（桌面也没有标记文件）。→ 与 C 植入体行为一致，**不是 C 植入体的缺陷**；问题在
+payload（Donut 转换后的 shellcode）或 VM 环境。`0xC0000409`（fast-fail）常见于 Exploit Protection / CFG / ACG
+拦截手动映射的 shellcode 线程（网络检索有"关掉 Exploit Protection 开关后同类崩溃消失"的报告）。
+下一步（用户侧，可选）：在 VM 的 Windows 安全中心 → Exploit protection 中为 notepad.exe 关闭 CFG/ACG 等开关后，
+对 C 植入体复测同一条命令；或用 EXE 型 payload（Donut 走 exe 入口）再对照。

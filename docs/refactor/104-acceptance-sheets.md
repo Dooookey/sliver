@@ -2508,3 +2508,8 @@ sideload -p /bin/bash D:/GOPATH/src/C2/sliver/sl.so hello world
 
 - **Linux：PASS**。`sideload -p /bin/bash D:/GOPATH/src/C2/sliver/sl.so hello world` → 输出 `sideload ok hello world`（LD_PRELOAD memfd + LD_PARAMS 生效，宿主被 `_exit(0)` 结束，Result 正常回传）。
 - **Windows：未通过**。`sideload -p notepad.exe D:/.../sl_marker.dll` 返回空 Output，桌面无 `sl_ok.txt`。已加 `sideload:` LOG_DEBUG 诊断（`97 #88`），待 `--debug` 构建日志定位。
+
+
+**2026-12-16 官方对照**：官方 Go 植入体（WIDE_WRIST/04459565）跑同一条 `sideload -p notepad.exe …sl_marker.dll`
+同样空 Output、无 sl_ok.txt。→ Windows sideload 的失败与 C 植入体实现无关（环境/Donut/fast-fail 0xC0000409），
+我方与官方行为一致；Linux 侧已 PASS。待用户决定是否在关闭 VM Exploit Protection 后复测以取得真正成功证据。
