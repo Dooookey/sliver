@@ -1056,3 +1056,15 @@ Linux 无参数调用 `procdump` → `Invalid process target`（预期）。**�
 **下一步诊断**：在 `run_ssh_command`/`ssh_worker` 用 `LOG_INFO`（`--debug-file` 构建下可见）打印：
 `handle entry len`、`worker start/end (out.len)`、`exec rc/captured.len/stderr.len`、`send result`；
 并用 `ssh … "echo hello"`（小、单行）、`ssh … "ls /"`（中、多行）、`ssh … "head -3 /etc/passwd"` 区分"大小" vs "多行"。
+
+---
+
+## 83. `ssh` 时有时无（`dup() in/out/err failed`）与 cmd 弹窗（2026-12-16，已修，待复测）
+
+| 项 | 内容 |
+|---|---|
+| 症状 | `ssh …` 有时输出、有时空；`ssh-diag.log` 显示空的那几次：`exec … status=255 cap=0 err=62`，`errtext: dup - ERROR: DuplicatedHandle() :50  dup() in/out/err failed`；另外会出现 cmd 窗口 |
+| 根因 | `src/platform/win32/exec.c` 的 `sliver_proc_exec` 把 NUL stdin 句柄用 `NULL` 安全属性创建（**不可继承**），而子进程用 `STARTF_USESTDHANDLES` + `bInheritHandles=TRUE` 启动；OpenSSH 在 CreateProcess 之后 `dup()` stdin 失败 → ssh 退出 255。是否失败取决于句柄值 → **时有时无**。控制台窗口则是 `create_flags` 未带 `CREATE_NO_WINDOW` |
+| 修复 | NUL stdin 改为 `&sa`（`bInheritHandle=TRUE`，与 stdout/stderr 管道一致）；`CreateProcessA` 前 `create_flags |= CREATE_NO_WINDOW`（子模块 @b0de7dd） |
+| 门禁 | Windows 构建 ✓、WSL `-Werror` + `ctest 16/16` ✓、session harness ✓；**待真机复测**（纯 Release 的 ssh：多次都应有输出、无弹窗） |
+| 关联 | `97 #79`（worker 线程）、`#81`（Release 输出为空）、`#82`（时有时无）、`4db523c`（stderr 走 Response.Err）、`5ed51bb`（errtext 诊断）；这些诊断日志修好后应移除 |
