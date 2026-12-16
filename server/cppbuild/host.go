@@ -563,6 +563,9 @@ func toolchainsFor(hostOS, goos, goarch string) []toolchainProbe {
 					}
 					return false, "clang-cl not found (PATH, LLVM install dir, VS Llvm dir)"
 				}},
+			{Name: "mingw", Tool: "x86_64-w64-mingw32-gcc.exe",
+				Fix:   "install MinGW-w64 (x86_64); set SLIVER_MINGW_BIN or SLIVER_TOOL_PATHS to its bin dir",
+				check: probeSimple("x86_64-w64-mingw32-gcc.exe")},
 		}
 	case hostOS == "windows" && goos == "linux":
 		return []toolchainProbe{
