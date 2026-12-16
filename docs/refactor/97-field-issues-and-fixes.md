@@ -1148,3 +1148,10 @@ payload（Donut 转换后的 shellcode）或 VM 环境。`0xC0000409`（fast-fai
 拦截手动映射的 shellcode 线程（网络检索有"关掉 Exploit Protection 开关后同类崩溃消失"的报告）。
 下一步（用户侧，可选）：在 VM 的 Windows 安全中心 → Exploit protection 中为 notepad.exe 关闭 CFG/ACG 等开关后，
 对 C 植入体复测同一条命令；或用 EXE 型 payload（Donut 走 exe 入口）再对照。
+
+
+**2026-12-16 关 Exploit Protection 后复测：** 对 notepad.exe 关闭 CFG/ACG 等开关后，C 植入体（SILKY_FLAT/cbc12537）
+与官方 Go 植入体（WIDE_WRIST/04459565）跑同一条 `sideload -p notepad.exe …/sl_marker.dll` **仍为空输出**。
+已确认 `sl_marker.dll` 为 PE32+ x64 DLL（machine 0x8664, chars 0x2022），`sl_marker.c` 的 DllMain 写
+`C:\Users\Dokey\Desktop\sl_ok.txt`。下一步：① `--debug` 复测看 remote thread exit code 是否仍为 0xC0000409；
+② 换 EXE payload 走 Donut EXE 路径；③ 用无 CRT 的 DLL（`cl /LD /NODEFAULTLIB /ENTRY:DllMain`）。
