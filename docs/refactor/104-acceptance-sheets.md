@@ -2687,3 +2687,12 @@ execute-assembly -i -M -E D:/GOPATH/src/C2/sliver/asm_ok.exe hi there
 **待确认**：纯 Release 下第一次执行曾闪 cmd 窗口 → 去掉 `AllocConsole`（`e948047`），待 Release 复测确认无闪窗且输出正常。
 
 **结论：`execute-assembly`（out-of-process + in-process）功能 PASS（闪窗修复待复测确认）。**
+
+### 51.6 纯 Release 复测（2026-12-16，560f86b7，**PASS**）
+
+`execute-assembly -i …/asm_ok.exe hi there`、`-i -r v4.0.30319 …`、`-i -M -E …` 三条：
+- **无 cmd 窗口闪现**（隐藏 helper 控制台：CreateProcess(CREATE_NEW_CONSOLE + SW_HIDE) → AttachConsole → TerminateProcess helper）；
+- `Output: exec-assembly ok hi,there`（去掉 AllocConsole 后 .NET 无控制台不输出；改用隐藏控制台 + 管道后恢复捕获）；
+- 桌面 `asm_ok.txt` 生成、内容正确；会话在线；进程内执行、无新宿主进程。
+
+**结论：`execute-assembly`（out-of-process + in-process）双路径 PASS，完全对齐官方（含 -r/-M/-E）。**

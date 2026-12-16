@@ -1218,3 +1218,9 @@ payload（Donut 转换后的 shellcode）或 VM 环境。`0xC0000409`（fast-fai
 3) 真机通过：`execute-assembly -i …/asm_ok.exe hi there` → `Output: exec-assembly ok hi,there`；`-r v4.0.30319`、`-M -E` 同样通过；日志 `drain done out=27 err=0`、会话不掉；
 4) 纯 Release 首次执行闪 cmd 窗口（`AllocConsole` 导致）→ 去掉 `AllocConsole`，仅 `CreatePipe`+`SetStdHandle`（.NET Console 对非控制台句柄按重定向处理）→ `e948047`，待 Release 复测确认。
 `104 §51.5`。
+
+
+**2026-12-16 in-process 最终收口（PASS）：** 纯 Release（`560f86b7`）三条命令（`-i`、`-i -r v4.0.30319`、`-i -M -E`）均
+`Output: exec-assembly ok hi,there`、桌面 `asm_ok.txt` 内容正确、**无 cmd 闪窗**、会话在线。闪窗的两轮修复：`e948047` 去
+`AllocConsole` → Release 无输出（.NET Console 无控制台时不写）→ `560f86b` 隐藏 helper 控制台（`CREATE_NEW_CONSOLE`+`SW_HIDE`
+→ `AttachConsole` → 终止 helper）+ `SetStdHandle` 管道。`104 §51.6`。
