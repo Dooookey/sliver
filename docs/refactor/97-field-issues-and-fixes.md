@@ -1068,3 +1068,15 @@ Linux 无参数调用 `procdump` → `Invalid process target`（预期）。**�
 | 修复 | NUL stdin 改为 `&sa`（`bInheritHandle=TRUE`，与 stdout/stderr 管道一致）；`CreateProcessA` 前 `create_flags |= CREATE_NO_WINDOW`（子模块 @b0de7dd） |
 | 门禁 | Windows 构建 ✓、WSL `-Werror` + `ctest 16/16` ✓、session harness ✓；**待真机复测**（纯 Release 的 ssh：多次都应有输出、无弹窗） |
 | 关联 | `97 #79`（worker 线程）、`#81`（Release 输出为空）、`#82`（时有时无）、`4db523c`（stderr 走 Response.Err）、`5ed51bb`（errtext 诊断）；这些诊断日志修好后应移除 |
+
+---
+
+## 84. `--debug-file`（Release, runtime log OFF）日志在启动后不再写入（2026-12-16，排期）
+
+| 项 | 内容 |
+|---|---|
+| 现象 | `--debug-file C:/Users/Dokey/Desktop/imp_rel.log` 生成的 Release（runtime log OFF）植入体：日志文件只有启动那一行 `[info ] starting from injected config …`，后续 `handshake ok` / `registered as` 等 INFO 行都没有；同一源码用 `--debug`（runtime log ON）生成则日志完整 |
+| 已排除 | 不是 ssh 路径问题（ssh-diag 的 LOG_INFO 同样不出现）；`sliver_log_set_level`/`sliver_log_set_file` 只在 main.c 调用（grep 过），没有后续关闭/重置调用点；`SLIVER_LOG_FILE_PRESENT` 生效（LOG_INFO 在启动行确实写进了文件） |
+| 影响 | `--debug-file` 目前只能拿到启动行；诊断只能靠临时文件写入（ssh-diag 已按用户要求移除） |
+| 计划 | 排期排查：在 `sliver_log_write` 里加一次性自检（g_file/g_level 状态、后续调用次数）或在 `sliver_log_set_file` 之后各处检查 g_file 是否被置空；修复后补一条真机复测（`--debug-file` 生成 → 应有 `session: registered` 等行） |
+| 备注 | 与 `97 #81`（ssh 输出为空）无关：后者已由 stdin 管道修复；本条是日志子系统自身的问题 |
