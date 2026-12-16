@@ -2643,3 +2643,33 @@ exec-assembly ok hi,there
 - Linux 侧客户端把该命令限制为 Windows-only（`RestrictTargets(WindowsCmdsFilter)`），与官方一致；
 - 已知差异：`-i/--in-process`（`InvokeInProcExecuteAssemblyReq`，CLR 进程内托管）未实现，不在本次范围。
 **结论：`execute-assembly`（out-of-process）PASS。**
+
+---
+
+## 51. `execute-assembly -i`（in-process，Windows）
+
+### 51.1 前置
+
+同一 `asm_ok.exe`（见 §50.1）。服务端对 `-i` 走 `InvokeInProcExecuteAssemblyReq`（**装配原样传输，不做 Donut**）。
+
+### 51.2 命令
+
+```text
+execute-assembly -i D:/GOPATH/src/C2/sliver/asm_ok.exe hi there
+execute-assembly -i -r v4.0.30319 D:/GOPATH/src/C2/sliver/asm_ok.exe hi there
+execute-assembly -i -M -E D:/GOPATH/src/C2/sliver/asm_ok.exe hi there
+```
+
+### 51.3 期望 vs 实测
+
+| 项 | 期望 | 实测 |
+|---|---|---|
+| 输出 | `Output:` 含 `exec-assembly ok hi,there`（stdout 经管道回传；stderr 追加在 `\n` 之后） | |
+| 进程 | **不产生新宿主进程**（`ps -f` 无 notepad 子进程；`ps` 里植入体自身仍在线） | |
+| 文件 | 桌面 `asm_ok.txt` 内容 `ok hi,there`（同 §50） | |
+| `-r` | 使用给定运行时（默认 `v4.0.30319`） | |
+| `-M/-E` | 不报错；旁路 patch 生效（日志 `execasm: patched AmsiScanBuffer` 等；Release 无日志） | |
+| 回归 | `whoami`/`ping` 正常、会话不掉 | |
+
+### 51.4 判分
+- 输出有 `exec-assembly ok hi,there` + 无新宿主进程 + 会话稳定 → **`execute-assembly -i` PASS**（`execute-assembly` 即完整对齐官方）。

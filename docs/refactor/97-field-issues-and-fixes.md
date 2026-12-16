@@ -1195,3 +1195,18 @@ payload（Donut 转换后的 shellcode）或 VM 环境。`0xC0000409`（fast-fai
 
 **2026-12-16 `execute-assembly` 收口（PASS）：** Windows Release（24b867b8）`execute-assembly -p notepad.exe asm_ok.exe hi there` →
 `Output: exec-assembly ok hi,there`；Linux 侧客户端限 Windows-only（与官方一致）。`-i/--in-process` 仍未实现（差异记录）。`104 §50.5`。
+
+---
+
+## 91. `execute-assembly -i`（in-process CLR 托管）实现（2026-12-16，实现完成，待真机验收）
+
+| 项 | 内容 |
+|---|---|
+| 消息 | `SLIVER_MSG_INVOKE_IN_PROC_EXECUTE_ASSEMBLY_REQ 102`，响应 `SLIVER_MSG_EXECUTE_ASSEMBLY(36)`；字段 `Data(1)`（原始程序集，服务端不做 Donut）、`Arguments(2)` repeated、`Runtime(3)`、`AmsiBypass(4)`、`EtwBypass(5)` |
+| 实现（`src/platform/win32/execasm.c`，子模块 @006a257） | 按 go-clr 顺序：`CLRCreateInstance`（mscoree.dll）→ `ICLRMetaHost::GetRuntime`（空/`v4` → `v4.0.30319`，否则用 `-r`）→ `ICLRRuntimeInfo::GetInterface(CLSID_CorRuntimeHost)` → `ICorRuntimeHost::Start` → `GetDefaultDomain` → `AppDomain.Load_3(SAFEARRAY<byte>)`（vtable 下标 45）→ `Assembly.get_EntryPoint`（16）→ `MethodInfo.ToString()`（7，签名含 `System.String[]` 才建参数）→ `MethodInfo.Invoke_3`（37：`VT_NULL` 目标 + `SAFEARRAY<VARIANT>` 包 `SAFEARRAY<BSTR>`） |
+| 输出 | 首次调用时 `AllocConsole`（隐藏窗口）+ `CreatePipe` 1 MiB 管道 + `SetStdHandle(STD_OUT/ERR)`；Invoke 后 5×5 ms 静默判断地 drain；`Result = stdout + "\n" + stderr`（与 go-clr `fmt.Sprintf("%s\n%s", …)` 一致） |
+| 旁路 | `-M` 按参考 patch `amsi.dll!AmsiScanBuffer/AmsiInitialize/AmsiScanString` 首字节 0xC3；`-E` patch `ntdll!EtwEventWrite` 首字节 0xC3；`-r` 传给 `GetRuntime` |
+| dispatch | 消息 102 解码 + worker 线程（CLR 加载/调用不阻塞 session 读循环）+ `sliver_rpc_send_async(SLIVER_MSG_EXECUTE_ASSEMBLY)`；POSIX `src/platform/posix/execasm.c` 返回 `not implemented on this platform` |
+| CMake | 平台源列表加 `execasm.c`；`sliver_core` 追加链接 `oleaut32`（SAFEARRAY/SysAllocString） |
+| 门禁 | Windows 构建 ✓、WSL `-Werror` + `ctest 16/16` ✓、session harness ✓（`-Port 19448`） |
+| 待验收 | 见 `104 §51`：`execute-assembly -i …/asm_ok.exe hi there` → Output `exec-assembly ok hi,there`，且不产生宿主进程 |
