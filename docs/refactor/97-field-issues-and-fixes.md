@@ -1080,3 +1080,13 @@ Linux 无参数调用 `procdump` → `Invalid process target`（预期）。**�
 | 影响 | `--debug-file` 目前只能拿到启动行；诊断只能靠临时文件写入（ssh-diag 已按用户要求移除） |
 | 计划 | 排期排查：在 `sliver_log_write` 里加一次性自检（g_file/g_level 状态、后续调用次数）或在 `sliver_log_set_file` 之后各处检查 g_file 是否被置空；修复后补一条真机复测（`--debug-file` 生成 → 应有 `session: registered` 等行） |
 | 备注 | 与 `97 #81`（ssh 输出为空）无关：后者已由 stdin 管道修复；本条是日志子系统自身的问题 |
+
+---
+
+## 85. `ssh` 双平台收口（2026-12-16，PASS）
+
+Linux Release session+mtls（源码 `ec16dcf6`）复测通过：`ssh … "id"` 输出 `uid=1000(kali)`；`cat /etc/passwd`
+全文输出（连续 3 次）；无 `UNPROTECTED PRIVATE KEY FILE` 报错；会话不掉线。
+至此 ssh 在 Windows（`97 #79–#83` 修复后连续 5 次有输出、无弹窗、会话不掉）与 Linux（`ec16dcf6` chmod 0600）
+均通过 → **ssh PASS**。
+遗留（已排期，非阻塞）：`97 #84`（`--debug-file` 只写启动行）。

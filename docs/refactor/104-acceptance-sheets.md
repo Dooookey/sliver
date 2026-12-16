@@ -2409,3 +2409,10 @@ portfwd rm -i <上一步返回的 id>
 
 - `portfwd add` 成功且通过绑定端口能访问到远端服务；`rm` 后关闭；错误端口明确失败 → **`portfwd`（dial）PASS**；
 - 若 add 成功但访问不通 → 记录为缺陷并贴输出。
+
+### 46.10 Linux 复测（2026-12-16，ec16dcf6，PASS）
+
+`ssh -l kali -p 22 -i D:/GOPATH/src/C2/sliver/id_ed25519 192.168.109.142 "id"` → `uid=1000(kali) gid=1000(kali) …`；
+`cat /etc/passwd` 全文返回（连续 3 次）；无 `UNPROTECTED PRIVATE KEY FILE`；会话不掉。
+**结论：`ssh` 双平台 PASS**（Windows：worker 线程 + 按长度编码 + NUL 可继承 + SW_HIDE + ssh 专属 stdin 管道；
+Linux：临时 key chmod 0600）。
