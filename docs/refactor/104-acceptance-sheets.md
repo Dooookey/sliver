@@ -2439,3 +2439,67 @@ Linux：临时 key chmod 0600）。
 （`portfwd.go:364`），`portfwd add` 本身不发；我方 `portfwd add` 行为与之一致（帮参数、延迟 dial 相同）。
 
 **结论：`portfwd`（dial 方向）双平台 PASS。** 已知差异（既存）：仅 dial（`rportfwd` 未实现）。
+
+---
+
+## 48. `sideload`（完整功能验收，Windows + Linux）
+
+### 48.1 前置与准备
+
+**Windows**：服务端会先用 Donut 把输入 PE 转成 shellcode 再发给植入体（`server/rpc/rpc-tasks.go`），所以
+`binPath` 是**控制台机器**上的 DLL/EXE 文件。测试用最小 DLL（DllMain 里写标记文件）或 EXE（写标记文件）。
+
+```c
+// sl_marker.c  ->  cl /LD sl_marker.c  (x64 Native Tools)
+#include <windows.h>
+BOOL WINAPI DllMain(HINSTANCE h, DWORD r, LPVOID p) {
+  if (r == DLL_PROCESS_ATTACH) {
+    HANDLE f = CreateFileA("C:\\Users\\Dokey\\Desktop\\sl_ok.txt", GENERIC_WRITE, 0, NULL,
+                           CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    DWORD n = 0; if (f != INVALID_HANDLE_VALUE) { WriteFile(f, "ok", 3, &n, NULL); CloseHandle(f); }
+  }
+  return TRUE;
+}
+```
+（也可以直接拿系统里任意一个带 DllMain 的 DLL，但产出不确定，建议用上面的标记 DLL。）
+
+**Linux**：`Data` 是 .so 原样发给植入体；宿主进程以 `LD_PRELOAD=<memfd>`、`LD_PARAMS=<args>` 启动，**宿主必须自己退出**，
+植入体等到宿主退出才回包（help 里已写明）。测试用最小 .so（构造函数里打印参数并 `_exit(0)`，需成功后就结束宿主）：
+
+```c
+// sl.c  ->  gcc -shared -fPIC -o sl.so sl.c
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+__attribute__((constructor)) static void run(void) {
+  const char *p = getenv("LD_PARAMS");
+  printf("sideload ok %s\n", p ? p : "");
+  fflush(stdout);
+  _exit(0);
+}
+```
+
+### 48.2 命令
+
+Windows（宿主 `notepad.exe`，默认 `-k` 关闭时 Kill 语义由客户端 `Kill=!keepAlive` 决定）：
+```text
+sideload -p notepad.exe D:/GOPATH/src/C2/sliver/sl_marker.dll
+sideload -p notepad.exe -A "hello" D:/GOPATH/src/C2/sliver/sl_marker.dll
+```
+Linux（宿主 `/bin/bash` 或任意进程；末尾参数是给库的 LD_PARAMS）：
+```text
+sideload -p /bin/bash D:/GOPATH/src/C2/sliver/sl.so hello world
+```
+
+### 48.3 期望 vs 实测
+
+| 平台 | 期望 | 实测 |
+|---|---|---|
+| Windows | 命令正常返回（不报 `not implemented`），桌面出现 `sl_ok.txt`（内容 `ok`）；宿主进程结束后 `ps` 不再有 notepad（Kill=1 default）；会话不掉线 | |
+| Linux | 返回 `sideload ok hello world`（Result），无报错；会话不掉线 | |
+| 错误用例 | 宿主不存在：`sideload -p no-such-host.exe <payload>` → `sideload: cannot start the host process` | |
+| 回归 | `whoami`/`ping`、`ps` 正常 | |
+
+### 48.4 判定
+- Windows 标记文件产生 + 返回成功 + 会话稳定；Linux 返回 `sideload ok hello world`；错误用例明确报错 → **sideload 双平台 PASS**。
+- 若有差异，把完整输出、`ps`/文件检查结果发我。

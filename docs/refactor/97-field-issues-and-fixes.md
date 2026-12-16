@@ -1102,3 +1102,17 @@ Windows（00e09121，id 1，2222→Kali:22）与 Linux（878ec6c6，id 3，2224�
   （`client/core/portfwd.go`）→ add 成功属正常，失败表现为连上后连接被关闭 + 服务端 `log.Printf("[tcpproxy] Failed to dial implant …")`。
 - `portfwd rm -i 0` 报 `Must specify a valid portfwd id`：id 从 1 自增，正常。
 - `-k/--keepalive` 只在每连接 `Portfwd` RPC 的 `KeepAlive` 字段出现，`add` 不发；与我方一致。
+
+---
+
+## 87. `sideload` 完整功能补齐（2026-12-16，实现完成，待真机验收）
+
+| 项 | 内容 |
+|---|---|
+| 背景 | 之前只做拒绝路径（ProcessName 非空即拒）→ 用户指出本分支目标是对齐官方、必须实现完整功能 |
+| 参照 | `implant/sliver/taskrunner/task_windows.go: SpawnDll`、`task_linux.go: Sideload`；服务端 `server/rpc/rpc-tasks.go: Sideload` 在 Windows 上先 `generate.DonutShellcodeFromPE`（Args/EntryPoint/IsDLL/IsUnicode 在服务端消耗掉），植入体只收 Data/ProcessName/Kill/PPid/ProcessArgs |
+| 改动 | 解码补齐 Args(3)/Kill(5)/PPid(10)/ProcessArgs(11)（repeated 以空格 join）；Windows 平台：挂起创建宿主 + 管道 + 可选 PPid 伪造 → VirtualAllocEx/WriteProcessMemory → VirtualProtectEx(PAGE_EXECUTE_READ) → CreateRemoteThread(payload, args 或 NULL)；Kill=1 等线程结束、TerminateProcess、Result=stdout+stderr；Kill=0 立即返回空 Result、宿主存活。Linux 平台：memfd(0755) + LD_PRELOAD=/proc/<pid>/fd/<fd> + LD_PARAMS=<args>，等待宿主退出，stderr 非空即报错（丢 stdout），否则 Result=stdout；macOS：临时文件 + DYLD_INSERT_LIBRARIES + LD_PARAMS |
+| handler | 放到 worker 线程（等待宿主/线程不能阻塞 session 读循环），`sliver_rpc_send_async(SLIVER_MSG_SIDELOAD)` 回写；Result 用 field 1 按长度编码 |
+| harness | `SIDELOAD-REMOTE` 改为验证"宿主无法启动时明确报错 `sideload: cannot start the host process`"（不再期待旧拒绝）；空请求仍答 `Data is required` |
+| 门禁 | Windows 构建 ✓；WSL `-Werror` + `ctest 16/16` ✓；session harness ✓（本轮 9448 端口被 DSH GUI 占用，用 `-Port 19448` 跑通） |
+| 待验收 | 见 `104 §48`：Windows（DLL/EXE 经 Donut 注入 notepad 等宿主，产出标记文件）与 Linux（.so 经 LD_PRELOAD 注入宿主，stdout 经 LD_PARAMS 验证） |
