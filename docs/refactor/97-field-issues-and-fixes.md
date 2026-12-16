@@ -965,3 +965,6 @@ Windows、Linux session+mtls 双端证据一致：
 命中数与行号本身正确（Windows http 2 行、hello 1 行；Linux hello 1 行）。修复涉及 `src/proto` + `src/rpc`（共享层），按 `110` 全矩阵 + 双平台 grep 复测。
 
 ---
+
+
+**修复（2026-12-16，子模块 @3a4ab8a）**：`sliver_grep_hit_t` 增 `match_start/match_end` + before/after；`sliver_grep_encode` 写 `Positions(2)`（`{Start=1,End=2}`，由 `strstr` 偏移算出）与 `LinesBefore(4)`/`LinesAfter(5)`；`handle_grep_v2` 先 `sliver_fs_is_dir(path)==1` → 双端一致返回 `grep: path is a directory (recursive search is not supported)`。门禁：WSL `-Werror` + ctest 16/16、Windows 构建、session harness 均通过；**待真机复测 `grep`**。
