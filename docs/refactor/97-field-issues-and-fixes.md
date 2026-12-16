@@ -971,3 +971,11 @@ Windows、Linux session+mtls 双端证据一致：
 
 **复测（2026-12-16）：用户验收通过**（`104 §43.9`）。残留观察项：Windows `-A 1`/`-B 1` 无上下文块（`-A 3` 有）；
 Windows `-r` 仍报 `cannot read path`（未走目录守卫，疑 `sliver_fs_is_dir` 在 Windows 返回非 1）；递归仍未实现；`-i`/`-e` 未解码。
+---
+
+## 76. `procdump` 收口（2026-12-16，PASS）
+
+Windows session+mtls：`procdump -p 1632 -s test.dmp` → `Process dump stored in: test.dmp`；文件实为**控制台侧**
+`D:\GOPATH\src\C2\sliver\test.dmp`（32988 B，头 `MDMP`）。`-s` 是控制台本地路径（`PrintProcessDump` 用 `os.OpenFile`），
+不是目标机路径——这解释了用户"找不到文件"；`C:/Users/Dokey/...` 在操作机不存在 → `Error creating file`。
+Linux 无参数调用 `procdump` → `Invalid process target`（预期）。**结论：PASS**；使用提示已写入 `104 §44.8`。

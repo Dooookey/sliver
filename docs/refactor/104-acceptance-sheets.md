@@ -2148,6 +2148,23 @@ grep "(不存在的词)" <远端文本文件>
 
 ---
 
+
+### 44.8 验收结果（2026-12-16，Windows session+mtls，PASS）
+
+- `procdump -p 1632 -s test.dmp` → `[*] Process dump stored in: test.dmp`；
+  **该文件在控制台所在机器的工作目录**（`D:\GOPATH\src\C2\sliver\test.dmp`，32988 字节，文件头 `MDMP`），
+  不在目标机桌面——这是 Sliver 的既有语义：`procdump -s` 是**控制台本地路径**（`client/command/processes/procdump.go: PrintProcessDump`
+  用 `os.OpenFile(saveTo, …)` 本地写文件；不带 `-s` 时写 `os.CreateTemp`），不是目标机路径；
+- `-s C:/Users/Dokey/Desktop/test.dmp` 报 `Error creating file: open …: The system cannot find the path specified`：
+  同因（操作机上没有 `C:/Users/Dokey/Desktop`）；
+- `-s C:\Users\Dokey\Desktop\test.dmp` 打成了 `C:UsersDokeyDesktoptest.dmp`：控制台输入把反斜杠吃掉（输入层问题，不是命令缺陷）；
+- Linux `procdump`（无参数）→ `[!] Invalid process target`：符合预期（必须给 `-p` 或 `-n`）；
+- Linux 未做有效转储测试（本轮无 Linux 转储样本）。
+
+**判定：`procdump` PASS（Windows 转储有效：MDMP / 32988 B）。** 目标机原生转储（Linux）与错误用例另行记录。
+
+**结论/用法提示**：`-s` 给**控制台机器**上可写的路径；相对路径落在控制台当前工作目录；要看转储就在控制台机器上看。
+
 ## 44. `procdump`（B 区第 8 条）
 
 ### 44.1 会话/前置
@@ -2195,3 +2212,53 @@ procdump -n notepad -s C:/Users/Dokey/Desktop/test2.dmp
 ### 44.7 判定
 
 - 44.4 满足 + 44.5 明确失败 → **`procdump` PASS**；POSIX 若明确拒绝，记录为"未实现（与官方差异）"。
+
+---
+
+## 45. `runas`（B 区第 9 条，Windows 专属）
+
+### 45.1 会话/前置
+
+- Windows Release 植入体（session 或 beacon）；
+- 需要一组**有效凭据**（本地账号或域账号）才能验成功路径；没有有效凭据时只验**拒绝路径**。
+
+### 45.2 技术对比
+
+| 项 | 官方 Go 植入体 | 我方 C 植入体 |
+|---|---|---|
+| 请求 | `RunAsReq{Username=1, ProcessName=2, Args=3, Domain=4, Password=5, ShowWindow=6, NetOnly=7, Request=9}` | 同（`handle_runas`） |
+| 行为 | `CreateProcessWithLogonW`（`NetOnly` 用 `LOGON_NETCREDENTIALS_ONLY`）启动新进程 | 平台层同（`src/platform/win32/runas.c`）；harness 有 `P2 RUNAS ok`（错误凭据拒绝断言） |
+| POSIX | 无此命令语义 | `gui` 平台限制可拒绝 |
+
+### 45.3 带参数的命令（flag 以 `--help` 为准：`-P`=password，`-p`=process，`-a`=args，`-d`=domain）
+
+```text
+runas -u <user> -P <password> -d <domain> -p notepad -a ""
+runas -u <user> -P 错误的密码 -d <domain> -p notepad
+```
+
+### 45.4 期望 vs 实测
+
+| 命令 | 期望 | 实测（请贴输出） |
+|---|---|---|
+| 有效凭据 `runas … -p notepad` | 成功，目标机上出现新进程（`ps` 可见，owner 为新用户） | |
+| 无效凭据/密码 | 明确失败（win32 1326 等），不崩溃、会话不掉 | |
+| 回归 | `whoami` / `ping`（session）正常 | |
+
+（若手上没有有效凭据：只做错误凭据拒绝，成功路径记 NOTE。）
+
+### 45.5 错误用例
+
+| 命令 | 期望 |
+|---|---|
+| 空用户名 `runas -p notepad` | 明确报错（参数缺失） |
+| `runas -u nosuchuser -P x -p notepad` | 明确失败（win32 1326/1327），不崩溃 |
+
+### 45.6 排障
+
+- 记录输出与 win32 码；记录 `ps` 里是否出现新进程（成功时）；
+- 若返回成功但进程不存在：缺陷（假成功）。
+
+### 45.7 判定
+
+- 错误凭据明确失败（含 win32 码） + 有有效凭据时成功且进程可见 → **`runas` PASS**；无有效凭据 → 记 NOTE。
