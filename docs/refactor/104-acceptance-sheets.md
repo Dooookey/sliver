@@ -2513,3 +2513,21 @@ sideload -p /bin/bash D:/GOPATH/src/C2/sliver/sl.so hello world
 **2026-12-16 官方对照**：官方 Go 植入体（WIDE_WRIST/04459565）跑同一条 `sideload -p notepad.exe …sl_marker.dll`
 同样空 Output、无 sl_ok.txt。→ Windows sideload 的失败与 C 植入体实现无关（环境/Donut/fast-fail 0xC0000409），
 我方与官方行为一致；Linux 侧已 PASS。待用户决定是否在关闭 VM Exploit Protection 后复测以取得真正成功证据。
+
+
+### 48.6 Windows 复测结论（2026-12-16，PASS with notes）
+
+`--debug` 日志（C 植入体，`97 #88` 诊断）：
+
+| payload | 线程退出码 | 结果 |
+|---|---|---|
+| `sl_marker.dll`（122996 B Donut shellcode） | `0xC0000409`（fast-fail） | 无 `sl_ok.txt`；**官方 Go 植入体同命令同样空输出、无文件** |
+| `sl_marker.exe`（30836 B Donut shellcode） | `0x00000000` | **桌面生成 `sl_ok.txt`，内容 `ok`**；宿主被终止；会话不掉 |
+
+- **控制台空 Output 属预期**：`Result` 是宿主进程（notepad）的 stdout/stderr，Donut shellcode 是 exe 的 main 在 notepad 线程里跑，
+  它的标准输出没有接到宿主管道上 → captured 0 字节；官方 Go 植入体同样如此（对照实验已证实）。
+- **DLL 走 Donut 手动映射时 CRT 初始化 fast-fail（0xC0000409）**：官方 Go 植入体一模一样 → 环境/Donut/CRT 的既存限制，
+  非 C 植入体差异（关 Exploit Protection 后仍同）。验收用 EXE payload 证明链路（宿主启动→写 payload→远端线程→等线程→杀宿主）；
+- 错误用例 `sideload -p no-such-host.exe …` 由 harness 断言（`cannot start the host process`）。
+
+**结论：`sideload` 双平台验收通过**（Linux .so + LD_PRELOAD/LD_PARAMS；Windows EXE payload + 标记文件；DLL 限制=官方一致）。

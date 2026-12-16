@@ -1155,3 +1155,8 @@ payload（Donut 转换后的 shellcode）或 VM 环境。`0xC0000409`（fast-fai
 已确认 `sl_marker.dll` 为 PE32+ x64 DLL（machine 0x8664, chars 0x2022），`sl_marker.c` 的 DllMain 写
 `C:\Users\Dokey\Desktop\sl_ok.txt`。下一步：① `--debug` 复测看 remote thread exit code 是否仍为 0xC0000409；
 ② 换 EXE payload 走 Donut EXE 路径；③ 用无 CRT 的 DLL（`cl /LD /NODEFAULTLIB /ENTRY:DllMain`）。
+
+
+**2026-12-16 收口（`sideload` PASS）：** ① `sl_marker.dll` → 线程退出 `0xC0000409`（CRT 在 Donut 手动映射下 fast-fail，官方 Go 植入体一致）；
+② `sl_marker.exe` → 线程退出 `0x00000000`，桌面出现 `sl_ok.txt`（内容 `ok`），宿主被终止、会话不掉。
+控制台 Output 为空属预期（Result=宿主 stdout/stderr，Donut shellcode 的输出不接宿主管道；官方同）。`sideload` 双平台 PASS。
