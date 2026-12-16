@@ -103,6 +103,9 @@ func (rpc *Server) GenerateCpp(ctx context.Context, req *clientpb.GenerateReq) (
 	// BuildType selects the CMake configuration. An unknown value is not silently corrected: the operator asked
 	// for something specific and should hear that it is not a thing.
 	buildOpts := cppbuild.Options{}
+	// --toolchain was only honoured by the dry-run path; the real build silently used the automatic
+	// choice. Copy it so "--toolchain mingw" actually reaches cppbuild.Plan/Build.
+	buildOpts.Toolchain = strings.TrimSpace(req.GetToolchain())
 	// Per-request source override, so an operator whose tree lives outside the searched locations does not have
 	// to restart the server with SLIVER_CPP_SRC set.
 	buildOpts.SourceDir = strings.TrimSpace(req.GetCppSource())
