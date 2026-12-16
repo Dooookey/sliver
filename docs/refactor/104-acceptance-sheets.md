@@ -2075,6 +2075,25 @@ extensions
 
 **结论：`grep` 未通过**（计数/行号正确，但文本与上下文丢失、`-r` 跨平台不一致）。修复方向：编码 Positions(2)（Start/End 由匹配偏移算出）+ LinesBefore(4)/LinesAfter(5)；`grep_file_ctx` 前 `stat` 判目录：递归未实现时**两端一致地明确报错**（或实现递归）。改动层 `src/proto` + `src/rpc` → 共享层，按 `110` 走全矩阵 + 双平台真机复测 `grep`。
 
+
+### 43.9 复测结果（2026-12-16，Windows+Linux session+mtls，**用户验收通过**）
+
+| 命令 | Windows（OUTSTANDING_EXTREME） | Linux（GENEROUS_ACRYLIC） |
+|---|---|---|
+| `grep "hello" result.txt` | `result.txt: Line 20: hello`（文本已出现） | `result.txt: Line 5: hello` |
+| `grep -A` / `-B` | `-A 3`/`-B 3` 显示 `(match on line 20)` + 上下文；**`-A 1`/`-B 1` 未出现上下文块** | `-A 1`/`-B 1` 正常显示上下文 |
+| 不存在的词 | `Found 0 matching lines` | 同 |
+| `-r` 目录 | **`grep: cannot read path`**（与 Linux 文案不一致） | `grep: path is a directory (recursive search is not supported)` |
+| 回归 | `whoami` / `ping` 正常 | 同 |
+
+**结论：用户验收通过**（文件级 grep：文本与上下文已可见，-r 不再静默 0）。
+
+**残留观察项（不阻塞，记录待查）**
+
+1. Windows 上 `-A 1` / `-B 1` 没有上下文块（`-A 3` / `-B 3` 有）→ 上下文条数的边界可能 off-by-one（Linux 的 `-A 1` 正常）；
+2. Windows 的 `-r` 仍报 `grep: cannot read path`，未走到新加的目录守卫（`sliver_fs_is_dir` 在 Windows 上可能未返回 1）；
+3. 递归搜索仍未实现；`-i` / `-e` 仍未解码。
+
 ## 43. `grep`（B 区第 7 条）
 
 ### 43.1 会话/前置
@@ -2126,3 +2145,53 @@ grep "(不存在的词)" <远端文本文件>
 
 - 43.4 全部满足 + 43.5 的 `-r` 行为符合"明确报错或实现递归" → **`grep` PASS（文件级）**；
 - 递归 / `-i` / `-e` 记为功能缺口，是否补由你决定（若补，按 `src/rpc` 共享层走全矩阵）。
+
+---
+
+## 44. `procdump`（B 区第 8 条）
+
+### 44.1 会话/前置
+
+- Windows Release 植入体（session 或 beacon）；Linux 可顺测一条（若未实现应明确拒绝）。
+- 先准备一个测试进程（如 `execute --background notepad`），记下 PID。
+
+### 44.2 技术对比
+
+| 项 | 官方 Go 植入体 | 我方 C 植入体 |
+|---|---|---|
+| 请求 | `ProcessDumpReq{Pid=1, Timeout=2, Request=9}` | 同（`handle_procdump`） |
+| Windows 实现 | `MiniDumpWriteDump` 写转储文件（`Dump` 返回文件数据/路径） | 平台层同（`sliver_proc_dump`，`P2 PROCDUMP ok` 的 harness 断言覆盖） |
+| POSIX | 参考实现走 `gcore`/ptrace 路径（或拒绝） | 以实测为准：未实现时应返回明确错误，不是空成功 |
+| 失败 | 权限不足/进程不存在 → `Response.Err` | 同 |
+
+### 44.3 带参数的命令
+
+```text
+procdump -p <PID> -s C:/Users/Dokey/Desktop/test.dmp
+procdump -n notepad -s C:/Users/Dokey/Desktop/test2.dmp
+```
+
+### 44.4 期望 vs 实测
+
+| 命令 | 期望 | 实测（请贴输出） |
+|---|---|---|
+| `procdump -p <PID> -s <文件>` | 成功；`<文件>` 存在且大小 > 0（真机 Windows 转储，如 `MDMP` 头） | |
+| `procdump -n <进程名> -s <文件>` | 同上（按名查 PID） | |
+| 回归 | `whoami` / `ping`（session）或 `ls`（beacon）正常 | |
+
+### 44.5 错误用例
+
+| 命令 | 期望 | 实测 |
+|---|---|---|
+| `procdump -p 999999 -s <文件>` | 明确失败（进程不存在/拒绝），不崩溃 | |
+| 不存在的进程名 `-n no_such_proc_xyz` | 明确失败 | |
+
+### 44.6 排障
+
+- 记录输出、目标 PID、生成文件路径与大小（`ls` 看大小；Linux 用 `stat`）；
+- 若失败：记录错误文案（是否含 win32 码/命令名）；
+- 若生成 0 字节文件：视为缺陷（应报错或给有效转储）。
+
+### 44.7 判定
+
+- 44.4 满足 + 44.5 明确失败 → **`procdump` PASS**；POSIX 若明确拒绝，记录为"未实现（与官方差异）"。

@@ -968,3 +968,6 @@ Windows、Linux session+mtls 双端证据一致：
 
 
 **修复（2026-12-16，子模块 @3a4ab8a）**：`sliver_grep_hit_t` 增 `match_start/match_end` + before/after；`sliver_grep_encode` 写 `Positions(2)`（`{Start=1,End=2}`，由 `strstr` 偏移算出）与 `LinesBefore(4)`/`LinesAfter(5)`；`handle_grep_v2` 先 `sliver_fs_is_dir(path)==1` → 双端一致返回 `grep: path is a directory (recursive search is not supported)`。门禁：WSL `-Werror` + ctest 16/16、Windows 构建、session harness 均通过；**待真机复测 `grep`**。
+
+**复测（2026-12-16）：用户验收通过**（`104 §43.9`）。残留观察项：Windows `-A 1`/`-B 1` 无上下文块（`-A 3` 有）；
+Windows `-r` 仍报 `cannot read path`（未走目录守卫，疑 `sliver_fs_is_dir` 在 Windows 返回非 1）；递归仍未实现；`-i`/`-e` 未解码。
