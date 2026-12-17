@@ -3054,3 +3054,17 @@ Windows `session+https`（implant `4aa9891`，session RAINY_RHINOCEROS）`socks5
 - 复测步骤：`generate-cpp --http https://192.168.109.1:8443 --os windows --arch amd64 --format exe --toolchain mingw --debug-file C:\Users\Dokey\Desktop\sock5.log --save ...`
   （**不加** `--debug`）→ 运行 → `socks5 start -H 127.0.0.1 -P 1083` → `curl --socks5-hostname 127.0.0.1:1083 http://192.168.109.154:8000/` → `ping`。
   期望：日志文件出现 `socks: tunnel … opened` / `closed by the peer` / `relay finished` 等行；若仍掉线，把 `sock5.log` 全部内容发回定位阻塞点。
+
+### 55.11 根因定位与修复（14:59 复现，2026-12-17，待复测）
+
+- 现场：`--debug-file` Release 植入体日志止于 `socks: … relay finished`；进程存活、CPU 高。
+  服务端：会话 14:59:04；14:59:22–25 post 连接 6 个请求后静默 15 s；14:59:30 Ping `implant connection closed`；
+  14:59:40 起 poll 连接 ~60 req/s 空转（10 ms 退避生效）。
+- 根因：会话读循环在 `sliver_http_session_recv` 顶部 `session_flush` 里阻塞读 POST 响应；该批 POST 含 socks ACK 帧，
+  服务端 `RelayImplantAcknowledgement` 要 `ToImplantMux`，而 `sendSocksDataToImplant` 正持锁等植入体 poll → 死锁；
+  5 s 服务端 `connection.Close()`，15 s 植入体读超时后会话已不存在 → poll 空转。
+- 修复（`97 #101`）：POST 归发送线程（`send` 无条件 flush，`recv` 不再 flush）；`http_session` 读失败加 WARN。
+- 自测：MinGW/MSVC/WSL 构建 + ctest 15/16。
+- 复测：重生成 https 植入体（`--debug-file`，不加 `--debug`）→ `socks5 start -H 127.0.0.1 -P 1083` →
+  `curl --socks5-hostname 127.0.0.1:1083 http://192.168.109.154:8000/` → `ping` / `whoami` 重复 3–5 次；
+  Windows+Linux；抽测 mtls session 与 40 MiB 吞吐。

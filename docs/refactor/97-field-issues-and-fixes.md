@@ -1353,3 +1353,16 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 本轮改动（诊断 + 缓解） | `include/sliver/log.h` 修复 #84（`--debug-file` Release 现在能出 INFO/WARN 的 socks/http 日志）；`sliver_http_session_recv` 的静默失败分支（flush 致命、poll 建连/发包/读响应失败、未建立会话）加 `LOG_WARN` 便于定位；`session.c` 在 `recv()<0` 后 `sliver_sleep_ms(10)`，避免会话已死时空转烧 CPU（轮询风暴缓解，60 s 重连逻辑不变） |
 | 自测 | MinGW / MSVC / WSL Linux 构建通过；ctest 15/16（旧 `config_self_check`）；预处理验证 `LOG_INFO` 展开 |
 | 待复测 | 用 `--debug-file <path>`（**不加** `--debug`）重新生成 https 植入体 → 复现 → 把日志文件 `sock5.log` 的完整内容发回（应含 `socks: tunnel … opened (…, flow=V1)` / `closed by the peer` / `relay finished` 以及 `http-c2: …` 告警），据此定位是卡在哪个读/锁；同时观察 CPU 是否仍飙高 |
+
+---
+
+## 101. socks5 over http(s) 掉线的真正根因：会话读循环阻塞在 POST 响应读（与服务器 ToImplantMux 死锁）（2026-12-17，已修，待复测）
+
+| 项 | 内容 |
+|---|---|
+| 现场（9a19903 之后、`--debug-file` Release 构建） | 植入体日志：`socks: tunnel … opened (auth=none, flow=V1)` → `relay to 192.168.109.154:8000 open` → `relay finished`，之后**没有任何日志**；进程还在、CPU 高、轮询持续。服务端 `sliver.json`（会话 14:59:04，5085 代理）：`14:59:22–25` post 连接（51780）共 6 个请求（2+3）后会话静默 **15 s**；`14:59:30` Ping 报 `implant connection closed`（在上次请求后约 5 s，正是服务端发送超时）；`14:59:40` 起 poll 连接（51781）以 **~60 req/s** 空转（10 ms 退避生效；之前是 ~1700/s），服务端全是会话已移除后的 `Invalid data length` |
+| 根因（死锁环） | ① 植入体发送线程把 socks 数据/ACK/终止帧放进 HTTP 发送队列；② **会话读循环**（poll 线程）在 `sliver_http_session_recv` 顶部调 `session_flush`，把这批 POST 发出去并**阻塞读响应**（15 s 超时）；③ 该批 POST 里的 **纯 ACK 帧** 在服务端 `socksDataHandler → RelayImplantAcknowledgement` 中需要 `tunnel.ToImplantMux`；④ 服务端 `sendSocksDataToImplant` 正持有该锁在 `SendEnvelopeUntil(..., writeTimeout=5s)` 里**等植入体来 poll 消费 toImplant 队列**（控制台刚发的 CloseConn/后续帧）；⑤ 植入体唯一能 poll 的会话读循环被②卡死 → 环。5 s 后服务端发送超时 → `connection.Close()` → 之后 ping 报 `implant connection closed`；植入体到 15 s POST 响应读超时才退出 flush，此后 poll 只拿到会话已不存在的默认 200 页面 → `recv` 按 idle 返回 → 循环空转（退避后 60/s）。官方 Go 植入体的 poll 与 send 分属各自 goroutine，不会进这个环；`--debug` 因为每帧日志变慢，时序不满足 |
+| 修复（`src/transport/http_session.c`） | POST 路径归**发送线程**所有：`sliver_http_session_send` 入队后**无条件 `session_flush`**（自己发 POST、自己读响应，一帧一个 POST，与 Go 植入体一致）；`sliver_http_session_recv` **不再 flush**，只做 GET poll（并加注释说明原因）。这样会话读循环永远在 poll，服务端 `SendEnvelopeUntil` 能被消费、`ToImplantMux` 及时释放、ACK 的 202 能返回，死锁环被打断。另：`session_flush_locked` 读 POST 响应失败加 `LOG_WARN` |
+| 影响评估 | 每帧一个 POST 往返（不再 8 帧/5 ms 合批）；`--debug` 下此前的 https 吞吐（Windows 7 MB/s / Linux 5 MB/s）是 socks 数据流场景，发送线程逐帧 flush 会略降吞吐，正确性优先；后续如需要可再做「发送线程批处理 + 独立 flusher 线程」优化 |
+| 自测 | MinGW / MSVC / WSL Linux 构建通过；ctest 15/16（旧 `config_self_check`） |
+| 待复测 | 用新源码（含本提交）重新生成 `--debug-file`（**不加** `--debug`）https 植入体 → `socks5 start -H 127.0.0.1 -P 1083` → `curl --socks5-hostname 127.0.0.1:1083 http://192.168.109.154:8000/` → `ping` / `whoami`，重复几次；Windows + Linux；再抽测 mtls 与 40 MB 大文件吞吐确认无回归 |
