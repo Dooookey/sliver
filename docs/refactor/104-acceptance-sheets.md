@@ -3030,3 +3030,14 @@ session `c9df039e` DISTANT_ARM-REST；`sessions` 显示 **Transport `http(s)`**�
   重新生成植入体后 `info` 应显示 `https://192.168.109.1:8443`（http 则 `http://…`）。
 
 **结论：`socks5` 流控 V1（session+https，Windows+Linux）PASS；V1 在 http(s) 传输下同样工作（40 MiB 传输完整、速率提升明显）。**
+
+
+### 55.9 复测发现的缺陷（2026-12-17，已修，待复测）
+
+Windows `session+https`（implant `4aa9891`，session RAINY_RHINOCEROS）`socks5 start -H 127.0.0.1 -P 1082` 后经 socks 访问
+`http://192.168.109.154:8000/`，随后 `ping` 报 `rpc error: code = Internal desc = implant connection closed`（会话掉线）。
+
+- 服务端日志：14:11:00 `Data sent on nil tunnel 9930283533331274215`；该 http 会话的请求 14:11:04 后停止；14:11:09 grpc Internal。
+- 根因：socks 隧道关闭时 handler 线程 `sliver_socket_close(t->sock)` 与 reader 线程 `recv()`/发送并发 → socket use-after-free（另有双双 `socks_release` 的双重释放）→ 植入体进程崩溃 → 服务端 implant connection closed。
+- 修复（`97 #99`，子模块）：socket 归 reader 线程所有；`socks_release` 只置 stop/closing + broadcast cond + `shutdown()`，由 reader 退出时 `close(sock)` 并清 slot；`socks_find` 跳过 closing 隧道。
+- 复测：重生成植入体（含修复提交）→ `socks5 start -H 127.0.0.1 -P 1082` → `curl --socks5-hostname 127.0.0.1:1082 http://192.168.109.154:8000/` → `ping`/`whoami`/`socks5 stop -i <id>`，重复 3–5 次不掉线；Windows + Linux（`104 §55`）。

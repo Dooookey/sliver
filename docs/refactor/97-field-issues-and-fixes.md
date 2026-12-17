@@ -1326,3 +1326,17 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 修复 | `session.c` / `beacon.c`：`cfg->url` 非空时填 `cfg.url`，否则回落 `mtls://host:port` |
 | 验证 | MinGW / MSVC 构建通过；重新生成植入体后 `info` 的 `Active C2:` 应为 `https://192.168.109.1:8443`（http 为 `http://…`，mtls 不变） |
 | 备注 | 与 socks5 V1 无关，是 session+http(s) 验收过程中顺带发现的显示缺陷；协议字段未变 |
+
+
+---
+
+## 99. session+http(s) 下经 socks5 做小请求后植入体掉线（2026-12-17，已修，待复测）
+
+| 项 | 内容 |
+|---|---|
+| 现象 | Windows `session+https`（implant `4aa9891`，session `6345…` RAINY_RHINOCEROS）`socks5 start -H 127.0.0.1 -P 1082` 后经代理 `curl http://192.168.109.154:8000/`，随后 `ping` 报 `rpc error: code = Internal desc = implant connection closed`（会话掉线） |
+| 服务器日志佐证 | 14:11:00 `handlers/sessions` `Data sent on nil tunnel 9930283533331274215`（植入体在隧道已被服务端移除后仍发了一帧）；该 http 会话的请求在 14:11:04 后停止；14:11:09 `grpc finished unary call with code Internal`（ping 报 implant connection closed） |
+| 根因（代码审查） | socks 隧道关闭时 handler（session 读循环线程）与 reader 线程并发进入 `socks_release(t)`：旧实现直接在 handler 线程 `sliver_socket_close(t->sock)` 并置 NULL，而 reader 线程可能正阻塞在 `sliver_socket_recv(t->sock, …)` 或正在发送路径里 → **use-after-free**（Windows 上访问冲突 → 植入体进程退出 → 服务端 implant connection closed）；且 handler 与 reader 可能双双调用 `socks_release`（双重释放）。小请求（目录页）很快结束，控制台 terminal close 与目标端 EOF 几乎同时，最容易踩到；大文件下载时通常 reader 先收尾。mtls 下此前验过目录页未复现（时序不同），http(s) 下更易触发 |
+| 修复（子模块 `src/modes/socks.c`） | `socks_tunnel_t` 新增 `reader_running` / `closing`；`socks_release` 在 reader 存在时只置 `stop/closing`、broadcast cond、`sliver_socket_shutdown(t->sock)`（唤醒 reader），**不再 close/free socket**；由 reader 线程退出时自己 `sliver_socket_close(sock)` 并清 slot（`used=0`）；`socks_find` 跳过 `closing` 的隧道；`socks_start_relay` 在起线程前置 `reader_running=1`（线程创建失败回退）；reader 结束时的 ack flush / CloseConn 终止帧逻辑保持不变 |
+| 自测 | MinGW（Windows 目标）/ MSVC / WSL Linux 构建通过；ctest 15/16（`config_self_check` 旧有失败） |
+| 待复测 | 用新代码重新生成 https（及 mtls）植入体 → 按 `104 §55`：`socks5 start … -P 1082` → `curl --socks5-hostname 127.0.0.1:1082 http://192.168.109.154:8000/` → `ping` / `whoami` / `socks5 stop -i <id>`，重复 3–5 次；Windows + Linux 都测，期望**不再掉线** |
