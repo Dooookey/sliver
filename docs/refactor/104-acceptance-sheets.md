@@ -3349,3 +3349,14 @@ wasm ls
   - `hello` → `Successfully executed hello` + `Got output: hello`；
   - `extensions rm hello-ext`（y）→ `Extensions from hello-ext removed`，`hello` 命令即时消失；
   - `extensions load D:/GOPATH/src/C2/sliver/output/ext-hello` → 加回 `hello`，再运行成功。
+
+#### 56.6.1 复测（16:45，server console）：install/load/rm 可见；确认提示与执行输出说明
+
+- 新 server（`sliver-server-wasm2.exe`）的会话菜单 `extensions` 已列出 `install / list / load / rm`（PASS）。
+- `extensions install D:/GOPATH/src/C2/sliver/output/ext-hello` 输出：
+  `Installing extension 'hello-ext' (1.0.0) ...` → `Added hello command: test wasm extension`（PASS）。
+- **没有出现确认 `y` 是正常的**：只有目标扩展已存在时才提示 `Overwrite current install?`；首次安装不询问。`extensions rm` 每次都会 Confirm。
+- `Successfully executed hello` / `Got output: hello` 是**运行扩展命令 `hello` 的输出**，不是 install 的输出：install 打印 `Added hello command` 后，需在同一会话里再输入 `hello` 才会出现。
+- 客户端（独立 `sliver-client`，GoLand 运行配置 package `github.com/bishopfox/sliver/client`，tags `go_sqlite,client`）也从同一份 `2df7517c` 源码编出：
+  `D:/GOPATH/src/C2/sliver/sliver-client-wasm.exe`（16:46，86180864 B）；用 GoLand 配置运行会自动重编，或直接跑这个 exe。
+- 复测顺序（任一 console）：`extensions install …ext-hello` → 看到 `Added hello command: …` → 输入 `hello` → 期望 `Executing hello ...` / `Successfully executed hello` / `Got output: hello` → `extensions rm hello-ext`（确认 y）→ `hello` 消失 → `extensions load …ext-hello` → `hello` 重新出现且可执行。
