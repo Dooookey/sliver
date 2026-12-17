@@ -1365,4 +1365,5 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 修复（`src/transport/http_session.c`） | POST 路径归**发送线程**所有：`sliver_http_session_send` 入队后**无条件 `session_flush`**（自己发 POST、自己读响应，一帧一个 POST，与 Go 植入体一致）；`sliver_http_session_recv` **不再 flush**，只做 GET poll（并加注释说明原因）。这样会话读循环永远在 poll，服务端 `SendEnvelopeUntil` 能被消费、`ToImplantMux` 及时释放、ACK 的 202 能返回，死锁环被打断。另：`session_flush_locked` 读 POST 响应失败加 `LOG_WARN` |
 | 影响评估 | 每帧一个 POST 往返（不再 8 帧/5 ms 合批）；`--debug` 下此前的 https 吞吐（Windows 7 MB/s / Linux 5 MB/s）是 socks 数据流场景，发送线程逐帧 flush 会略降吞吐，正确性优先；后续如需要可再做「发送线程批处理 + 独立 flusher 线程」优化 |
 | 自测 | MinGW / MSVC / WSL Linux 构建通过；ctest 15/16（旧 `config_self_check`） |
-| 待复测 | 用新源码（含本提交）重新生成 `--debug-file`（**不加** `--debug`）https 植入体 → `socks5 start -H 127.0.0.1 -P 1083` → `curl --socks5-hostname 127.0.0.1:1083 http://192.168.109.154:8000/` → `ping` / `whoami`，重复几次；Windows + Linux；再抽测 mtls 与 40 MB 大文件吞吐确认无回归 |
+| 复测 | **Windows session+https PASS（2026-12-17 15:14）**：`EXCITED_FILL @ a84dd439`，会话 `c9428d7d`，`socks5 start -P 1082` → `curl` 返回目录 → `ping` `Pong 229902`，不掉线；`sock5.log`：`socks: tunnel … opened (flow=V1)` → `relay to 192.168.109.154:8000 open` → `closed by the peer` → `relay finished`。细节见 `104 §55.11.1` |
+| 待补测 | Linux `session+https` 同流程；`session+mtls` 目录页回归；40 MiB 吞吐（取消 POST 合批后可能变化）；重复 3–5 次 |

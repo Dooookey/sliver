@@ -3068,3 +3068,15 @@ Windows `session+https`（implant `4aa9891`，session RAINY_RHINOCEROS）`socks5
 - 复测：重生成 https 植入体（`--debug-file`，不加 `--debug`）→ `socks5 start -H 127.0.0.1 -P 1083` →
   `curl --socks5-hostname 127.0.0.1:1083 http://192.168.109.154:8000/` → `ping` / `whoami` 重复 3–5 次；
   Windows+Linux；抽测 mtls session 与 40 MiB 吞吐。
+
+#### 55.11.1 复测结果（2026-12-17 15:14，Windows `session+https`，**PASS**）
+
+- 产物：`EXCITED_FILL.exe`（`@ a84dd439`，655872 B，sha256 `9d350964…`），`--debug-file C:/Users/Dokey/Desktop/sock5.log`（Release）。
+- 会话 `c9428d7d`（`EXCITED_FILL`，windows/amd64，pid 6996）。
+- `socks5 start -H 127.0.0.1 -P 1082`（`-P 1081` 被旧代理监听占用，属正常绑定冲突）→ `curl --socks5-hostname 127.0.0.1:1082 http://192.168.109.154:8000/` **返回目录结果** → `ping` 得 `Pong 229902`；**会话未掉线**。
+- 植入体 `sock5.log`：
+  `session: registered as EXCITED_FILL …` → `socks: tunnel 12516157758333454715 opened (auth=none, flow=V1)` →
+  `relay to 192.168.109.154:8000 open` → `closed by the peer` → `relay finished`。
+  这次日志里已能看到 `closed by the peer`（`a84dd43` 解决了会话读循环阻塞、服务端正常关断流程）。
+- 说明：`97 #100/#101`、`104 §55.9–55.11` 的「非 debug 掉线 / 高 CPU / 日志不可见」三件事此轮全部收口：根因分别是旧 socket 竞争、HTTP 会话读循环在 POST 响应读上死锁、日志宏在 TU 间不可见。
+- 待补测（回归）：Linux `session+https` 同流程、`session+mtls` 目录页回归、40 MiB 大文件吞吐（`a84dd43` 取消了 POST 合批，吞吐可能变化）。

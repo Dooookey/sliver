@@ -47,7 +47,7 @@
 | `mkdir` 父目录 | 部分 | 不建父目录（官方 `os.MkdirAll`）；"已存在文件当成功"已修，父目录语义待评估。`97` 行 174、`103` #35 |
 | `dns` 传输 | 环境阻断（N/A） | 服务端监听器不响应、官方植入体同样失败（`97` #141） |
 | MSVC 构建下 `migrate` | 已知缺陷，排期 | MSVC 静态 CRT 的 CFG 插桩 → Donut 映射 fast-fail（`0xC0000409`）→ notepad 崩、无新 session；当前用 `--toolchain mingw` PASS；**全量去除 CRT（免杀阶段）后复测 MSVC 产物**（`97` #94、`111` §4、`104` §52.5 注） |
-| `--debug-file` Release 日志 | 遗留（排期） | Release（runtime log OFF）下只写启动行（`97` #84） |
+| `--debug-file` Release 日志 | 已修（2026-12-17） | `97` #84：`SLIVER_LOG_FILE_PRESENT` 生成头仅在少数 TU 可见 → 其它 TU 的 `LOG_*` 为 no-op；`log.h` 现按 `__has_include` include 生成头；已在 `EXCITED_FILL @ a84dd439` 实测写出 `socks:` INFO 行（`104 §55.11.1`） |
 | harness `-Beacon` 夹具对齐、客户端 `--dry-run`、上传 Ctrl+C 即时中断、beacon 速度显示 | P3/优化 | `97` #64、#66，`111` |
 
 ## 结论
@@ -55,3 +55,9 @@
 - **有用户真机验收记录的命令** = 上表 A 区（含文件读取/传输增强、socks5 V0/V1、registry 7 条、services、mount、memfiles、terminate、tasks、extensions list、grep、procdump、runas、ssh、portfwd dial、rportfwd、sideload、spawndll、execute-assembly（含 `-i`）、migrate（MinGW））。
 - **仅 harness 绿、未在 `104` 验收的** = B 区 8 项（`EXECUTE-CHILDREN`、`EXECUTE-WINDOWS`、`CONCURRENCY`、`RECONFIGURE`、`TASK`、`REGEXT-OS`、`REGEXT-INIT`、`EXT-REJECT`）。
 - **未实现/部分/排期** = C 区（extensions load/wasm、execute-shellcode/msf、wg-*、grep 残留、mkdir 父目录、dns 阻断、MSVC migrate 去 CRT 后复测、`--debug-file` #84、P3 优化）。
+
+## 更新（2026-12-17 15:14）
+
+- `session+https` 经 `socks5` 小请求后掉线（`97 #99/#100/#101`、`104 §55.9–55.11`）：**Windows 复测 PASS**（`EXCITED_FILL @ a84dd439`，会话 `c9428d7d`，`curl` 返回目录、`ping` Pong、无掉线；植入体日志有 `socks: … opened (flow=V1)` / `closed by the peer` / `relay finished`，`--debug-file` Release 现在能写 INFO/WARN 日志）。
+- 待补：Linux `session+https` 同流程、`session+mtls` 回归、40 MiB 吞吐重测（`a84dd43` 取消 POST 合批）。
+- 下一步命令对齐优先级（C 区不变）：`extensions load/install/rm` + `wasm`；`execute-shellcode`/`msf`/`msf-inject`；`wg-*`；`grep` 残留；`mkdir` 父目录；排期中的 MSVC no-CRT migrate 复测。
