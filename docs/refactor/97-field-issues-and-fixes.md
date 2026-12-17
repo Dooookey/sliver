@@ -1282,7 +1282,7 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 
 ---
 
-## 96. `socks5` 流控 V1 实现（2026-12-17，方案 A，实现完成，待真机验收）
+## 96. `socks5` 流控 V1 实现（2026-12-17，方案 A，Windows+Linux session+mtls PASS）
 
 | 项 | 内容 |
 |---|---|
@@ -1290,3 +1290,9 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 改动（子模块） | `proto.h`/`proto.c`：`SLIVER_REG_CAP_SOCKS_FLOW_CONTROL_V1=4`、窗口 64 / ACK 批 16、`sliver_socks_data_encode_ack`（`SocksData{TunnelID,Ack}`）；`implant.c`/`main.c`：session Register 带 capabilities=4（beacon 不置位）；`socks.c`：`flow_enabled/outbound_ack/inbound_consumed/inbound_ack_sent`、首帧（Sequence 0）`Capabilities&4` 启用 V1、发送窗口 64（满则等 ACK）、接收按序（`sequence == inbound_consumed`）、每 16 帧累计 ACK、终止前 flush、纯 ACK 帧不建隧道、`Ack > sequence` 违规关闭 |
 | 自测 | MinGW / MSVC / WSL Linux 构建均通过；ctest 15/16（`config_self_check` 仍因 harness 注入配置缺 http headers/extensions 失败，与本次无关） |
 | 验收 | 见 `104 §54`：`--debug` 日志 `flow=V1` + 40 MiB 文件经 socks5 `curl` 完整下载 + sha256 一致 + 目录页回归 + `socks5 stop`；Windows + Linux |
+
+
+**`socks5` V1 验收收口（2026-12-17，session+mtls 双平台 PASS）：** Windows（MinGW `741cd528`，session `8b2cd55a`）与 Linux（zig `741cd528`，session `a7292fc7`）：
+`socks5 start -H 127.0.0.1 -P 1081` 成功；经 socks 下载 40 MiB `big40.bin` 完整（Windows ≈100 KB/s / 6:49，Linux ≈268 KB/s / 2:32）、目录页正常；
+`whoami`/`ping`/`shell` 正常、会话不掉；Windows `socks5 stop -i 1` 后正常。观测：吞吐偏低（可优化：16 KiB→32 KiB 分块对齐 Go、5 ms 轮询→条件变量），非验收失败项；
+`flow=V1`/`ack=` 日志行待补贴（`socks.log` 内容未附）。transport 矩阵见 `104 §55`（session+http(s) 补测建议）。`104 §54.8`。

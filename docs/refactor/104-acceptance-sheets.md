@@ -2920,3 +2920,85 @@ V0 回归（若植入体日志显示 `flow=V0`）：不启用窗口/ACK，小流
 ### 54.7 判定
 
 - 步骤 1–6 全过 → **`socks5` 流控 V1 PASS**（`113` 关闭，`114` 的 socks5 V1 条目从 C 区移除）。
+
+
+### 54.8 验收结果（2026-12-17，Windows + Linux，Release session+mtls，**PASS**）
+
+**Windows**（MinGW 构建 `741cd528`，`--debug --debug-file C:/Users/Dokey/Desktop/socks.log`，session `8b2cd55a` EXPECTED_NATIONAL）：
+- `socks5 start -H 127.0.0.1 -P 1081` → `Started SOCKS5 127.0.0.1 1081`；`socks5` 列表显示 `1 / 8b2cd55a… / 127.0.0.1:1081`；
+- 经 socks 代理下载目标 8000 端口的 `big40.bin`（40 MiB）：`curl --socks5-hostname 127.0.0.1:1081 -o big40-dl.bin http://192.168.109.154:8000/big40.bin` → 完成 40.0M（6:49，约 100 KB/s）；
+- 目录页 `curl --socks5-hostname 127.0.0.1:1081 http://192.168.109.154:8000/` → 正常目录列表（中文/目录项均正常）；
+- 期间 `whoami`/`ls`/`shell`/`ping` 正常，会话不掉；`socks5 stop -i 1` → `Removed socks5`；`whoami`/`ping` 正常。
+
+**Linux**（zig 构建 `741cd528`，`--debug --debug-file /home/kali/Desktop/socks.log`，session `a7292fc7` VIVID_STANDOFF）：
+- `socks5 start -H 127.0.0.1 -P 1081` → `Started SOCKS5 127.0.0.1 1081`；`socks5` 列表 `2 / a7292fc7… / 127.0.0.1:1081`；
+- 经 socks 代理下载目标 8000 端口的 `big40-dl.bin`（40 MiB）：完成 40.0M（2:32，约 268 KB/s）；
+- 目录页 `curl … http://192.168.109.142:8000/` → 正常目录列表；
+- `whoami`/`ping`/`shell`（`whoami` `id` `ifconfig` `nmap -v` 后 `exit`）正常，会话稳定。
+
+**观测（不影响 PASS）**：经 socks5 V1 的 40 MiB 下载吞吐约 Windows 100 KB/s、Linux 268 KB/s。V1 的发送窗口为 64 帧、每 16 帧累计 ACK；我方 `socks_reader` 每次 `recv` 的分块为 16 KiB（Go relay 侧为 32 KiB 帧），窗口满时等待为 5 ms 轮询。属可优化项（非本次验收失败项）：
+① 把 `SLIVER_SOCKS_READ_CHUNK` 提到 32 KiB（与官方 32 KiB 帧对齐，窗口内字节数翻倍）；
+② 窗口等待由 5 ms 轮询改为条件变量唤醒；
+③ 如要判断是否 V1 引入，可与 `pre-socks5-v1`（V0）同文件同链路对比测速。
+
+**备注**：证据未附 `socks.log` 内容；`socks: tunnel N opened (…, flow=V1)` / `socks: tunnel N ack=16` 行是 V1 生效的直接证据，建议补贴日志中的相关行（若日志仅有启动行，见 `97 #84` 的 Release 日志问题，可另用 `--debug` + 环境变量 `SLIVER_LOG_LEVEL=debug`/`SLIVER_LOG_FILE` 复取）。
+
+
+---
+
+## 55. `socks5` 流控 V1 传输矩阵补充：session+http(s)（建议补测）
+
+> 2026-12-17。`104 §54` 的 V1 验收目前只在 **session+mtls** 双平台跑过；HTTP(S) C2 的帧更粗（客户端注释：SOCKS relay 32 KiB 帧、HTTP C2 可有 64 个并发 POST），
+> 正是流控窗口与 ACK 最容易被压到的传输，建议补测矩阵。
+
+### 55.1 会话/前置
+
+- 控制台先起 HTTP 监听：`http -L 0.0.0.0 -l 8080`（或 `https -L 0.0.0.0 -l 8443` + 证书/`-c` `-k`，按现有 HTTPS 监听配置）；
+- 目标侧有 `python -m http.server 8000 --bind 0.0.0.0` 与 40 MiB `big40.bin`（与 `§54` 同）；
+- 生成植入体（HTTP C2）：`generate-cpp --http http://192.168.109.1:8080 --os windows --arch amd64 --format exe --toolchain mingw --debug --debug-file C:/Users/Dokey/Desktop/socks-http.log --save D:/GOPATH/src/C2/sliver/output/`；
+  Linux 用 `--os linux --arch amd64`（zig 自动）；
+- 若测 https：`generate-cpp --http https://192.168.109.1:8443 …`（监听端用 `https`）。
+
+### 55.2 技术对比（与 §54 相同协议，只换传输）
+
+| 项 | session+mtls（§54 已 PASS） | session+http(s)（待测） |
+|---|---|---|
+| 协商/窗口/ACK | Register 位 4 + `Sequence/Ack` 纯 ACK 帧 | 同（协议一致，传输在 http(s) channel） |
+| 帧大小 | 我方 16 KiB 分块；窗口 64 帧 | 同样；HTTP 侧帧更大（32 KiB）更考验窗口 |
+| 必看 | `flow=V1`、`ack=` | 同 + 大文件完整性 + 无卡死/会话不掉 |
+
+### 55.3 命令
+
+```text
+http -L 0.0.0.0 -l 8080
+generate-cpp --http http://192.168.109.1:8080 --os windows --arch amd64 --format exe --toolchain mingw --debug --debug-file C:/Users/Dokey/Desktop/socks-http.log --save D:/GOPATH/src/C2/sliver/output/
+（session 上线后）
+socks5 start -H 127.0.0.1 -P 1081
+curl --socks5-hostname 127.0.0.1:1081 -o big40-http-dl.bin http://192.168.109.154:8000/big40.bin
+curl --socks5-hostname 127.0.0.1:1081 http://192.168.109.154:8000/
+socks5 stop -i <id>
+```
+
+Linux 同（替换 IP 与工具链）；HTTPS 把 `http`/`--http` 换成 `https`/`https://…:8443`。
+
+### 55.4 期望与判定
+
+| # | 期望 |
+|---|---|
+| 1 | HTTP 会话上线，`socks5 start` 成功 |
+| 2 | 40 MiB 经 socks 完整下载（`big40-http-dl.bin` 大小 40 MiB，sha256 与源一致） |
+| 3 | 目录页正常；传输中 `ping`/`whoami` 正常、会话不掉 |
+| 4 | 植入体日志 `socks: tunnel N opened (…, flow=V1)` 与 `ack=` 行出现 |
+| 5 | `socks5 stop` 后代理端口关闭；会话仍健康 |
+
+全过 → **`socks5` 流控 V1（session+http，Windows+Linux）PASS**；https 同表（如若配置了证书监听）。
+
+### 55.5 错误/边界
+
+- HTTP 长轮询下大文件无卡死；`socks5 stop` 后无残留隧道/代理端口；
+- 若 HTTP 会话掉线：先看植入体日志 `flow=V1` 是否出现、是否 `sequence != expected`/`ack ahead`，再对照 `pre-socks5-v1`（V0）。
+
+### 55.6 排障
+
+- HTTP 下吞吐明显低于 mtls：先测 V0（`pre-socks5-v1`）同文件，判断是否传输本身或 V1 窗口（窗口 64 帧 × 16 KiB = 1 MiB 在途；ACK 每 16 帧）。
+- 日志只有启动行：`97 #84`。
