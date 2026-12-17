@@ -1258,3 +1258,17 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 已验证的替代方案 | `--toolchain mingw`（Windows 主机）：`GuardFlags=0x0`、无 TLS 问题 → `migrate -n notepad.exe` 成功（新 session `f2a2ce19` 宿主 `NOTEPAD.EXE (2560)` ALIVE，notepad 存活）。配套改动：`GenerateCpp` 传播 `req.Toolchain`（`5e71f763`）、Windows 主机 mingw 探针 + catalog 行 + `windows-mingw-native.cmake`（`bae42aaa`/`ec9660b`）、MinGW `__try` 守卫（`423ff28`）、artifact 检查去掉 `api-ms-win-crt`（`57dee9c3`） |
 | 排期（用户决定） | **全量去除 CRT（无 CRT / minicrt）放到 implant 生成物免杀阶段统一接入**；"MSVC 构建下 migrate 断连" 的根因与本次方案先记入文档，**等全量去 CRT 完成后用无 CRT 的 MSVC 产物再复测 migrate**（预期：无 libcmt → 无 CFG → Donut 可跑）。在此之前 migrate 的验收结论基于 MinGW 构建 |
 | 备注 | 无 CRT 接入时注意：自写 startup（WinMainCRTStartup 等价物）、`__security_*`、`_initterm`、最小 libc；保持 `/guard:cf-` + `/GUARD:NO`；确认第三方静态库（mbedtls/wasm3）不吃回 CFG；PE 解析验收 `GuardFlags==0`、`TLS (0,0)`；然后在 VM 上重测 `migrate` |
+
+
+---
+
+## 95. `rportfwd` 实现（2026-12-17，实现完成，待真机验收）
+
+| 项 | 内容 |
+|---|---|
+| 参照 | `client/command/rportfwd/*`、`server/rpc/rpc-rportfwd.go`（授权注册表）、`server/handlers/sessions.go`（CreateReverse 校验）、`implant/sliver/handlers/tun-rportfwd.go`、`implant/sliver/rportfwd/*`、`protobuf/sliverpb` 字段号；差异报告 `116` |
+| 协议 | 消息 **103 Stop / 104 Start / 107 List** → 响应 **105 / 105 / 106**；`TunnelData` 增加字段 `Resend(5)`、`CreateReverse(6)`、`Rportfwd(7)`（RPortfwd：Port=1、Protocol=2、Host=3、AuthorizationID=4、TunnelID=8）。**不改 wire/protobuf** |
+| 改动（子模块） | `include/sliver/proto.h` + `src/proto/proto.c`：常量 103–107、`RportFwdStartListenerReq/StopReq/Listener/Listeners` 与 `RPortfwd` 编解码、`TunnelData` 解码扩展、`sliver_tunnel_data_encode_reverse`（CreateReverse 首帧）、`sliver_tunnel_close_encode_reverse`（Closed + 空 Rportfwd 标记）；`include/sliver/platform.h` + `src/platform/{win32,posix}/net.c`：`sliver_tcp_listen`、`sliver_tcp_accept(timeout)`、`sliver_socket_set_keepalive`；新模块 `src/modes/rportfwd.c`：监听表（自增 ID、重复 bind 检查、按 ID 停止）、accept 线程、每连接 relay 线程（首帧 CreateReverse+Rportfwd{AuthorizationID,TunnelID,Protocol=1}，legacy 无授权时带 Host/Port）、入站 TunnelData→socket、MsgTunnelClose 清理、keepalive（-1 关 / 0→30s / >0 秒）；`src/rpc/dispatch.c` 三条 handler 行；`src/modes/shell.c` 入站分发/关闭钩子；`src/modes/session.c` 设置 sender + 退出 shutdown；`CMakeLists.txt` 加入 `rportfwd.c` |
+| 对齐细节 | 重复 bind 回复 `Already listening on <bind>\n`；未知 ID 回复 `Invalid ID\n`；响应 `BindPort`/`ForwardPort` 都填 `req.ForwardPort`（照 Go 原样）；回显 `AuthorizationID`（服务端 `ActivateProtocol` 要求一致且 `ID != 0`）；首帧须满足服务端 `canonicalReverseTunnelCreate`（CreateReverse、Sequence=0、Ack=0、无 SessionID、Rportfwd 非空）；beacon 下返回 `reverse port forwarding is not available in beacon mode` |
+| 自测 | 本地 MinGW 构建通过（`rportfwd.c` 编译、链接成功）；WSL Linux 构建通过；MSVC 构建通过；ctest 15/16（`config_self_check` 失败是注入了 harness 的 `injected-config.json` 缺 http headers/extensions，与本次无关，之前本地注入构建同样如此）；WSL 的 `-Werror` 构建在旧代码 `posix/net.c fgets` / `memfiles.c format-truncation` 上失败（gcc 15 既有告警，非本次改动） |
+| 待验收 | 见 `104 §53`：服务端主机 `127.0.0.1:9000` 起 HTTP 服务 → `rportfwd add -b 0.0.0.0:8080 -r 127.0.0.1:9000` → 目标网段访问 `http://<目标机IP>:8080/`；`rportfwd` 列表；`rportfwd rm -i <id>`；错误用例（重复 bind / 未知 ID / 端口占用 / 仅端口归一化）；Windows + Linux |

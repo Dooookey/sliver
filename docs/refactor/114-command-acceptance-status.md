@@ -39,7 +39,7 @@
 
 | 项 | 状态 | 备注 |
 |---|---|---|
-| `rportfwd` | **未实现** | 队列 P2-3 之后；D 区新实现（implant 监听 → 回连隧道），见 `103` §4.2 |
+| `rportfwd` | 实现完成，待真机验收 | 2026-12-17：消息 103–107、`TunnelData` CreateReverse、平台 listen/accept、`src/modes/rportfwd.c` 已实现（`97 #95`）；验收见 `104 §53` |
 | `socks5` 流控 V1 | **未实现**（V0 中继已 PASS） | 服务端 `Create` 传 capabilities=0，见 `113`（需 A/B/C 方案） |
 | `extensions load / install / rm`、`wasm`（call-extension/WASI 完整路径） | 未对齐/未验收 | 仅 `extensions list` 已验收；load/install/rm 在客户端命令集，wasm 受 `SLIVER_ENABLE_WASM_EXT` 门控，`97` #74、`103` #56 |
 | `execute-shellcode`、`msf`、`msf-inject` | 未验收 | 依赖 Task 消息，需验收编码器/`Pid`（`103` #48/#50/#51） |
