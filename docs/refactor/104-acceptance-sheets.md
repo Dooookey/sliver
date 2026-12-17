@@ -2748,3 +2748,65 @@ migrate -p <notepad 的 PID>
 > **MSVC 构建说明（2026-12-16）：** 默认 `msvc` 工具链的产物因静态 CRT 带 CFG 插桩，被 Donut 映射后 fast-fail（0xC0000409），
 > `migrate` 会断连且无新 session（`97 #94`）。本次 `migrate` PASS 基于 **`--toolchain mingw`** 构建。
 > 全量去除 CRT（无 CRT/minicrt）排在 **implant 生成物免杀阶段**接入，完成后用无 CRT 的 MSVC 产物复测 `migrate`；在此之前默认 msvc 的 migrate 不通过。
+
+---
+
+## 53. `rportfwd`（反向端口转发，仅 session；差异报告见 `116`）
+
+### 53.1 会话/前置
+
+- 一个 **session**（Windows 或 Linux 均可；`rportfwd` 客户端限制 `SessionCmdsFilter`，beacon 不可用——预期）；
+- 服务端主机（192.168.109.1）上先起一个 HTTP 服务供验证：`python -m http.server 9000 --bind 127.0.0.1`（控制台机器）；
+- 目标机上有可被访问的网卡 IP（例：Windows VM `192.168.109.154`；Kali `192.168.109.142`）。
+
+### 53.2 技术对比
+
+| 项 | 官方（Go 植入体 + server 授权） | 我方（待实现） |
+|---|---|---|
+| 消息 | Start=104、Stop=103、List=107；响应 105/106 | 同（新增常量/编解码/handler） |
+| 监听侧 | **目标机**绑 `BindAddress`；重复 bind → `Already listening on <bind>` | 待实现（需平台 listen/accept） |
+| 转发 | accept 后首帧 `TunnelData{CreateReverse=1,Seq=0,Ack=0,Rportfwd{TunnelID,Protocol=1,AuthorizationID}}`；服务端 dial `ForwardAddress` | 待实现（`TunnelData` 需扩展 Resend/CreateReverse/Rportfwd） |
+| 授权 | 服务端 `BeginSpec/ActivateProtocol`，回包 `AuthorizationID` 要一致、`ID!=0` | 待实现（回显授权） |
+| 停止 | 按 ID；未知 → `Invalid ID` | 待实现 |
+| keepalive | >0 秒；<0 关；0→30 s（`-k`） | 待实现 |
+
+### 53.3 命令（控制台输入）
+
+```text
+rportfwd add -b 0.0.0.0:8080 -r 127.0.0.1:9000
+rportfwd
+rportfwd rm -i <id>
+```
+
+（先起服务端 HTTP 服务：PowerShell `python -m http.server 9000 --bind 127.0.0.1`，或任意让 `127.0.0.1:9000` 有响应的服务）
+
+### 53.4 期望 vs 实测
+
+| # | 操作 | 期望 | 实测 |
+|---|---|---|---|
+| 1 | `rportfwd add -b 0.0.0.0:8080 -r 127.0.0.1:9000` | 打印 `Reverse port forwarding 127.0.0.1:9000 <- 0.0.0.0:8080`，返回 ID | |
+| 2 | 从**目标机所在网段**（Kali 或 Windows VM 本机）访问 `http://<目标机IP>:8080/` | 能看到服务端 9000 的 HTTP 内容（如目录列表） | |
+| 3 | `rportfwd` | 列表打印 `ID / Remote Address / Bind Address` 一行 | |
+| 4 | `rportfwd rm -i <id>` 后再访问 `http://<目标机IP>:8080/` | 连接失败/拒绝 | |
+| 5 | 回归 | `whoami`/`ping`、会话不掉线 | |
+
+### 53.5 错误用例
+
+| 命令 | 期望 |
+|---|---|
+| 同一 bind 再 add：`rportfwd add -b 0.0.0.0:8080 -r 127.0.0.1:9000`（已存在时） | 失败且含 `Already listening on 0.0.0.0:8080` |
+| `rportfwd rm -i 999999` | `Invalid ID`（不崩溃、会话不掉） |
+| bind 端口被占用（先让某进程监听 8080） | 明确报错（bind 失败文本） |
+| 只写端口：`-b 8080 -r 9000` | 归一化为 `:8080` 与 `127.0.0.1:9000`（含前导 `:` 与原样显示） |
+
+### 53.6 排障
+
+- `rportfwd add` 返回成功但访问 8080 无响应：先看服务端是否收到 CreateReverse 帧（服务端日志/`rportfwd` 列表去重）；检查 `AuthorizationID` 回显；确认服务端 9000 在监听（`curl 127.0.0.1:9000`）；
+- add 报 Authorization 相关错误：确认 `RportFwdListener.AuthorizationID` 与下发一致、`ID!=0`；
+- 会话掉线：查 `TunnelData` 首帧是否满足 `canonicalReverseTunnelCreate`（Sequence=0、Ack=0、无 SessionID、Rportfwd 非空）；
+- Linux 与 Windows 都要测（平台层 listen/accept 两边实现）。
+
+### 53.7 判定
+
+- 第 1–5 步全过 + 错误用例符合 → **`rportfwd` PASS**；
+- 任一步失败/崩溃/掉线 → 按 `97` 记缺陷，回差异报告。
