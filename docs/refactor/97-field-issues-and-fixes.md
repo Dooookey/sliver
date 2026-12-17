@@ -1071,15 +1071,15 @@ Linux 无参数调用 `procdump` → `Invalid process target`（预期）。**�
 
 ---
 
-## 84. `--debug-file`（Release, runtime log OFF）日志在启动后不再写入（2026-12-16，排期）
+## 84. `--debug-file`（Release, runtime log OFF）日志文件只写启动行（2026-12-16 报告，2026-12-17 已修）
 
 | 项 | 内容 |
 |---|---|
-| 现象 | `--debug-file C:/Users/Dokey/Desktop/imp_rel.log` 生成的 Release（runtime log OFF）植入体：日志文件只有启动那一行 `[info ] starting from injected config …`，后续 `handshake ok` / `registered as` 等 INFO 行都没有；同一源码用 `--debug`（runtime log ON）生成则日志完整 |
-| 已排除 | 不是 ssh 路径问题（ssh-diag 的 LOG_INFO 同样不出现）；`sliver_log_set_level`/`sliver_log_set_file` 只在 main.c 调用（grep 过），没有后续关闭/重置调用点；`SLIVER_LOG_FILE_PRESENT` 生效（LOG_INFO 在启动行确实写进了文件） |
-| 影响 | `--debug-file` 目前只能拿到启动行；诊断只能靠临时文件写入（ssh-diag 已按用户要求移除） |
-| 计划 | 排期排查：在 `sliver_log_write` 里加一次性自检（g_file/g_level 状态、后续调用次数）或在 `sliver_log_set_file` 之后各处检查 g_file 是否被置空；修复后补一条真机复测（`--debug-file` 生成 → 应有 `session: registered` 等行） |
-| 备注 | 与 `97 #81`（ssh 输出为空）无关：后者已由 stdin 管道修复；本条是日志子系统自身的问题 |
+| 现象 | `--debug-file C:/Users/Dokey/Desktop/imp_rel.log` 生成的 Release（runtime log OFF）植入体：日志文件只有第一行 `[info ] starting from injected config …`，后面的 `handshake ok` / `registered as` 等 INFO 都没有；同一源码用 `--debug`（runtime log ON）生成时日志完整 |
+| 根因（2026-12-17 找到） | `SLIVER_LOG_FILE_PRESENT` / `SLIVER_DEBUG_LOG` 来自生成头 `implant_build_config.h`，而该头只在 `config.c`、`log.c`、`main.c`、`implant.c`、`channel.c` 里被 include。`socks.c`、`http_session.c`、`session.c` 等 TU 里这两个宏**未定义** → `log.h` 把 `LOG_INFO/WARN/ERROR/DEBUG` 全展开成 `((void)0)`，只有 main.c/implant.c 的启动日志被编进来。`--debug` 能出日志是因为 cmake 用 `add_compile_definitions(SLIVER_DEBUG_LOG=1)` 全局定义（SliverOptions.cmake） |
+| 修复 | `include/sliver/log.h` 在 `#if !defined(SLIVER_BUILD_CONFIG_H) && defined(__has_include) && __has_include("implant_build_config.h")` 保护下 include 生成头（测试/无生成头环境不受影响）。预处理验证：只 include `sliver/log.h` 的 TU 在 `SLIVER_LOG_FILE_PRESENT=1` 时 `LOG_INFO` 展开为 `sliver_log_write(SLIVER_LOG_INFO, ...)`；Release 无 `--debug-file` 仍为 no-op |
+| 自测 | MinGW / MSVC / WSL Linux 构建通过；ctest 15/16（旧 `config_self_check`） |
+| 待确认 | 用 `--debug-file` 重新生成 Release 植入体，跑一次确认日志文件出现 `socks: tunnel … opened` / `relay finished`、`http-c2: …` 等 INFO/WARN 行 |
 
 ---
 
@@ -1340,3 +1340,16 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 修复（子模块 `src/modes/socks.c`） | `socks_tunnel_t` 新增 `reader_running` / `closing`；`socks_release` 在 reader 存在时只置 `stop/closing`、broadcast cond、`sliver_socket_shutdown(t->sock)`（唤醒 reader），**不再 close/free socket**；由 reader 线程退出时自己 `sliver_socket_close(sock)` 并清 slot（`used=0`）；`socks_find` 跳过 `closing` 的隧道；`socks_start_relay` 在起线程前置 `reader_running=1`（线程创建失败回退）；reader 结束时的 ack flush / CloseConn 终止帧逻辑保持不变 |
 | 自测 | MinGW（Windows 目标）/ MSVC / WSL Linux 构建通过；ctest 15/16（`config_self_check` 旧有失败） |
 | 待复测 | 用新代码重新生成 https（及 mtls）植入体 → 按 `104 §55`：`socks5 start … -P 1082` → `curl --socks5-hostname 127.0.0.1:1082 http://192.168.109.154:8000/` → `ping` / `whoami` / `socks5 stop -i <id>`，重复 3–5 次；Windows + Linux 都测，期望**不再掉线** |
+
+---
+
+## 100. socks5 over http(s) 复测仍掉线 + 诊断增强（2026-12-17，待复测）
+
+| 项 | 内容 |
+|---|---|
+| 复测现象 | 在 `544e594`（socket 生命周期修复）上：`--debug` 生成（runtime log ON，DEBUG 级）**不复现**；非 `--debug`（Release，含 `--debug-file`）**必现**。`socks5 start -H 127.0.0.1 -P 1083` 后经该代理 `curl http://192.168.109.154:8000/` 返回后，`ping` 立即 `rpc error: code = Internal desc = implant connection closed`。**植入体进程仍在运行，但 CPU 占用高** |
+| 服务器日志时序（14:36 实例） | 14:36:52 `CreateSocks` RPC + 6 个 HTTP 请求（51750×4、51749×2）；14:36:54 `51749` 上 3 个请求后该会话**静默**（无任何 HTTP 请求）；14:36:57→59 `Ping` gRPC 2.1 s 后 `implant connection closed`（服务端 `ImplantConn` 在 ~59 被关）；14:37:09 起同一会话端口 ~1650 req/s 持续轮询（到 14:38:56 仍在打，大量 `Invalid data length` 告警） |
+| 推断 | ① 植入体会话线程（或持 `tx_lock` 的发送线程）在某个 POST 响应读上阻塞约 15 s（`HTTP_SESSION_RECV_TIMEOUT_MS=15000`），期间不 poll；② 服务端 `sendSocksDataToImplant` 等 poll 超过 5 s（`writeTimeout`）→ `connection.Close()` → 会话死；③ 15 s 后植入体恢复，但服务端会话已从 map 移除 → poll/HTTP 得到非信封响应 → `sliver_http_session_recv` 按 idle/坏包返回 → `session` 循环 `continue` 空转 → **100% CPU + 请求风暴**。为何 `--debug` 不复现：仅日志量差异 → 时序竞态 |
+| 本轮改动（诊断 + 缓解） | `include/sliver/log.h` 修复 #84（`--debug-file` Release 现在能出 INFO/WARN 的 socks/http 日志）；`sliver_http_session_recv` 的静默失败分支（flush 致命、poll 建连/发包/读响应失败、未建立会话）加 `LOG_WARN` 便于定位；`session.c` 在 `recv()<0` 后 `sliver_sleep_ms(10)`，避免会话已死时空转烧 CPU（轮询风暴缓解，60 s 重连逻辑不变） |
+| 自测 | MinGW / MSVC / WSL Linux 构建通过；ctest 15/16（旧 `config_self_check`）；预处理验证 `LOG_INFO` 展开 |
+| 待复测 | 用 `--debug-file <path>`（**不加** `--debug`）重新生成 https 植入体 → 复现 → 把日志文件 `sock5.log` 的完整内容发回（应含 `socks: tunnel … opened (…, flow=V1)` / `closed by the peer` / `relay finished` 以及 `http-c2: …` 告警），据此定位是卡在哪个读/锁；同时观察 CPU 是否仍飙高 |

@@ -3041,3 +3041,16 @@ Windows `session+https`（implant `4aa9891`，session RAINY_RHINOCEROS）`socks5
 - 根因：socks 隧道关闭时 handler 线程 `sliver_socket_close(t->sock)` 与 reader 线程 `recv()`/发送并发 → socket use-after-free（另有双双 `socks_release` 的双重释放）→ 植入体进程崩溃 → 服务端 implant connection closed。
 - 修复（`97 #99`，子模块）：socket 归 reader 线程所有；`socks_release` 只置 stop/closing + broadcast cond + `shutdown()`，由 reader 退出时 `close(sock)` 并清 slot；`socks_find` 跳过 closing 隧道。
 - 复测：重生成植入体（含修复提交）→ `socks5 start -H 127.0.0.1 -P 1082` → `curl --socks5-hostname 127.0.0.1:1082 http://192.168.109.154:8000/` → `ping`/`whoami`/`socks5 stop -i <id>`，重复 3–5 次不掉线；Windows + Linux（`104 §55`）。
+
+### 55.10 复测（14:36）：非 `--debug` 仍掉线 + 诊断增强（2026-12-17，待复测）
+
+- 复测结论（`544e594`）：`--debug` 生成不复现；非 `--debug`（Release，含 `--debug-file`）必现：
+  `socks5 start -H 127.0.0.1 -P 1083` → `curl --socks5-hostname 127.0.0.1:1083 http://192.168.109.154:8000/` 返回后 `ping` 报
+  `rpc error: code = Internal desc = implant connection closed`；植入体进程还在，CPU 占用高。
+- 服务端日志：14:36:52 `CreateSocks`；14:36:54 之后该会话静默 ~15 s；14:36:57 Ping → 14:36:59 `implant connection closed`；
+  14:37:09 起 ~1650 req/s 轮询风暴。
+- 本轮改动（`97 #84`、`97 #100`）：`--debug-file` Release 的日志宏可见性修复（现在会写 socks/http 的 INFO/WARN 行）；
+  `http_session` 静默失败分支加 `LOG_WARN`；`session` 循环 `recv()<0` 后 10 ms 退避（消除 CPU 空转，不改 60 s 重连逻辑）。
+- 复测步骤：`generate-cpp --http https://192.168.109.1:8443 --os windows --arch amd64 --format exe --toolchain mingw --debug-file C:\Users\Dokey\Desktop\sock5.log --save ...`
+  （**不加** `--debug`）→ 运行 → `socks5 start -H 127.0.0.1 -P 1083` → `curl --socks5-hostname 127.0.0.1:1083 http://192.168.109.154:8000/` → `ping`。
+  期望：日志文件出现 `socks: tunnel … opened` / `closed by the peer` / `relay finished` 等行；若仍掉线，把 `sock5.log` 全部内容发回定位阻塞点。
