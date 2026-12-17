@@ -3008,3 +3008,25 @@ Linux 同（替换 IP 与工具链）；HTTPS 把 `http`/`--http` 换成 `https`
 
 - HTTP 下吞吐明显低于 mtls：先测 V0（`pre-socks5-v1`）同文件，判断是否传输本身或 V1 窗口（窗口 64 帧 × 16 KiB = 1 MiB 在途；ACK 每 16 帧）。
 - 日志只有启动行：`97 #84`。
+
+
+### 55.8 验收结果（2026-12-17，Windows + Linux，Release session+http(s)（HTTPS 监听），**PASS**）
+
+**Windows**（MinGW `13c9d5d7`，`generate-cpp --http https://192.168.109.1:8443 --os windows --arch amd64 --format exe --toolchain mingw`，
+session `c9df039e` DISTANT_ARM-REST；`sessions` 显示 **Transport `http(s)`**，`info` 的 `Active C2` 见下）：
+- `socks5 start -H 127.0.0.1 -P 1081` → `Started SOCKS5 127.0.0.1 1081`；`shell`（`whoami`）正常；`ping`/`info` 正常；
+- 经 socks 下载目标 8000 端口 `big40.bin`（40 MiB）：`curl --socks5-hostname 127.0.0.1:1081 -o big40-dl.bin http://192.168.109.154:8000/big40.bin`
+  → 100% 40.0M，**5 s，平均 7114 KB/s**（优化后；mtls 优化后为 3858 KB/s）。
+
+**Linux**（zig `13c9d5d7`，session `ca8956ff` MOTIONLESS_MANTEL）：
+- `socks5 start -H 127.0.0.1 -P 1081` → 成功；`ping` / `shell`（`whoami`、`id`）正常；
+- 经 socks 下载 `big40-dl.bin`（40 MiB）：`curl --socks5-hostname 127.0.0.1:1081 -o big40-dl.bin http://192.168.109.142:8000/big40-dl.bin`
+  → 100% 40.0M，**7 s，平均 5244 KB/s**（优化后；mtls 优化后为 405 KB/s）。
+
+**备注**：
+- 本次证据未单独展示目录页 curl 与 `socks5 stop -i <id>`（前序 session+mtls 已验；如需可补）。
+- **发现的小缺陷（已修）**：`info` 的 `Active C2` 在 http(s) 会话上显示 `mtls://192.168.109.1:8443` —— `session.c`/`beacon.c` 把
+  `reg.active_c2` 硬编码为 `mtls://host:port`，官方 Go 是 `register.ActiveC2 = connection.URL()`（真实 scheme）。修复见 `97 #98`；
+  重新生成植入体后 `info` 应显示 `https://192.168.109.1:8443`（http 则 `http://…`）。
+
+**结论：`socks5` 流控 V1（session+https，Windows+Linux）PASS；V1 在 http(s) 传输下同样工作（40 MiB 传输完整、速率提升明显）。**

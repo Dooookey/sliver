@@ -18,7 +18,7 @@
 | 权限提升 | `runas`（Windows） | `104` §45.8、`97` #77/#78 |
 | 执行 | `execute` `shell`（PTY + resize） | `104` §28、§30–31、§35 |
 | 注入/迁移 | `sideload`（Win EXE payload + Linux .so）、`spawndll`（Windows）、`execute-assembly`（out-of-process + `-i` in-process + `-r/-M/-E`）、`migrate`（**MinGW 构建**） | `104` §48.6、§49.3、§50.5/§51.6、§52.5 |
-| 隧道/代理 | `socks5`（V0 中继 + **V1 流控**，session+mtls 双平台）、`portfwd`（**仅 dial**，双平台）、`rportfwd`（双平台，数据面 curl 验证）、`ssh`（双平台） | `104` §34、§54.8、§47.9、§53.8、§46.10；`110` SOCKS-1 |
+| 隧道/代理 | `socks5`（V0 中继 + **V1 流控**，session+mtls 与 session+https 双平台）、`portfwd`（**仅 dial**，双平台）、`rportfwd`（双平台，数据面 curl 验证）、`ssh`（双平台） | `104` §34、§54.8、§55.8、§47.9、§53.8、§46.10；`110` SOCKS-1 |
 | 注册表 | `registry create/write/read/list-values/list-subkeys/delete/read hive`（7 条） | `104` §36、`97` #67（session+http 与 beacon+http 双通过） |
 | 服务 | `services`（list / info / start / stop） | `104` §37（`97` #68） |
 | 系统信息/管理 | `mount`（Win+Linux）、`memfiles`（Linux memfd + Windows 拒绝=对齐）、`terminate`（双平台）、`procdump`（Windows） | `104` §38.9、§39.8、§40.8、§44.8 |

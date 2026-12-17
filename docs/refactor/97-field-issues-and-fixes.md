@@ -1312,3 +1312,17 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 
 
 **复测（2026-12-17）：** 同 40 MiB 经 socks5 V1 下载 —— Windows 10 s / 平均 3858 KB/s（优化前 6:49 / ≈100 KB/s，≈38×）；Linux 1:40 / 平均 405 KB/s（优化前 2:32 / ≈268 KB/s，≈1.5×）。Windows 提升显著（32 KiB 分块 + 条件变量唤醒），Linux 剩余瓶颈疑为每帧一条 mTLS yamux stream 的往返/环境开销；功能仍 PASS（`104 §54.8`）。
+
+
+---
+
+## 98. `info` 的 `Active C2` 对 http(s) 会话显示成 `mtls://`（2026-12-17，已修，待复测）
+
+| 项 | 内容 |
+|---|---|
+| 现象 | Windows `session+https`（`generate-cpp --http https://192.168.109.1:8443`）验收时，`sessions` 的 Transport 是 `http(s)`，但 `info` 的 `Active C2:` 显示 `mtls://192.168.109.1:8443` |
+| 根因 | `src/modes/session.c` 与 `src/modes/beacon.c` 把 `reg.active_c2` 硬编码为 `"mtls://%s:%u"`，没有使用注入的完整 C2 URL（`cfg->url`，由 `sliver_runtime_c2_url()` 提供） |
+| 官方 | `implant/sliver/runner/runner.go:643` `register.ActiveC2 = connection.URL()`（真实 scheme，例如 `https://…`） |
+| 修复 | `session.c` / `beacon.c`：`cfg->url` 非空时填 `cfg.url`，否则回落 `mtls://host:port` |
+| 验证 | MinGW / MSVC 构建通过；重新生成植入体后 `info` 的 `Active C2:` 应为 `https://192.168.109.1:8443`（http 为 `http://…`，mtls 不变） |
+| 备注 | 与 socks5 V1 无关，是 session+http(s) 验收过程中顺带发现的显示缺陷；协议字段未变 |
