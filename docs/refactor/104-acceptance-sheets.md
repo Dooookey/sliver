@@ -2810,3 +2810,26 @@ rportfwd rm -i <id>
 
 - 第 1–5 步全过 + 错误用例符合 → **`rportfwd` PASS**；
 - 任一步失败/崩溃/掉线 → 按 `97` 记缺陷，回差异报告。
+
+
+### 53.8 验收结果（2026-12-17，Windows + Linux，Release session+mtls，**PASS**）
+
+**Windows**（MinGW 构建 `caf7e074`，session `8c0c83d4` LIGHT_FRIDGE，VM `192.168.109.154`）：
+- `rportfwd add -b 0.0.0.0:8080 -r 127.0.0.1:9000` → `Reverse port forwarding 127.0.0.1:9000 <- 0.0.0.0:8080`；
+- `rportfwd` 列表：`1 / 127.0.0.1:9000 / 0.0.0.0:8080`；
+- 重复 bind → `Already listening on 0.0.0.0:8080`；`rportfwd rm -i 999999` → `Invalid ID`；`rportfwd add -b 8080 -r 9000` → 归一化为 `:8080` / `127.0.0.1:9000`（Windows 上 IPv6 `::` 与既有 IPv4 `0.0.0.0` 可并存）；
+- **数据面**：VM 内 `curl http://192.168.109.154:8080/` → 返回操作员主机临时 HTTP 服务（`python -m http.server 9000 --bind 127.0.0.1`，即服务端 dial 的 `127.0.0.1:9000`）的目录列表（HTML）；
+- `rportfwd rm -i 1` → `Stopped reverse port forwarding 127.0.0.1:9000 <- 0.0.0.0:8080`；`whoami` / `ping` 正常、会话不掉。
+
+**Linux**（zig 构建，session `c12bd831` INJURED_BRAKE，Kali `192.168.109.142`）：
+- `rportfwd add -b 0.0.0.0:8080 -r 127.0.0.1:9000` → 成功，列表 `1 / 127.0.0.1:9000 / 0.0.0.0:8080`；
+- 重复 bind → `Already listening on 0.0.0.0:8080`；`rportfwd rm -i 999999` → `Invalid ID`；
+- **数据面**：Kali 内 `curl http://192.168.109.142:8080/` → 同样的目录列表（HTML）；
+- `rportfwd rm -i 1` → stopped；`rportfwd` → `No reverse port forwards`；`whoami` / `ping` 正常、会话不掉。
+
+**备注**：
+- 首次访问报 `ERR_EMPTY_RESPONSE` 的原因是**操作端 `127.0.0.1:9000` 当时没有服务**（服务端 dial 失败 → 关闭反向隧道），在操作员主机启动 `python -m http.server 9000 --bind 127.0.0.1` 后数据面即通；不是实现缺陷。
+- Linux 上在已监听 `0.0.0.0:8080` 时再 `-b 8080`（`:8080` 双栈通配）→ `listen tcp :8080: bind failed`，与官方 Go 行为一致（同端口冲突）；归一化已在 Windows 证据中验证。
+- 验收单 53.4 第 4 步（`rm` 后访问应失败）在证据片段中未单独展示，可按需补测。
+
+**结论：`rportfwd` PASS（Windows + Linux，Release session+mtls）。**

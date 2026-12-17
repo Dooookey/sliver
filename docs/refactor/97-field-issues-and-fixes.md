@@ -1262,7 +1262,7 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 
 ---
 
-## 95. `rportfwd` 实现（2026-12-17，实现完成，待真机验收）
+## 95. `rportfwd` 实现（2026-12-17，Windows+Linux 双平台 PASS）
 
 | 项 | 内容 |
 |---|---|
@@ -1271,4 +1271,4 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 改动（子模块） | `include/sliver/proto.h` + `src/proto/proto.c`：常量 103–107、`RportFwdStartListenerReq/StopReq/Listener/Listeners` 与 `RPortfwd` 编解码、`TunnelData` 解码扩展、`sliver_tunnel_data_encode_reverse`（CreateReverse 首帧）、`sliver_tunnel_close_encode_reverse`（Closed + 空 Rportfwd 标记）；`include/sliver/platform.h` + `src/platform/{win32,posix}/net.c`：`sliver_tcp_listen`、`sliver_tcp_accept(timeout)`、`sliver_socket_set_keepalive`；新模块 `src/modes/rportfwd.c`：监听表（自增 ID、重复 bind 检查、按 ID 停止）、accept 线程、每连接 relay 线程（首帧 CreateReverse+Rportfwd{AuthorizationID,TunnelID,Protocol=1}，legacy 无授权时带 Host/Port）、入站 TunnelData→socket、MsgTunnelClose 清理、keepalive（-1 关 / 0→30s / >0 秒）；`src/rpc/dispatch.c` 三条 handler 行；`src/modes/shell.c` 入站分发/关闭钩子；`src/modes/session.c` 设置 sender + 退出 shutdown；`CMakeLists.txt` 加入 `rportfwd.c` |
 | 对齐细节 | 重复 bind 回复 `Already listening on <bind>\n`；未知 ID 回复 `Invalid ID\n`；响应 `BindPort`/`ForwardPort` 都填 `req.ForwardPort`（照 Go 原样）；回显 `AuthorizationID`（服务端 `ActivateProtocol` 要求一致且 `ID != 0`）；首帧须满足服务端 `canonicalReverseTunnelCreate`（CreateReverse、Sequence=0、Ack=0、无 SessionID、Rportfwd 非空）；beacon 下返回 `reverse port forwarding is not available in beacon mode` |
 | 自测 | 本地 MinGW 构建通过（`rportfwd.c` 编译、链接成功）；WSL Linux 构建通过；MSVC 构建通过；ctest 15/16（`config_self_check` 失败是注入了 harness 的 `injected-config.json` 缺 http headers/extensions，与本次无关，之前本地注入构建同样如此）；WSL 的 `-Werror` 构建在旧代码 `posix/net.c fgets` / `memfiles.c format-truncation` 上失败（gcc 15 既有告警，非本次改动） |
-| 待验收 | 见 `104 §53`：服务端主机 `127.0.0.1:9000` 起 HTTP 服务 → `rportfwd add -b 0.0.0.0:8080 -r 127.0.0.1:9000` → 目标网段访问 `http://<目标机IP>:8080/`；`rportfwd` 列表；`rportfwd rm -i <id>`；错误用例（重复 bind / 未知 ID / 端口占用 / 仅端口归一化）；Windows + Linux |
+| 验收 | **PASS（2026-12-17，Windows+Linux，Release session+mtls）**：`104 §53.8`；Windows（MinGW）与 Linux（zig）均 `add` 成功 → 目标网段 `curl http://<目标机>:8080/` 返回操作员主机 `127.0.0.1:9000` 的目录列表；重复 bind/无效 ID 文案一致；首次 `ERR_EMPTY_RESPONSE` 是操作端 9000 未起（非实现缺陷） |

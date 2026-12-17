@@ -18,7 +18,7 @@
 | 权限提升 | `runas`（Windows） | `104` §45.8、`97` #77/#78 |
 | 执行 | `execute` `shell`（PTY + resize） | `104` §28、§30–31、§35 |
 | 注入/迁移 | `sideload`（Win EXE payload + Linux .so）、`spawndll`（Windows）、`execute-assembly`（out-of-process + `-i` in-process + `-r/-M/-E`）、`migrate`（**MinGW 构建**） | `104` §48.6、§49.3、§50.5/§51.6、§52.5 |
-| 隧道/代理 | `socks5`（**V0 中继**）、`portfwd`（**仅 dial**，双平台）、`ssh`（双平台） | `104` §34、§47.9、§46.10；`110` SOCKS-1 |
+| 隧道/代理 | `socks5`（**V0 中继**）、`portfwd`（**仅 dial**，双平台）、`rportfwd`（双平台，数据面 curl 验证）、`ssh`（双平台） | `104` §34、§47.9、§53.8、§46.10；`110` SOCKS-1 |
 | 注册表 | `registry create/write/read/list-values/list-subkeys/delete/read hive`（7 条） | `104` §36、`97` #67（session+http 与 beacon+http 双通过） |
 | 服务 | `services`（list / info / start / stop） | `104` §37（`97` #68） |
 | 系统信息/管理 | `mount`（Win+Linux）、`memfiles`（Linux memfd + Windows 拒绝=对齐）、`terminate`（双平台）、`procdump`（Windows） | `104` §38.9、§39.8、§40.8、§44.8 |
@@ -39,7 +39,6 @@
 
 | 项 | 状态 | 备注 |
 |---|---|---|
-| `rportfwd` | 实现完成，待真机验收 | 2026-12-17：消息 103–107、`TunnelData` CreateReverse、平台 listen/accept、`src/modes/rportfwd.c` 已实现（`97 #95`）；验收见 `104 §53` |
 | `socks5` 流控 V1 | **未实现**（V0 中继已 PASS） | 服务端 `Create` 传 capabilities=0，见 `113`（需 A/B/C 方案） |
 | `extensions load / install / rm`、`wasm`（call-extension/WASI 完整路径） | 未对齐/未验收 | 仅 `extensions list` 已验收；load/install/rm 在客户端命令集，wasm 受 `SLIVER_ENABLE_WASM_EXT` 门控，`97` #74、`103` #56 |
 | `execute-shellcode`、`msf`、`msf-inject` | 未验收 | 依赖 Task 消息，需验收编码器/`Pid`（`103` #48/#50/#51） |
@@ -54,6 +53,6 @@
 
 ## 结论
 
-- **有用户真机验收记录的命令** = 上表 A 区（含文件读取/传输增强、socks5 V0、registry 7 条、services、mount、memfiles、terminate、tasks、extensions list、grep、procdump、runas、ssh、portfwd dial、sideload、spawndll、execute-assembly（含 `-i`）、migrate（MinGW））。
+- **有用户真机验收记录的命令** = 上表 A 区（含文件读取/传输增强、socks5 V0、registry 7 条、services、mount、memfiles、terminate、tasks、extensions list、grep、procdump、runas、ssh、portfwd dial、rportfwd、sideload、spawndll、execute-assembly（含 `-i`）、migrate（MinGW））。
 - **仅 harness 绿、未在 `104` 验收的** = B 区 8 项（`EXECUTE-CHILDREN`、`EXECUTE-WINDOWS`、`CONCURRENCY`、`RECONFIGURE`、`TASK`、`REGEXT-OS`、`REGEXT-INIT`、`EXT-REJECT`）。
 - **未实现/部分/排期** = C 区（`rportfwd`、`socks5` V1、extensions load/wasm、execute-shellcode/msf、wg-*、grep 残留、mkdir 父目录、dns 阻断、MSVC migrate 去 CRT 后复测、`--debug-file` #84、P3 优化）。
