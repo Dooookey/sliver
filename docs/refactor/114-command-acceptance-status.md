@@ -55,4 +55,4 @@
 
 - **有用户真机验收记录的命令** = 上表 A 区（含文件读取/传输增强、socks5 V0、registry 7 条、services、mount、memfiles、terminate、tasks、extensions list、grep、procdump、runas、ssh、portfwd dial、rportfwd、sideload、spawndll、execute-assembly（含 `-i`）、migrate（MinGW））。
 - **仅 harness 绿、未在 `104` 验收的** = B 区 8 项（`EXECUTE-CHILDREN`、`EXECUTE-WINDOWS`、`CONCURRENCY`、`RECONFIGURE`、`TASK`、`REGEXT-OS`、`REGEXT-INIT`、`EXT-REJECT`）。
-- **未实现/部分/排期** = C 区（`rportfwd`、`socks5` V1、extensions load/wasm、execute-shellcode/msf、wg-*、grep 残留、mkdir 父目录、dns 阻断、MSVC migrate 去 CRT 后复测、`--debug-file` #84、P3 优化）。
+- **未实现/部分/排期** = C 区（`socks5` V1、extensions load/wasm、execute-shellcode/msf、wg-*、grep 残留、mkdir 父目录、dns 阻断、MSVC migrate 去 CRT 后复测、`--debug-file` #84、P3 优化）。
