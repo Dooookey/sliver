@@ -39,7 +39,7 @@
 
 | 项 | 状态 | 备注 |
 |---|---|---|
-| `extensions load / install / rm`、`wasm`（call-extension/WASI 完整路径） | 未对齐/未验收 | 仅 `extensions list` 已验收；load/install/rm 在客户端命令集，wasm 受 `SLIVER_ENABLE_WASM_EXT` 门控，`97` #74、`103` #56 |
+| `extensions load / install / rm`、`wasm`（call-extension/WASI 完整路径） | 已实现，待验收 | load/install/rm 为客户端编排（本地）；C 植入体新增 wasm RPC 族（120–126，WASI 运行时 + cppbuild 默认 `SLIVER_ENABLE_WASM_EXT=ON`）、CallExtension Args→argv；`104 §56`、`97` #102；gate-ON ctest 17/18（含 wasm_rpc），MinGW/MSVC 构建通过 |
 | `execute-shellcode`、`msf`、`msf-inject` | 未验收 | 依赖 Task 消息，需验收编码器/`Pid`（`103` #48/#50/#51） |
 | `portfwd` | 仅 dial | `103` #43、`104` §47.9 |
 | `wg-config` / `wg-portfwd add/rm` / `wg-socks start/stop` | 无验收/对齐记录 | 客户端 `client/command/wireguard`，文档未列 |
@@ -54,10 +54,15 @@
 
 - **有用户真机验收记录的命令** = 上表 A 区（含文件读取/传输增强、socks5 V0/V1、registry 7 条、services、mount、memfiles、terminate、tasks、extensions list、grep、procdump、runas、ssh、portfwd dial、rportfwd、sideload、spawndll、execute-assembly（含 `-i`）、migrate（MinGW））。
 - **仅 harness 绿、未在 `104` 验收的** = B 区 8 项（`EXECUTE-CHILDREN`、`EXECUTE-WINDOWS`、`CONCURRENCY`、`RECONFIGURE`、`TASK`、`REGEXT-OS`、`REGEXT-INIT`、`EXT-REJECT`）。
-- **未实现/部分/排期** = C 区（extensions load/wasm、execute-shellcode/msf、wg-*、grep 残留、mkdir 父目录、dns 阻断、MSVC migrate 去 CRT 后复测、`--debug-file` #84、P3 优化）。
+- **未实现/部分/排期** = C 区（execute-shellcode/msf、wg-*、grep 残留、mkdir 父目录、dns 阻断、MSVC migrate 去 CRT 后复测、P3 优化）；`extensions load/install/rm` + `wasm` 已移至「已实现，待验收」（`104 §56`）。
 
 ## 更新（2026-12-17 15:14）
 
 - `session+https` 经 `socks5` 小请求后掉线（`97 #99/#100/#101`、`104 §55.9–55.11`）：**Windows 复测 PASS**（`EXCITED_FILL @ a84dd439`，会话 `c9428d7d`，`curl` 返回目录、`ping` Pong、无掉线；植入体日志有 `socks: … opened (flow=V1)` / `closed by the peer` / `relay finished`，`--debug-file` Release 现在能写 INFO/WARN 日志）。
 - 待补：Linux `session+https` 同流程、`session+mtls` 回归、40 MiB 吞吐重测（`a84dd43` 取消 POST 合批）。
 - 下一步命令对齐优先级（C 区不变）：`extensions load/install/rm` + `wasm`；`execute-shellcode`/`msf`/`msf-inject`；`wg-*`；`grep` 残留；`mkdir` 父目录；排期中的 MSVC no-CRT migrate 复测。
+
+## 更新（2026-12-17 15:32）
+
+- 用户确认回归补测通过：Linux `session+https` 同流程、`session+mtls` 目录页、40 MiB 大文件（`104 §55.11.2`）。
+- `extensions load / install / rm` + `wasm`（call-extension/WASI）：已实现并待验收（`104 §56`、`97 #102`）。

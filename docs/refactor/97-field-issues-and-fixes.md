@@ -1367,3 +1367,14 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 自测 | MinGW / MSVC / WSL Linux 构建通过；ctest 15/16（旧 `config_self_check`） |
 | 复测 | **Windows session+https PASS（2026-12-17 15:14）**：`EXCITED_FILL @ a84dd439`，会话 `c9428d7d`，`socks5 start -P 1082` → `curl` 返回目录 → `ping` `Pong 229902`，不掉线；`sock5.log`：`socks: tunnel … opened (flow=V1)` → `relay to 192.168.109.154:8000 open` → `closed by the peer` → `relay finished`。细节见 `104 §55.11.1` |
 | 待补测 | Linux `session+https` 同流程；`session+mtls` 目录页回归；40 MiB 吞吐（取消 POST 合批后可能变化）；重复 3–5 次 |
+
+---
+
+## 102. `extensions` / `wasm` 的 WASI 运行时与 `wasm` RPC 族（2026-12-17，已实现，待验收）
+
+| 项 | 内容 |
+|---|---|
+| 缺口 | ① C 植入体的 `CallExtension`/`RegisterExtension`/`ListExtensions` 已有，但 WASI 运行时一直受 `SLIVER_ENABLE_WASM_EXT` 门控且 `generate-cpp` 从不开启；② `wasm` 控制台命令依赖的 `Msg*WasmExtension*`（120–126）四个请求在 C 植入体完全缺失（`unknown message type`）；③ `CallExtensionReq.Args` 被忽略（未按 `51-wasm-abi.md` 变成 argv）；④ `sliver_ext_run` 只把 stdout+stderr 合并，无法满足 `ExecWasmExtension` 的独立字段 |
+| 实现 | `include/sliver/proto.h` / `src/proto/proto.c`：消息号 120–126 与 `ListWasmExtensions`/`ExecWasmExtension` 编码器；`src/rpc/handlers/ext.c` + `handlers.h` + `dispatch.c`：四个 wasm handler（内存 gz 缓存；Register/Deregister/List/Exec；Exec 支持 Args→argv、MemFS→preopen、Stdout/Stderr 分离、ExitCode、非零退出在 stderr 追加 `exit_code: N`、缺失模块回 Response.Err；`--pipe` 明确拒绝）；`src/ext/ext_run.c` + `include/sliver/ext.h`：`sliver_ext_run_mem()`（内存模块、分离 stdout/stderr）并保留旧 `sliver_ext_run()` 合并输出语义；`CallExtension` 的 Args 按空白切分并前置 `wasi` 作为 argv；`server/cppbuild/cppbuild.go`：configure 参数加 `-DSLIVER_ENABLE_WASM_EXT=ON`；CMake：wasm3 在 Unix 链 `-lm`；`tests/unit/test_ext.c` 修 POSIX `setenv`；新增 `tests/unit/test_wasm_rpc.c`（真实 handler：gzip 注册→list→exec hello→缺失→deregister→二次报错） |
+| 自测 | WSL gate-ON ctest 18 项/17 通过（旧 `config_self_check`）；MinGW gate-ON（763904 B）与 MSVC gate-ON 构建通过；gate-OFF 构建（WSL/MinGW/MSVC）仍通过；预编译修复不涉及 Go 测试（`assetsFs` 由构建期生成，属既有环境限制） |
+| 待验收 | 按 `104 §56.3` 在 Windows VM 上验收：`wasm ls` / `wasm wasi-hello.wasm` / `wasm -f … wasi-cat.wasm` / `extensions install|load|rm` + 扩展命令 |

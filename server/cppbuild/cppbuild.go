@@ -266,6 +266,10 @@ func compile(format Format, opts Options, name string, build *clientpb.ImplantBu
 		"-DIMPLANT_STRIP=" + boolFlag(opts.BuildType != "Debug"),
 		"-DSLIVER_BUILD_SEED=" + seed,
 		"-DIMPLANT_GUI=" + boolFlag(isGUI(config)),
+		// Every official Go implant ships the WASI extension runtime; the `extensions` and `wasm`
+		// console commands depend on it (MsgCallExtension / MsgExecWasmExtension*). The C build
+		// keeps it behind this gate; generate-cpp turns it on.
+		"-DSLIVER_ENABLE_WASM_EXT=ON",
 		"-DBUILD_TESTING=OFF",
 	}
 	configureArgs = append(configureArgs, tgt.configureArgs...)

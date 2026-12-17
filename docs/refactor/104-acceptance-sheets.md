@@ -3080,3 +3080,83 @@ Windows `session+https`（implant `4aa9891`，session RAINY_RHINOCEROS）`socks5
   这次日志里已能看到 `closed by the peer`（`a84dd43` 解决了会话读循环阻塞、服务端正常关断流程）。
 - 说明：`97 #100/#101`、`104 §55.9–55.11` 的「非 debug 掉线 / 高 CPU / 日志不可见」三件事此轮全部收口：根因分别是旧 socket 竞争、HTTP 会话读循环在 POST 响应读上死锁、日志宏在 TU 间不可见。
 - 待补测（回归）：Linux `session+https` 同流程、`session+mtls` 目录页回归、40 MiB 大文件吞吐（`a84dd43` 取消了 POST 合批，吞吐可能变化）。
+
+#### 55.11.2 回归补测（2026-12-17 15:32，用户确认 **PASS**）
+
+- Linux `session+https`：同流程（`socks5` → `curl` → `ping`）通过；
+- `session+mtls`：目录页回归通过；
+- 40 MiB 大文件：`socks5` 下载通过（无掉线）。具体吞吐数值未另行记录。
+- 结论：`97 #99/#100/#101`、`97 #84` 全部收口；`a84dd43` 取消 POST 合批后功能正确。
+
+---
+
+## 56. `extensions load / install / rm` 与 `wasm`（call-extension / WASI 路径）（2026-12-17，待验收）
+
+### 56.1 命令与 RPC 面
+
+| 控制台命令 | 走哪里 | 说明 |
+|---|---|---|
+| `extensions load <dir>` | 客户端本地（客户端编排） | 临时加载本地扩展目录（读 `extension.json`，注册其中的命令），不发植入体 RPC；运行扩展命令时才发生 RPC |
+| `extensions install <dir\|.tar.gz>` | 客户端本地 | 拷贝扩展到客户端扩展目录 `~/.sliver/extensions/<name>`，并注册命令 |
+| `extensions rm <name>` | 客户端本地 | 删除客户端扩展目录/命令（会 Confirm 询问） |
+| `extensions list` | `ListExtensionsReq`（92） | 列出植入体已注册的扩展（此前已 PASS） |
+| 扩展命令（如 `hello`） | `ListExtensionsReq`（92）→ `RegisterExtensionReq`（90）→ `CallExtensionReq`（91） | 客户端把 `.wasm` 按 sha256 命名注册，再调用；请求/响应同号 90/91/92 |
+| `wasm <file.wasm> [args...]` | `RegisterWasmExtensionReq`（120→122）→ `ExecWasmExtensionReq`（125→126） | 客户端把模块 gzip 后注册（Name=文件名），再执行；`--file/--dir` 作为 MemFS 随请求发送 |
+| `wasm ls` | `ListWasmExtensionsReq`（123→124） | 列出内存缓存的 wasm 模块名 |
+
+### 56.2 本轮 C 植入体实现
+
+- **构建**：`generate-cpp` 的 cppbuild 配置加上 `-DSLIVER_ENABLE_WASM_EXT=ON`（与官方 Go 植入体一致，官方始终带 WASI 扩展运行时）。MinGW `.exe` 体积 763904 B（此前 gate-off 为 ~640 KiB），wasm3 为 vendor + 自写 WASI 垫片（`src/ext/ext_run.c`），Unix 链 `-lm`。
+- **`wasm` RPC 族**（`src/rpc/handlers/ext.c` + `dispatch.c` + `proto.c`）：
+  - `RegisterWasmExtensionReq{Name=1, WasmGz=2}`：gz 模块按名缓存在内存（上限 16 个 / 单模块 32 MiB / 总 64 MiB；同名覆盖）；
+  - `DeregisterWasmExtensionReq{Name=1}`：删除或回 `Wasm extension not registered`；
+  - `ListWasmExtensionsReq`：返回 `Names`（field 1 repeated）；
+  - `ExecWasmExtensionReq{Name=1, Args=2[], Interactive=3, MemFS=4 map, TunnelID=8}`：解 gz → WASI `_start`，argv=`["wasi"]+args`，MemFS 作为 preopen `.`，回复 `ExecWasmExtension{Stdout=1, Stderr=2, ExitCode=3, Response=9}`；非零退出码时按参考实现把 `exit_code: N` 追加到 stderr；模块不存在时回 `Response.Err`（参考实现是静默丢包，会让 RPC 挂住）。
+  - **`--pipe`（Interactive / TunnelID≠0）不支持**：显式回 `interactive (--pipe) mode is not supported by this implant`。
+- **`CallExtension` 的 WASI 路径**：`CallExtensionReq.Args` 原来只做大小限制、被忽略；现在按空白切分为 argv，并统一 `argv[0]="wasi"`（`docs/refactor/51-wasm-abi.md` 的 Args→argv 约定）。
+- **运行时 API**（`include/sliver/ext.h`、`src/ext/ext_run.c`）：新增 `sliver_ext_run_mem()`（内存模块 + stdout/stderr 分离 + exit code）；旧的 `sliver_ext_run()` 保持「stdout+stderr 合并」语义不变（CallExtension 与 test_ext 仍用）。
+- **自测**：WSL gate-ON ctest **18 项 / 17 通过**（旧 `config_self_check` 失败不计），新增 `ext_runner` 与 `wasm_rpc`（真实 handler 级：gzip 注册 → list → exec hello → 缺失报错 → deregister → 二次 deregister 报错）；MinGW / MSVC gate-ON 构建通过，gate-OFF 构建仍通过（WSL 16 项、MinGW、MSVC）。
+- 记录：`97 #102`；补丁：`implant-cpp/build/patch/wasm_ext_runtime.py`、`wasm_ext_rpc.py`、`wasm_callargs.py` 等。
+
+### 56.3 验收步骤（Windows，https 或 mtls 均可）
+
+1. 重新 `generate-cpp`（用新源码，`--debug-file` 可留）→ VM 运行新植入体 → `use <session>`；建议先清掉 VM 上旧 implant 进程，确认会话名是新植入体。
+2. `wasm ls` → 期望 `No wasm extensions registered`（或此前已注册的列表）。
+3. `wasm D:/GOPATH/src/C2/sliver/implant-cpp/tests/fixtures/wasi-hello.wasm`
+   期望：`Registering wasm extension ...` → `Executed wasm extension 'wasi-hello.wasm' successfully` → 输出 `hello`；再 `wasm ls` 应列出 `wasi-hello.wasm`。
+4. MemFS：在该机器上建一个文本文件（例如 `C:\Users\Dokey\Desktop\cat-test.txt`，内容 `memfs-ok`），执行
+   `wasm -f C:\Users\Dokey\Desktop\cat-test.txt D:/GOPATH/src/C2/sliver/implant-cpp/tests/fixtures/wasi-cat.wasm`
+   期望输出包含该文件内容（`preopened` 是模块打印的 preopen 名，属于常见输出的一部分）。
+5. 扩展命令链路：建目录 `ext-hello/`，放入 `hello.wasm`（拷贝 `wasi-hello.wasm`）和 `extension.json`：
+
+```json
+{
+  "name": "hello-ext",
+  "version": "1.0.0",
+  "extension_author": "test",
+  "original_author": "test",
+  "repo_url": "https://example.invalid",
+  "commands": [
+    {
+      "command_name": "hello",
+      "help": "test wasm extension",
+      "files": [
+        {"os": "windows", "arch": "amd64", "path": "hello.wasm"},
+        {"os": "linux", "arch": "amd64", "path": "hello.wasm"}
+      ],
+      "arguments": []
+    }
+  ]
+}
+```
+
+   - `extensions install D:/path/ext-hello`（确认 y）→ 提示安装/新增命令 `hello`；
+   - 运行 `hello` → 期望 `Successfully executed hello` + `Got output: hello`（call-extension 走 `RegisterExtension` + `CallExtension`，WASI argv 含 `wasi`）；
+   - `extensions load D:/path/ext-hello`（确认覆盖后）再跑 `hello` → 同样成功（临时加载）；
+   - `extensions rm hello-ext`（确认 y）→ 命令消失。
+6. 观察 `ping` / `whoami` 正常、会话不掉线；用 `--debug` 版本时日志里应有 `rpc: register-wasm ...`、`rpc: exec-wasm ... exit 0`。
+
+### 56.4 判据与已知限制
+
+- 判据：上述输出与预期一致、控制台无 RPC error、会话保持；`wasm ls` 列表与注册一致。
+- 已知限制：`wasm --pipe` 交互模式未实现（明确报错，不静默）；`CallExtensionReq.Export/IsBOF/WantBOFOutputs` 仍不支持（WASI 模型无导出函数概念，维持原拒绝语义）；MemFS 目前按平铺文件名匹配（不做目录树）；`wasm` 的 `-X`（loot）等客户端本地行为不改。
