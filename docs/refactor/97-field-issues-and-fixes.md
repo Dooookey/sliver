@@ -1272,3 +1272,9 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 对齐细节 | 重复 bind 回复 `Already listening on <bind>\n`；未知 ID 回复 `Invalid ID\n`；响应 `BindPort`/`ForwardPort` 都填 `req.ForwardPort`（照 Go 原样）；回显 `AuthorizationID`（服务端 `ActivateProtocol` 要求一致且 `ID != 0`）；首帧须满足服务端 `canonicalReverseTunnelCreate`（CreateReverse、Sequence=0、Ack=0、无 SessionID、Rportfwd 非空）；beacon 下返回 `reverse port forwarding is not available in beacon mode` |
 | 自测 | 本地 MinGW 构建通过（`rportfwd.c` 编译、链接成功）；WSL Linux 构建通过；MSVC 构建通过；ctest 15/16（`config_self_check` 失败是注入了 harness 的 `injected-config.json` 缺 http headers/extensions，与本次无关，之前本地注入构建同样如此）；WSL 的 `-Werror` 构建在旧代码 `posix/net.c fgets` / `memfiles.c format-truncation` 上失败（gcc 15 既有告警，非本次改动） |
 | 验收 | **PASS（2026-12-17，Windows+Linux，Release session+mtls）**：`104 §53.8`；Windows（MinGW）与 Linux（zig）均 `add` 成功 → 目标网段 `curl http://<目标机>:8080/` 返回操作员主机 `127.0.0.1:9000` 的目录列表；重复 bind/无效 ID 文案一致；首次 `ERR_EMPTY_RESPONSE` 是操作端 9000 未起（非实现缺陷） |
+
+
+**`rportfwd` 补录（2026-12-17，`-k` 冒烟 PASS）：** Windows（session `fc7e5e70`）与 Linux（session `c12bd831`）分别
+`rportfwd add ... -k 5` 与 `... -k -1` 均成功，列表都显示两条、`curl` 两个端口都拿到操作员主机 9000 的目录列表，
+`rm` 后列表为空、`whoami`/`ping` 正常。`-k` 语义（<0 关 / 0→30s / >0 秒）与 help 一致；`-t` 为客户端 gRPC 超时。
+`rportfwd --help` 全部子命令与 flag 已对齐并有真机证据（`104 §53.8/§53.9`）。

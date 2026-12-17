@@ -2833,3 +2833,25 @@ rportfwd rm -i <id>
 - 验收单 53.4 第 4 步（`rm` 后访问应失败）在证据片段中未单独展示，可按需补测。
 
 **结论：`rportfwd` PASS（Windows + Linux，Release session+mtls）。**
+
+
+### 53.9 keepalive / 超时冒烟（2026-12-17，Windows + Linux，**PASS**）
+
+对照 `rportfwd add --help` 的 `-k/--keepalive`（默认 30s，-1 禁用）：
+
+**Windows**（`LIGHT_FRIDGE`，session `fc7e5e70`，Release session+mtls）：
+- `rportfwd add -b 0.0.0.0:8080 -r 127.0.0.1:9000 -k 5` → 成功；
+- `rportfwd add -b 0.0.0.0:8081 -r 127.0.0.1:9000 -k -1` → 成功；
+- `rportfwd` 列表两条：`2 / 127.0.0.1:9000 / 0.0.0.0:8081`、`1 / 127.0.0.1:9000 / 0.0.0.0:8080`；
+- `curl http://192.168.109.154:8080/` 与 `:8081/` 均返回操作员主机 9000 的目录列表（`-k 5` 与 `-k -1` 两条的数据面都通）；
+- `rportfwd rm -i 1` / `rm -i 2` → 均 stopped；列表 `No reverse port forwards`；`whoami`/`ping` 正常。
+
+**Linux**（`INJURED_BRAKE`，session `c12bd831`，Release session+mtls）：
+- `rportfwd add -b 0.0.0.0:8080 -r 127.0.0.1:9000 -k 5` → 成功；
+- `rportfwd add -b 0.0.0.0:8081 -r 127.0.0.1:9000 -k -1` → 成功；
+- 列表两条：`2 / 127.0.0.1:9000 / 0.0.0.0:8080`、`3 / 127.0.0.1:9000 / 0.0.0.0:8081`（本进程此前已用过 id 1）；
+- `curl http://192.168.109.142:8080/` 与 `:8081/` 均返回同一目录列表；
+- `rm -i 2` / `rm -i 3` → stopped；列表 `No reverse port forwards`；`whoami`/`ping` 正常。
+
+**备注**：`-t/--timeout` 是客户端 gRPC 超时（继承自 `rportfwd` 的全局 flag），不落植入体字段，默认 60s 随命令使用，无需植入体实现；
+至此 `rportfwd --help` 的三个子命令与全部 flag（`-b`、`-r`、`-k`、`-i`、`-t`）都有实现与真机证据。
