@@ -2855,3 +2855,68 @@ rportfwd rm -i <id>
 
 **备注**：`-t/--timeout` 是客户端 gRPC 超时（继承自 `rportfwd` 的全局 flag），不落植入体字段，默认 60s 随命令使用，无需植入体实现；
 至此 `rportfwd --help` 的三个子命令与全部 flag（`-b`、`-r`、`-k`、`-i`、`-t`）都有实现与真机证据。
+
+
+---
+
+## 54. `socks5` 流控 V1（方案 A，`113` 决策）
+
+### 54.1 会话/前置
+
+- 一个 **session**（Windows 或 Linux；socks5 客户端 `SessionCmdsFilter`，beacon 不可用）；
+- 用含 V1 实现的植入体重生（子模块 `socks5-v1` 提交）；建议 `--debug` 生成以便看植入体日志；
+- 目标侧准备一个 HTTP 服务与一个大文件（如 VM 桌面 `big40.bin` 40 MiB）：
+  在目标机上 `python -m http.server 8000 --bind 0.0.0.0`（目录含 `big40.bin`）；
+- 控制台本地 socks 代理端口（默认 `-P 1081`）。
+
+### 54.2 技术对比
+
+| 项 | 官方 Go 植入体 | 我方（实现后） |
+|---|---|---|
+| 协商 | Register 带 `CapabilitySocksFlowControlV1=4`；服务端 `CreateSocks` 取 `client & session & 4` | 同：session Register 带位 4 |
+| 发送序号 | 每数据帧 `Sequence` 0,1,2…（每隧道独立） | 同 |
+| 发送窗口 | 未确认帧数 < 64 才发（`SocksFlowControlWindowV1`） | 同（满则等待 ACK） |
+| 接收确认 | 累计 ACK（`Ack` = 已消费帧数），每 16 帧发一次（`AckBatchV1`），终止前 flush | 同 |
+| 纯 ACK 帧 | `SocksData{TunnelID, Ack}`，不得新建隧道；Ack 超前违规 | 同 |
+| 终止 | `CloseConn` + `Sequence`（下一序号）；flush ACK | 同 |
+| 能力位未协商 | 回退 V0（无窗口/无 ACK） | 同（`flow=V0`） |
+
+### 54.3 命令
+
+1. 目标机：`python -m http.server 8000 --bind 0.0.0.0`（目录里有 `big40.bin`）
+2. 控制台：`socks5 start -H 127.0.0.1 -P 1081`
+3. 控制台本地（另一终端）：
+   ```text
+   curl --socks5-hostname 127.0.0.1:1081 -o big40-dl.bin http://<目标机IP>:8000/big40.bin
+   curl --socks5-hostname 127.0.0.1:1081 http://<目标机IP>:8000/
+   ```
+4. `socks5 stop`
+
+### 54.4 期望与判定
+
+| # | 期望 | 判据 |
+|---|---|---|
+| 1 | `socks5 start` 成功，代理监听在 127.0.0.1:1081 | 控制台提示 |
+| 2 | 大文件下载完成（`big40-dl.bin` 大小 40 MiB）且 sha256 与源一致 | 传输完整 |
+| 3 | 下载过程中无卡死、无会话掉线；`ping`/`whoami` 正常 | 回归 |
+| 4 | 目录页/小页面也能通过 socks 访问（开 V1 后小流量也走 V1） | 回归 |
+| 5 | 植入体 `--debug` 日志出现 `socks: tunnel N opened (auth=…, flow=V1)`、`socks: tunnel N ack=16`（等与 16 的倍数相关） | V1 生效证据 |
+| 6 | `socks5 stop` 后代理端口关闭；会话仍健康 | 收尾 |
+
+V0 回归（若植入体日志显示 `flow=V0`）：不启用窗口/ACK，小流量仍可用。
+
+### 54.5 错误/边界
+
+- 窗口满（64 帧未确认）：大文件自然触发；不应死锁（若卡住，看日志是否有 `ack ahead` / `sequence != expected`）。
+- 纯 ACK 帧到达一个不存在的隧道：不得创建/复活隧道（观察 `socks: tunnel table full` 等不应出现）。
+- 会话中途断开：隧道随会话清理；重连后重新 `socks5 start`。
+
+### 54.6 排障
+
+- 日志没有 `flow=V1`：确认客户端 `Capabilities` 是否已带 4（client 版本）与植入体 Register capability 位；
+- 传输卡在大文件：检查植入体日志中 `ack=` 是否出现、`outbound_ack` 是否推进（如 `socks: tunnel N ack ahead` 说明 ack 值被拒）；
+- 需要回退对照：`git checkout pre-socks5-v1`（主/子模块）。
+
+### 54.7 判定
+
+- 步骤 1–6 全过 → **`socks5` 流控 V1 PASS**（`113` 关闭，`114` 的 socks5 V1 条目从 C 区移除）。

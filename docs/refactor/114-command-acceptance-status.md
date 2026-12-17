@@ -39,7 +39,7 @@
 
 | 项 | 状态 | 备注 |
 |---|---|---|
-| `socks5` 流控 V1 | **未实现**（V0 中继已 PASS） | 服务端 `Create` 传 capabilities=0，见 `113`（需 A/B/C 方案） |
+| `socks5` 流控 V1 | 实现完成，待真机验收 | 2026-12-17 方案 A：`socks.c` 窗口 64 / ACK 批 16 / 纯 ACK 帧 / `Register` 能力位 4；见 `97 #96`、`104 §54`、`113 §5` |
 | `extensions load / install / rm`、`wasm`（call-extension/WASI 完整路径） | 未对齐/未验收 | 仅 `extensions list` 已验收；load/install/rm 在客户端命令集，wasm 受 `SLIVER_ENABLE_WASM_EXT` 门控，`97` #74、`103` #56 |
 | `execute-shellcode`、`msf`、`msf-inject` | 未验收 | 依赖 Task 消息，需验收编码器/`Pid`（`103` #48/#50/#51） |
 | `portfwd` | 仅 dial | `103` #43、`104` §47.9 |

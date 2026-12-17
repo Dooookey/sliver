@@ -1278,3 +1278,15 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 `rportfwd add ... -k 5` 与 `... -k -1` 均成功，列表都显示两条、`curl` 两个端口都拿到操作员主机 9000 的目录列表，
 `rm` 后列表为空、`whoami`/`ping` 正常。`-k` 语义（<0 关 / 0→30s / >0 秒）与 help 一致；`-t` 为客户端 gRPC 超时。
 `rportfwd --help` 全部子命令与 flag 已对齐并有真机证据（`104 §53.8/§53.9`）。
+
+
+---
+
+## 96. `socks5` 流控 V1 实现（2026-12-17，方案 A，实现完成，待真机验收）
+
+| 项 | 内容 |
+|---|---|
+| 决策 | 用户选方案 A（完整实现）；开工前 tag `pre-socks5-v1`（主 `b3e02816`，子模块 `caf7e07`）；核对结论见 `113 §5.1` |
+| 改动（子模块） | `proto.h`/`proto.c`：`SLIVER_REG_CAP_SOCKS_FLOW_CONTROL_V1=4`、窗口 64 / ACK 批 16、`sliver_socks_data_encode_ack`（`SocksData{TunnelID,Ack}`）；`implant.c`/`main.c`：session Register 带 capabilities=4（beacon 不置位）；`socks.c`：`flow_enabled/outbound_ack/inbound_consumed/inbound_ack_sent`、首帧（Sequence 0）`Capabilities&4` 启用 V1、发送窗口 64（满则等 ACK）、接收按序（`sequence == inbound_consumed`）、每 16 帧累计 ACK、终止前 flush、纯 ACK 帧不建隧道、`Ack > sequence` 违规关闭 |
+| 自测 | MinGW / MSVC / WSL Linux 构建均通过；ctest 15/16（`config_self_check` 仍因 harness 注入配置缺 http headers/extensions 失败，与本次无关） |
+| 验收 | 见 `104 §54`：`--debug` 日志 `flow=V1` + 40 MiB 文件经 socks5 `curl` 完整下载 + sha256 一致 + 目录页回归 + `socks5 stop`；Windows + Linux |
