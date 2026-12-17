@@ -3160,3 +3160,24 @@ Windows `session+https`（implant `4aa9891`，session RAINY_RHINOCEROS）`socks5
 
 - 判据：上述输出与预期一致、控制台无 RPC error、会话保持；`wasm ls` 列表与注册一致。
 - 已知限制：`wasm --pipe` 交互模式未实现（明确报错，不静默）；`CallExtensionReq.Export/IsBOF/WantBOFOutputs` 仍不支持（WASI 模型无导出函数概念，维持原拒绝语义）；MemFS 目前按平铺文件名匹配（不做目录树）；`wasm` 的 `-X`（loot）等客户端本地行为不改。
+
+### 56.5 复测记录（2026-12-17 15:51）：`exec-wasm: this build has no extension runtime (SLIVER_ENABLE_WASM_EXT=OFF)`
+
+- 现场：用 `2569ccd8` 的 implant-cpp 生成 `EXCITED_BAKEWARE.exe`（611328 B，597 KiB）→ `wasm ls` 正常（`No wasm extensions registered`）→
+  `wasm …/wasi-hello.wasm` 报 `rpc error: code = FailedPrecondition desc = exec-wasm: this build has no extension runtime (SLIVER_ENABLE_WASM_EXT=OFF)`。
+- 原因：**运行中的 `sliver-server.exe` 是改动前（12-16）构建的旧二进制**，不带主仓库 `562d8a6b` 里 `server/cppbuild/cppbuild.go` 的
+  `-DSLIVER_ENABLE_WASM_EXT=ON`。所以生成时 gate 仍是 OFF：C 植入体里 `wasm` 四个 handler 已编入（所以 `wasm ls` 能回空列表），但 `exec-wasm` 走
+  `#else` 分支回了那句错误；产物 597 KiB 也就是 gate-OFF 的大小（gate-ON 实测 763904 B ≈ 746 KiB）。
+- 处理：用当前源码重新编译 server 并重启：
+  ```text
+  cd D:/GOPATH/src/C2/sliver
+  set CGO_ENABLED=0
+  go build -mod=vendor -trimpath -tags "go_sqlite,server" -o sliver-server-wasm.exe ./server
+  ```
+  （本机已编好 `D:/GOPATH/src/C2/sliver/sliver-server-wasm.exe`，15:56，391659520 B）
+  退出 console → 停止旧 `sliver-server.exe`（其终端 Ctrl+C 或 `taskkill /IM sliver-server.exe /F`）→ 用新二进制启动 server
+  （替换旧 exe 或直接运行 `sliver-server-wasm.exe`，`~/.sliver` 数据不变）→ 重开 console。
+- 验证：重新 `generate-cpp … --toolchain mingw --save output/`，`artifact` 应显示 **~746 KiB（763904 B 左右）**，而不是 597 KiB；
+  再跑 `wasm …/wasi-hello.wasm` 应输出 `hello`。
+- 备选（不推荐）：把 `cmake/SliverOptions.cmake` 里 `SLIVER_ENABLE_WASM_EXT` 默认改 ON 可以让旧 server 也带上运行时，但那样默认构建 763904 B 会超过
+  `tests/scripts/size-budget.json` 的 default 760000 门限（gate-ON 属于 `-EnableWasm` 的 heavy 950000 预算），因此默认保持 OFF、由 cppbuild 显式打开。
