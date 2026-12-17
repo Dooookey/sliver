@@ -416,6 +416,28 @@ func ExtensionRegisterCommand(extCmd *ExtCommand, cmd *cobra.Command, con *conso
 	makeExtensionArgCompleter(extCmd, cmd, comps)
 
 	cmd.AddCommand(extensionCmd)
+	// Remember which menu root owns this command so `extensions rm` can drop it immediately
+	// (cobra only removes what the parent it was added to still holds).
+	registeredExtensionCommands[extCmd.CommandName] = registeredExtCommand{cmd: extensionCmd, root: cmd.Root()}
+}
+
+type registeredExtCommand struct {
+	cmd  *cobra.Command
+	root *cobra.Command
+}
+
+var registeredExtensionCommands = map[string]registeredExtCommand{}
+
+// unregisterExtensionCommand removes an extension command from the menu it was added to.
+func unregisterExtensionCommand(name string) {
+	rc, ok := registeredExtensionCommands[name]
+	if !ok {
+		return
+	}
+	if rc.root != nil && rc.cmd != nil {
+		rc.root.RemoveCommand(rc.cmd)
+	}
+	delete(registeredExtensionCommands, name)
 }
 
 func loadExtension(goos string, goarch string, checkCache bool, ext *ExtCommand, cmd *cobra.Command, con *console.SliverClient) error {

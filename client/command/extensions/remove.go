@@ -71,6 +71,7 @@ func RemoveExtensionByCommandName(commandName string, con *console.SliverClient)
 		return errors.New("extension not loaded")
 	}
 	delete(loadedExtensions, commandName)
+	unregisterExtensionCommand(commandName)
 	extPath := filepath.Join(assets.GetExtensionsDir(), filepath.Base(commandName))
 	if _, err := os.Stat(extPath); os.IsNotExist(err) {
 		return nil
@@ -107,6 +108,7 @@ func RemoveExtensionByManifestName(manifestName string, con *console.SliverClien
 		delete(loadedManifests, manifestName)
 		for _, cmd := range man.ExtCommand {
 			delete(loadedExtensions, cmd.CommandName)
+			unregisterExtensionCommand(cmd.CommandName)
 		}
 		return true, nil
 	}

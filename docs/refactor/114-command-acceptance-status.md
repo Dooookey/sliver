@@ -39,7 +39,7 @@
 
 | 项 | 状态 | 备注 |
 |---|---|---|
-| `extensions load / install / rm`、`wasm`（call-extension/WASI 完整路径） | 已实现，待验收 | load/install/rm 为客户端编排（本地）；C 植入体新增 wasm RPC 族（120–126，WASI 运行时 + cppbuild 默认 `SLIVER_ENABLE_WASM_EXT=ON`）、CallExtension Args→argv；`104 §56`、`97` #102；gate-ON ctest 17/18（含 wasm_rpc），MinGW/MSVC 构建通过 |
+| `extensions load / install / rm`、`wasm`（call-extension/WASI 完整路径） | `wasm` 已 PASS；`extensions` 待复测（client 修复） | load/install/rm 为客户端编排（本地）；C 植入体新增 wasm RPC 族（120–126，WASI 运行时 + cppbuild 默认 `SLIVER_ENABLE_WASM_EXT=ON`）、CallExtension Args→argv；`104 §56`、`97` #102；gate-ON ctest 17/18（含 wasm_rpc），MinGW/MSVC 构建通过 |
 | `execute-shellcode`、`msf`、`msf-inject` | 未验收 | 依赖 Task 消息，需验收编码器/`Pid`（`103` #48/#50/#51） |
 | `portfwd` | 仅 dial | `103` #43、`104` §47.9 |
 | `wg-config` / `wg-portfwd add/rm` / `wg-socks start/stop` | 无验收/对齐记录 | 客户端 `client/command/wireguard`，文档未列 |
@@ -66,3 +66,9 @@
 
 - 用户确认回归补测通过：Linux `session+https` 同流程、`session+mtls` 目录页、40 MiB 大文件（`104 §55.11.2`）。
 - `extensions load / install / rm` + `wasm`（call-extension/WASI）：已实现并待验收（`104 §56`、`97 #102`）。
+
+## 更新（2026-12-17 16:22）
+
+- Windows Release session+mtls：`wasm ls` / `wasm wasi-hello.wasm`（输出 `hello`）/ `wasm -f data.txt wasi-cat.wasm`（`memfs-ok`）/ `wasm ls` 缓存 → **PASS**。
+- 发现并修复：会话菜单 `extensions` 只注册了 `list`（install/load/rm 缺失）→ `extensions install` 打印帮助；同时让 install 即时注册命令、rm 即时移除命令（`client/command/extensions`，`97 #103`、`104 §56.6`）。
+- 需用 `sliver-server-wasm2.exe`（16:24 重编，含 client 修复）重启 server 后复测 `extensions install/load/rm` + `hello`。

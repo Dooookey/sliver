@@ -3319,3 +3319,33 @@ wasm ls
   再跑 `wasm …/wasi-hello.wasm` 应输出 `hello`。
 - 备选（不推荐）：把 `cmake/SliverOptions.cmake` 里 `SLIVER_ENABLE_WASM_EXT` 默认改 ON 可以让旧 server 也带上运行时，但那样默认构建 763904 B 会超过
   `tests/scripts/size-budget.json` 的 default 760000 门限（gate-ON 属于 `-EnableWasm` 的 heavy 950000 预算），因此默认保持 OFF、由 cppbuild 显式打开。
+
+### 56.6 复测记录（2026-12-17 16:22）：`wasm` 全 PASS；`extensions install` 打印帮助 → session 菜单缺子命令（已修）
+
+**已通过（Windows Release，session+mtls，`FASHIONABLE_CAMEO @ 2569ccd8`，746 KiB / 763904 B）**
+
+| 步骤 | 实际输出 | 判定 |
+|---|---|---|
+| `wasm ls` | `No wasm extensions registered` | PASS |
+| `wasm …wasi-hello.wasm` | `Executed wasm extension 'wasi-hello.wasm' successfully` + `hello` | PASS |
+| `wasm ls` | `wasi-hello.wasm (cached)` | PASS |
+| `ping` | `Pong 45546` | PASS |
+| `wasm -f C:\Users\Dokey\Desktop\data.txt …wasi-cat.wasm` | `Added 0 file(s) to memfs`（无输出）| 预期：`-f` 读的是**操作者本机**文件；`C:\Users\Dokey\…` 是 VM 路径，本机没有 → 0 个文件（已在 §56.3 写明用本机文件） |
+| `wasm -f D:/GOPATH/src/C2/sliver/output/data.txt …wasi-cat.wasm` | `Added 1 file(s) to memfs` + `Executed … successfully` + `memfs-ok` | PASS（MemFS）|
+| `wasm ls` | `wasi-hello.wasm (cached)`、`wasi-cat.wasm (cached)` | PASS |
+
+**缺陷：`extensions install <dir>` 在会话里输出的是 `extensions` 帮助（只列出 `list`）**
+
+- 原因（客户端侧，非植入体）：服务端 console 同时有两套命令树；会话/植入体菜单用的是 `extensions.SliverCommands`（`client/command/extensions/commands.go`），它只注册了 `list`
+  （`extensions` 在 client 菜单 `/server.go` 里才有 `load/install/rm`）。会话里 `extensions install` 不是子命令 → cobra 打印帮助。
+- 修复（client/command/extensions）：
+  - `commands.go`：抽出 `extensionLoadCmd / extensionInstallCmd / extensionRemoveCmd`，**会话菜单 `SliverCommands` 与 client 菜单 `Commands` 共用**（三者都是本地文件操作，不需要会话）；
+  - `install.go`：安装成功后读取装好的 manifest（`~/.sliver/extensions/<name>/extension.json`）并**立即把扩展命令注册进当前菜单**（以前只有启动 console 时才在 `client/command/sliver.go` 里注册），并提示 `Added <cmd> command: <help>`；
+  - `remove.go` + `load.go`：登记 `命令名→{cobra 命令, 所属 root}`；`extensions rm <name>` 删除后把 cobra 命令从菜单移除（以前命令会留到重启，报 `No extension command found`）。
+- 服务端 console（`sliver-server`）内嵌了 client 命令树，所以要**重启 server** 才能生效；本机已重编 `D:/GOPATH/src/C2/sliver/sliver-server-wasm2.exe`（16:24，391666688 B，含本次 client 修复 + `562d8a6b`）。
+- 复测：退出 console/停旧 server → 运行 `sliver-server-wasm2.exe`（VM 上的植入体会自动重连；没有就重跑 `FASHIONABLE_CAMEO.exe`）→ `use` 会话：
+  - `extensions` 帮助里应出现 `install`、`load`、`rm`、`list`；
+  - `extensions install D:/GOPATH/src/C2/sliver/output/ext-hello`（y）→ `Installing …` → `Added hello command: test wasm extension`；
+  - `hello` → `Successfully executed hello` + `Got output: hello`；
+  - `extensions rm hello-ext`（y）→ `Extensions from hello-ext removed`，`hello` 命令即时消失；
+  - `extensions load D:/GOPATH/src/C2/sliver/output/ext-hello` → 加回 `hello`，再运行成功。

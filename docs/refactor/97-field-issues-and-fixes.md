@@ -1379,3 +1379,16 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 自测 | WSL gate-ON ctest 18 项/17 通过（旧 `config_self_check`）；MinGW gate-ON（763904 B）与 MSVC gate-ON 构建通过；gate-OFF 构建（WSL/MinGW/MSVC）仍通过；预编译修复不涉及 Go 测试（`assetsFs` 由构建期生成，属既有环境限制） |
 | 待验收 | 按 `104 §56.3` 在 Windows VM 上验收：`wasm ls` / `wasm wasi-hello.wasm` / `wasm -f … wasi-cat.wasm` / `extensions install|load|rm` + 扩展命令 |
 | 复测踩坑（15:51） | `wasm` 报 `SLIVER_ENABLE_WASM_EXT=OFF`、产物 597 KiB：运行中的 `sliver-server.exe` 是 12-16 旧构建，不带 `cppbuild.go` 的 `-DSLIVER_ENABLE_WASM_EXT=ON`。用当前源码重编 server（`go build -mod=vendor -trimpath -tags "go_sqlite,server" -o sliver-server-wasm.exe ./server`，本机已编好 `sliver-server-wasm.exe`）并重启后重生成：产物应 ~763904 B（746 KiB）→ 再验 `wasm`。默认 gate 仍 OFF 是为了守住 default 760000 字节预算（gate-ON 属 heavy 950000 预算），详见 `104 §56.5` |
+
+---
+
+## 103. 会话菜单里 `extensions install` 打印帮助（SliverCommands 只注册了 `list`）+ 安装后命令不即时出现（2026-12-17，已修，待复测）
+
+| 项 | 内容 |
+|---|---|
+| 现象 | Windows Release session+mtls：`wasm ls` / `wasm wasi-hello.wasm` / `wasm -f data.txt wasi-cat.wasm` 全部 PASS（`wasm ls` 缓存出现两个模块）；但 `extensions install <dir>` 输出 `extensions` 帮助，只列 `list` |
+| 根因 | 客户端侧：server console 有两套命令树，会话（植入体）菜单绑定的是 `extensions.SliverCommands`（`client/command/extensions/commands.go`），它只注册 `list`；`load/install/rm` 只在 client 级 `Commands` 里。另外 `extensions install` 只拷文件、不注册命令（已安装扩展在 console 启动时才由 `client/command/sliver.go` 注册），`extensions rm` 也不从 cobra 菜单移除命令 |
+| 修复 | `commands.go`：抽出共享的 `extensionLoadCmd/extensionInstallCmd/extensionRemoveCmd`，两套菜单都挂载；`install.go`：安装成功后读装好的 manifest 并立即 `LoadExtensionManifest` + `ExtensionRegisterCommand`（打印 `Added <cmd> command: …`）；`load.go`：登记 `命令名→{cmd,root}`；`remove.go`：`rm` 后 `root.RemoveCommand` 立即移除 |
+| 生效方式 | 服务端 console 内嵌 client 命令树 → 必须重启 server。本机已编 `sliver-server-wasm2.exe`（16:24，含本次 client 修复）；植入体代码无变化，旧植入体重连即可（FASHIONABLE_CAMEO @ 2569ccd8） |
+| 复测 | 按 `104 §56.6`：`extensions` 帮助出现 install/load/rm/list → install → 立即有 `hello` 命令且 `Got output: hello` → rm 后 `hello` 立即消失 → load 再加回 |
+| 备注 | `wasm -f C:\Users\Dokey\Desktop\data.txt` 曾报 `Added 0 file(s)`：`-f` 读**操作者本机**文件，Dokey 的桌面在目标 VM 上；改为本机路径后 `memfs-ok` 正常（§56.3 已写明） |

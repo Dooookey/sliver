@@ -40,7 +40,40 @@ func ExtensionsInstallCmd(cmd *cobra.Command, con *console.SliverClient, args []
 		con.PrintErrorf("Extension path '%s' does not exist", extLocalPath)
 		return
 	}
-	_ = InstallFromDir(extLocalPath, true, con, strings.HasSuffix(extLocalPath, ".tar.gz"))
+	isGz := strings.HasSuffix(extLocalPath, ".tar.gz")
+	if err := InstallFromDir(extLocalPath, true, con, isGz); err != nil {
+		return
+	}
+	RegisterInstalledExtensionCommands(cmd, con, extLocalPath, isGz)
+}
+
+// RegisterInstalledExtensionCommands binds the commands of the extension just installed to the
+// current menu so they are usable without restarting the console. A fresh console loads the same
+// installed manifests at startup (client/command/sliver.go, SliverCommands).
+func RegisterInstalledExtensionCommands(cmd *cobra.Command, con *console.SliverClient, extLocalPath string, isGz bool) {
+	manifestData, err := readExtensionManifest(extLocalPath, isGz)
+	if err != nil {
+		con.PrintErrorf("Error reading %s: %s", ManifestFileName, err)
+		return
+	}
+	manifest, err := ParseExtensionManifest(manifestData)
+	if err != nil {
+		con.PrintErrorf("Error parsing %s: %s", ManifestFileName, err)
+		return
+	}
+	manifestPath := filepath.Join(assets.GetExtensionsDir(), filepath.Base(extensionPackageID(manifest)), ManifestFileName)
+	installed, err := LoadExtensionManifest(manifestPath)
+	if err != nil {
+		con.PrintErrorf("Error loading installed extension: %s", err)
+		return
+	}
+	root := cmd.Root()
+	for _, ext := range installed.ExtCommand {
+		// Reinstalling an extension with the same command name replaces the old cobra command.
+		unregisterExtensionCommand(ext.CommandName)
+		ExtensionRegisterCommand(ext, root, con)
+		con.PrintInfof("Added %s command: %s\n", ext.CommandName, ext.Help)
+	}
 }
 
 func readExtensionManifest(extLocalPath string, isGz bool) ([]byte, error) {
