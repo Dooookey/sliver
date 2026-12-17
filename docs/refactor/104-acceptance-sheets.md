@@ -2945,7 +2945,9 @@ V0 回归（若植入体日志显示 `flow=V0`）：不启用窗口/ACK，小流
 
 **吞吐说明（日志判读）**：日志显示每帧 16 KiB 是一个独立 envelope，且 mTLS 里每个 envelope 走一条新的 yamux stream（stream id 每帧 +2、SYN/ACK 往返）——每帧一次通道往返是吞吐的主因；日志里窗口未满就持续发送（seq 2→31 未等满 64）、`ack=16` 及时，因此**不是 V1 窗口卡住**。另外两次测速都是 `--debug` 构建（`SLIVER_DEBUG_LOG=1`，每行日志 `fflush` 到文件，40 MiB 期间数万行）也会拖慢速度。要看 V1 的真实吞吐请用不带 `--debug` 的 Release 重测；可选优化（不影响验收）：`SLIVER_SOCKS_READ_CHUNK` 16→32 KiB 对齐 Go 的 32 KiB 帧；窗口等待 5 ms 轮询→条件变量（ACK 到达即唤醒）。
 
-**2026-12-17 优化（待复测，`97 #97`）**：`SLIVER_SOCKS_READ_CHUNK` 16 KiB→32 KiB（对齐 Go 的 32 KiB 帧）；发送窗口等待由 5 ms 轮询改为条件变量唤醒（ACK 到达即唤醒）。重新生成植入体后按本节同文件同链路复测速度。
+**2026-12-17 优化（`97 #97`）并已复测**：`SLIVER_SOCKS_READ_CHUNK` 16 KiB→32 KiB（对齐 Go 的 32 KiB 帧）；发送窗口等待由 5 ms 轮询改为条件变量唤醒（ACK 到达即唤醒）。重新生成植入体后按本节同文件同链路复测速度。
+
+**优化后复测（2026-12-17）**：同一 40 MiB 文件经 socks5 V1 下载 —— Windows：**10 s，平均 3858 KB/s**（此前 6:49 / ≈100 KB/s）；Linux：**1:40，平均 405 KB/s**（此前 2:32 / ≈268 KB/s）。Windows 提升约 38×（32 KiB 分块 + 条件变量唤醒），Linux 提升约 1.5×；Linux 侧剩余瓶颈大概率仍是每帧一条 mTLS yamux stream 的往返/环境开销（非窗口）。功能仍 PASS。
 
 
 ---

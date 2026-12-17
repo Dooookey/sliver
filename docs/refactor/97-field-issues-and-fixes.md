@@ -1300,7 +1300,7 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 
 ---
 
-## 97. `socks5` V1 吞吐优化（2026-12-17，待复测）
+## 97. `socks5` V1 吞吐优化（2026-12-17，Windows+Linux 复测完成）
 
 | 项 | 内容 |
 |---|---|
@@ -1309,3 +1309,6 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 协议 | 未改；`flow=V1` / `ack=16` 行为不变（窗口 64、ACK 批 16） |
 | 自测 | MinGW（Windows 目标）/ MSVC / WSL Linux 构建通过；ctest 15/16（`config_self_check` 仍为 harness 注入配置缺 http headers/extensions 的旧有失败） |
 | 待复测 | 重新生成植入体（含此提交）→ 按 `104 §54.8` 同文件同链路下载对比速度（建议不带 `--debug` 测真实吞吐）；若仍偏慢，用 `pre-socks5-v1` V0 对比，并看每帧一条 yamux stream 的往返开销 |
+
+
+**复测（2026-12-17）：** 同 40 MiB 经 socks5 V1 下载 —— Windows 10 s / 平均 3858 KB/s（优化前 6:49 / ≈100 KB/s，≈38×）；Linux 1:40 / 平均 405 KB/s（优化前 2:32 / ≈268 KB/s，≈1.5×）。Windows 提升显著（32 KiB 分块 + 条件变量唤醒），Linux 剩余瓶颈疑为每帧一条 mTLS yamux stream 的往返/环境开销；功能仍 PASS（`104 §54.8`）。
