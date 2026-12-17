@@ -1296,3 +1296,16 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 `socks5 start -H 127.0.0.1 -P 1081` 成功；经 socks 下载 40 MiB `big40.bin` 完整（Windows ≈100 KB/s / 6:49，Linux ≈268 KB/s / 2:32）、目录页正常；
 `whoami`/`ping`/`shell` 正常、会话不掉；Windows `socks5 stop -i 1` 后正常。观测：吞吐偏低（可优化：16 KiB→32 KiB 分块对齐 Go、5 ms 轮询→条件变量），非验收失败项；
 日志证据已补（`104 §54.8`）：Windows/Linux 均有 `opened (…, flow=V1)`；Linux 有 `frame seq=0 ack=16 len=0`（纯 ACK，16 帧一批）后继续 `send seq=17..31`；Windows 有关闭前 flush `ack=3`、`send seq=4 len=0 close=1`。吞吐偏低非 V1 窗口（日志里窗口未满仍持续发送、ACK 及时），主因是每帧独立 envelope/新 yamux stream 的往返 + `--debug` 每行 fflush 的日志开销；待优化（不阻塞）：16→32 KiB 分块、5 ms 轮询→条件变量。transport 矩阵见 `104 §55`（session+http(s) 补测建议）。`104 §54.8`。
+
+
+---
+
+## 97. `socks5` V1 吞吐优化（2026-12-17，待复测）
+
+| 项 | 内容 |
+|---|---|
+| 起因 | `104 §54.8` 观测：经 socks5 V1 的 40 MiB 下载 Windows ≈100 KB/s、Linux ≈268 KB/s（传输/完整性通过，属可优化项；日志显示不是窗口卡住——窗口未满仍持续发送、`ack=16` 及时；主因是每 16 KiB 帧一个 envelope、mTLS 每 envelope 一条新 yamux stream 的往返 + `--debug` 每行 fflush 日志开销） |
+| 改动（子模块 `src/modes/socks.c`） | ① `SLIVER_SOCKS_READ_CHUNK` 16384 → **32768**（对齐官方 relay 的 32 KiB 帧，同样字节数帧数减半）；② 窗口等待：`socks_tunnel_t` 增加 `flow_cond`，slot 级 lock/cond 常驻（`socks_alloc` 复用、`socks_release` 在锁内 `sliver_cond_broadcast` 后不再 destroy）；ACK 推进 `outbound_ack` 时 `sliver_cond_broadcast` 唤醒；`socks_send_frame` 用 `sliver_cond_wait(cond, lock)`（释放并重取锁，循环重查窗口/stop），仅 cond 创建失败时回落 5 ms 轮询 |
+| 协议 | 未改；`flow=V1` / `ack=16` 行为不变（窗口 64、ACK 批 16） |
+| 自测 | MinGW（Windows 目标）/ MSVC / WSL Linux 构建通过；ctest 15/16（`config_self_check` 仍为 harness 注入配置缺 http headers/extensions 的旧有失败） |
+| 待复测 | 重新生成植入体（含此提交）→ 按 `104 §54.8` 同文件同链路下载对比速度（建议不带 `--debug` 测真实吞吐）；若仍偏慢，用 `pre-socks5-v1` V0 对比，并看每帧一条 yamux stream 的往返开销 |
