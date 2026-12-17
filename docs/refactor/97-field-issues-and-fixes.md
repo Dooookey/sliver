@@ -1295,4 +1295,4 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 **`socks5` V1 验收收口（2026-12-17，session+mtls 双平台 PASS）：** Windows（MinGW `741cd528`，session `8b2cd55a`）与 Linux（zig `741cd528`，session `a7292fc7`）：
 `socks5 start -H 127.0.0.1 -P 1081` 成功；经 socks 下载 40 MiB `big40.bin` 完整（Windows ≈100 KB/s / 6:49，Linux ≈268 KB/s / 2:32）、目录页正常；
 `whoami`/`ping`/`shell` 正常、会话不掉；Windows `socks5 stop -i 1` 后正常。观测：吞吐偏低（可优化：16 KiB→32 KiB 分块对齐 Go、5 ms 轮询→条件变量），非验收失败项；
-`flow=V1`/`ack=` 日志行待补贴（`socks.log` 内容未附）。transport 矩阵见 `104 §55`（session+http(s) 补测建议）。`104 §54.8`。
+日志证据已补（`104 §54.8`）：Windows/Linux 均有 `opened (…, flow=V1)`；Linux 有 `frame seq=0 ack=16 len=0`（纯 ACK，16 帧一批）后继续 `send seq=17..31`；Windows 有关闭前 flush `ack=3`、`send seq=4 len=0 close=1`。吞吐偏低非 V1 窗口（日志里窗口未满仍持续发送、ACK 及时），主因是每帧独立 envelope/新 yamux stream 的往返 + `--debug` 每行 fflush 的日志开销；待优化（不阻塞）：16→32 KiB 分块、5 ms 轮询→条件变量。transport 矩阵见 `104 §55`（session+http(s) 补测建议）。`104 §54.8`。

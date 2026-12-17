@@ -2941,7 +2941,9 @@ V0 回归（若植入体日志显示 `flow=V0`）：不启用窗口/ACK，小流
 ② 窗口等待由 5 ms 轮询改为条件变量唤醒；
 ③ 如要判断是否 V1 引入，可与 `pre-socks5-v1`（V0）同文件同链路对比测速。
 
-**备注**：证据未附 `socks.log` 内容；`socks: tunnel N opened (…, flow=V1)` / `socks: tunnel N ack=16` 行是 V1 生效的直接证据，建议补贴日志中的相关行（若日志仅有启动行，见 `97 #84` 的 Release 日志问题，可另用 `--debug` + 环境变量 `SLIVER_LOG_LEVEL=debug`/`SLIVER_LOG_FILE` 复取）。
+**日志证据（2026-12-17 补，`socks.log`）**：Windows（`8b2cd55a`）`[info ] socks: tunnel 4715716559343774830 opened (auth=none, flow=V1)`；`send seq=0 len=2` / `send seq=1 len=10` / `send seq=2 len=152` / `send seq=3 len=2110`；`socks: tunnel … ack=3 rc=0`（关闭前 flush）；`frame seq=3 ack=0 len=0 close=1` → `closed by the peer` → `send seq=4 len=0 close=1` → `relay finished`。Linux（`a7292fc7`）`opened (auth=none, flow=V1)`；`send seq=2..16 len=16384` 后收到 `frame seq=0 ack=16 len=0 close=0 caps=0x0`（纯 ACK，16 帧一批），随后继续 `send seq=17..31` → **V1 窗口/累计 ACK 生效证据齐全**。
+
+**吞吐说明（日志判读）**：日志显示每帧 16 KiB 是一个独立 envelope，且 mTLS 里每个 envelope 走一条新的 yamux stream（stream id 每帧 +2、SYN/ACK 往返）——每帧一次通道往返是吞吐的主因；日志里窗口未满就持续发送（seq 2→31 未等满 64）、`ack=16` 及时，因此**不是 V1 窗口卡住**。另外两次测速都是 `--debug` 构建（`SLIVER_DEBUG_LOG=1`，每行日志 `fflush` 到文件，40 MiB 期间数万行）也会拖慢速度。要看 V1 的真实吞吐请用不带 `--debug` 的 Release 重测；可选优化（不影响验收）：`SLIVER_SOCKS_READ_CHUNK` 16→32 KiB 对齐 Go 的 32 KiB 帧；窗口等待 5 ms 轮询→条件变量（ACK 到达即唤醒）。
 
 
 ---
