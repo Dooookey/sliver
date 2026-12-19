@@ -3360,3 +3360,31 @@ wasm ls
 - 客户端（独立 `sliver-client`，GoLand 运行配置 package `github.com/bishopfox/sliver/client`，tags `go_sqlite,client`）也从同一份 `2df7517c` 源码编出：
   `D:/GOPATH/src/C2/sliver/sliver-client-wasm.exe`（16:46，86180864 B）；用 GoLand 配置运行会自动重编，或直接跑这个 exe。
 - 复测顺序（任一 console）：`extensions install …ext-hello` → 看到 `Added hello command: …` → 输入 `hello` → 期望 `Executing hello ...` / `Successfully executed hello` / `Got output: hello` → `extensions rm hello-ext`（确认 y）→ `hello` 消失 → `extensions load …ext-hello` → `hello` 重新出现且可执行。
+
+#### 56.6.2 最终验收记录（Windows 2026-12-17 / Linux 2026-12-19，**PASS**）
+
+**Windows（server console，session `NEGATIVE_TRASH`，session+mtls，植入体 `2569ccd8`）**
+
+| 步骤 | 输出 | 判定 |
+|---|---|---|
+| `extensions` | 列出 `install / list / load / rm` | PASS |
+| `extensions install D:/GOPATH/src/C2/sliver/output/ext-hello` | `Installing extension 'hello-ext' (1.0.0) ...` → `Added hello command: test wasm extension`（首次安装无确认提示） | PASS |
+| `hello` | `Successfully executed hello` + `Got output: hello` | PASS |
+| `extensions rm hello-ext` | `Extensions from hello-ext removed` | PASS |
+| `extensions load …ext-hello` → `hello` | `Added hello command: …` → `Successfully executed hello` + `Got output: hello` | PASS |
+| `extensions rm hello-ext` → `extensions list` | `Loaded extensions:` 一行 sha256 `268ff2b9…`（植入体侧注册表；客户端 `rm` 只删本地安装与命令，符合预期） | PASS |
+
+**Linux（session `COMPETITIVE_HARDWARE`，`generate-cpp --os linux --arch amd64` → zig 自动，842 KiB / 861480 B，`2569ccd8`，Kali 192.168.109.142）**
+
+| 步骤 | 输出 | 判定 |
+|---|---|---|
+| `wasm …/wasi-hello.wasm` | `Executed wasm extension 'wasi-hello.wasm' successfully` + `hello` | PASS |
+| `wasm ls` | `wasi-hello.wasm (cached)` | PASS |
+| `wasm -f /home/kali/Desktop/sl.c …wasi-cat.wasm` | `Added 0 file(s) to memfs`（该路径在 Kali 上，不在操作者本机 → 0 个文件，预期） | 预期行为 |
+| `wasm -f D:/GOPATH/src/C2/sliver/output/data.txt …wasi-cat.wasm` | `Adding 'D:/GOPATH/src/C2/sliver/output/data.txt' to memfs (0 bytes)` + `Added 1 file(s)` + `Executed … successfully`，**无 `memfs-ok`** | 见下方说明 |
+| `extensions install/load/rm` + `hello`（两次 install→hello→rm、load→hello→rm） | `Added hello command: …` / `Successfully executed hello` / `Got output: hello` / `Extensions from hello-ext removed` | PASS |
+| `extensions list` | 一行 sha256 `268ff2b9…`（同上，植入体侧注册表） | PASS |
+| `ping` / `whoami` / `ls` | `Pong 900649` / `Logon ID: kali` / 目录列表正常 | PASS |
+
+> **Linux memfs 没有打印 `memfs-ok` 的原因**：操作者本机的 `D:/GOPATH/src/C2/sliver/output/data.txt` 在 11:25:14 被重建成了 **0 字节**（控制台日志：`Adding '…data.txt' to memfs (0 bytes)`）。模块读到的是空文件，所以没有输出 —— 不是缺陷。把本机 `data.txt` 写回 `memfs-ok`（9 字节，带换行）后重跑 `wasm -f D:/GOPATH/src/C2/sliver/output/data.txt D:/GOPATH/src/C2/sliver/implant-cpp/tests/fixtures/wasi-cat.wasm` 应输出 `memfs-ok`（Windows 12-17 那次 9 字节数据已验证过）。
+> **`-f` 永远读操作者本机文件**：`C:\Users\Dokey\…`、`/home/kali/…` 这类目标机路径不会被打进 MemFS（`Added 0 file(s)`），这是预期行为。

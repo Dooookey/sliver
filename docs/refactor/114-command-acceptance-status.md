@@ -39,7 +39,7 @@
 
 | 项 | 状态 | 备注 |
 |---|---|---|
-| `extensions load / install / rm`、`wasm`（call-extension/WASI 完整路径） | `wasm` 已 PASS；`extensions` 待复测（client 修复） | load/install/rm 为客户端编排（本地）；C 植入体新增 wasm RPC 族（120–126，WASI 运行时 + cppbuild 默认 `SLIVER_ENABLE_WASM_EXT=ON`）、CallExtension Args→argv；`104 §56`、`97` #102；gate-ON ctest 17/18（含 wasm_rpc），MinGW/MSVC 构建通过 |
+| `extensions load / install / rm`、`wasm`（call-extension/WASI 完整路径） | **已 PASS（双平台，2026-12-17/19）** | Windows：`extensions` 四子命令、install→`hello` 输出 `hello`、rm 后命令消失、load 再出现；`wasm`（hello / ls / MemFS data.txt=`memfs-ok`）；Linux（zig，842 KiB）：`wasm hello`、`wasm ls`、extensions install/load/rm + `hello` 两次全过；`104 §56.6.2`、`97 #102/#103` | load/install/rm 为客户端编排（本地）；C 植入体新增 wasm RPC 族（120–126，WASI 运行时 + cppbuild 默认 `SLIVER_ENABLE_WASM_EXT=ON`）、CallExtension Args→argv；`104 §56`、`97` #102；gate-ON ctest 17/18（含 wasm_rpc），MinGW/MSVC 构建通过 |
 | `execute-shellcode`、`msf`、`msf-inject` | 未验收 | 依赖 Task 消息，需验收编码器/`Pid`（`103` #48/#50/#51） |
 | `portfwd` | 仅 dial | `103` #43、`104` §47.9 |
 | `wg-config` / `wg-portfwd add/rm` / `wg-socks start/stop` | 无验收/对齐记录 | 客户端 `client/command/wireguard`，文档未列 |
@@ -54,7 +54,7 @@
 
 - **有用户真机验收记录的命令** = 上表 A 区（含文件读取/传输增强、socks5 V0/V1、registry 7 条、services、mount、memfiles、terminate、tasks、extensions list、grep、procdump、runas、ssh、portfwd dial、rportfwd、sideload、spawndll、execute-assembly（含 `-i`）、migrate（MinGW））。
 - **仅 harness 绿、未在 `104` 验收的** = B 区 8 项（`EXECUTE-CHILDREN`、`EXECUTE-WINDOWS`、`CONCURRENCY`、`RECONFIGURE`、`TASK`、`REGEXT-OS`、`REGEXT-INIT`、`EXT-REJECT`）。
-- **未实现/部分/排期** = C 区（execute-shellcode/msf、wg-*、grep 残留、mkdir 父目录、dns 阻断、MSVC migrate 去 CRT 后复测、P3 优化）；`extensions load/install/rm` + `wasm` 已移至「已实现，待验收」（`104 §56`）。
+- **未实现/部分/排期** = C 区（execute-shellcode/msf、wg-*、grep 残留、mkdir 父目录、dns 阻断、MSVC migrate 去 CRT 后复测、P3 优化）；`extensions load/install/rm` + `wasm` 已验收 PASS（`104 §56.6.2`）。
 
 ## 更新（2026-12-17 15:14）
 
@@ -72,3 +72,9 @@
 - Windows Release session+mtls：`wasm ls` / `wasm wasi-hello.wasm`（输出 `hello`）/ `wasm -f data.txt wasi-cat.wasm`（`memfs-ok`）/ `wasm ls` 缓存 → **PASS**。
 - 发现并修复：会话菜单 `extensions` 只注册了 `list`（install/load/rm 缺失）→ `extensions install` 打印帮助；同时让 install 即时注册命令、rm 即时移除命令（`client/command/extensions`，`97 #103`、`104 §56.6`）。
 - 需用 `sliver-server-wasm2.exe`（16:24 重编，含 client 修复）重启 server 后复测 `extensions install/load/rm` + `hello`。
+
+## 更新（2026-12-19 11:28）
+
+- Windows（12-17，session `NEGATIVE_TRASH`）与 Linux（12-19，session `COMPETITIVE_HARDWARE`，zig 842 KiB）`extensions load/install/rm` + `wasm` 验收 **PASS**（`104 §56.6.2`）。
+- 备注：Linux 那次 `wasm -f D:/…/output/data.txt` 没打印 `memfs-ok` 是操作者本机 data.txt 被重建为 0 字节（日志 `Adding … (0 bytes)`）；`-f /home/kali/…` 报 0 files 是目标机路径不在本机；均非缺陷。
+- 下一条：`execute-shellcode` / `msf` / `msf-inject`（`103` #48/#50/#51）。
