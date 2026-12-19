@@ -3654,14 +3654,84 @@ grep "(" <DEMO>/a.txt
 
 **重要事实**（阶段划分据此）：key exchange 的 TCP 连接跑在**粗隧道里**（用构建期静态 WG keys 建的隧道），所以阶段 A 只做"能单测的纯函数/配置"；真正的 bootstrap 端到端要等 B（Noise+UDP）和 C（用户态 TCP）完成。
 
-### 59.2 验收（无需 VM、无需重编 server）
+### 59.2 验收步骤（完整操作；均在 `D:\GOPATH\src\C2\sliver` 下）
 
-1. **WSL 单测**：`ctest -R wg_bootstrap -V` → 12 行 `ok` + `1/1 Test #… wg_bootstrap … Passed`；整套 ctest **21 项 20 通过**（仅旧的 `config_self_check` 失败不计）。
-2. **Windows 构建**：MinGW（gate ON/OFF）与 MSVC（gate ON/OFF）通过（本轮已跑）。
-3. **配置管线**（可选，验证 cppbuild 发字段 + C 端生成 define）：
-   重新 `generate-cpp` 任意镜像（如 `generate-cpp --mtls 192.168.109.1 --os windows --arch amd64 --toolchain mingw --save D:/…/output/`），打开生成的构建目录里 `config.json` 应能看到（有 WG 配置时）`"wg_key_exchange_port"` / `"wg_tcp_comms_port"`；对应的 `implant_build_config.h` 里出现 `SLIVER_WG_KEY_EXCHANGE_PORT 1337` / `SLIVER_WG_TCP_COMMS_PORT 8888`（默认值）。
-   - 若要带 WG 值生成：先把 WG listener 起起来（`jobs` → `wg`，默认 UDP 53 / comms 8888 / key-exchange 1337，见 `client/command/jobs/commands.go`），再 `generate --wg 192.168.109.1:53 --key-exchange 1337 --tcp-comms 8888 …`。阶段 A 只需确认这两个字段生成正确；植入体此时**仍不能**用 wg 上线（阶段 B/C 才做）。
-4. **回归**：`generate-cpp` 常规 mtls 镜像仍可正常构建/上线（`config.c` 两个 accessor 不影响既有路径）。
+**Step 1（必做）· Windows 单元测试（已编好的可执行文件）**
+
+```powershell
+cd D:\GOPATH\src\C2\sliver
+.\implant-cpp\build\mingw\bin\test_wg.exe
+```
+
+期望（12 行 `ok` + 结尾 `wg stage A checks passed`，退出码 0）：
+
+```text
+ok   valid response parsed (priv, pub, tun ip)
+ok   two fields rejected
+ok   four fields rejected
+ok   63-char key rejected
+ok   non-hex key rejected
+ok   octet 256 rejected
+ok   three-part IPv4 rejected
+ok   leading-zero octet rejected
+ok   >256 bytes rejected
+ok   uppercase hex accepted
+ok   default WG key-exchange port = 1337
+ok   default WG TCP comms port = 8888
+wg stage A checks passed
+```
+
+**Step 2（必做）· WSL ctest 同一用例（CI 版）**
+
+```powershell
+wsl -d Ubuntu -- bash -lc "cd /tmp/wasm-c && ctest -R wg_bootstrap -V"
+```
+
+期望：12 条 `ok` + `1/1 Test #… wg_bootstrap … Passed`；整套 `ctest` 为 **21 项 20 通过**（唯一失败是旧的 `config_self_check`，与本条无关）。
+若 `/tmp/wasm-c` 不存在，先配置构建：
+
+```powershell
+wsl -d Ubuntu -- bash -lc "cmake -G Ninja -S /mnt/d/GOPATH/src/C2/sliver/implant-cpp -B /tmp/wasm-c -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DSLIVER_ENABLE_WASM_EXT=ON && cmake --build /tmp/wasm-c -j8"
+```
+
+**Step 3（必做）· 重新编 server（Go 侧改了 `server/cppbuild/config.go`，旧 `sliver-server-wasm2.exe` 不含新字段）**
+
+```powershell
+cd D:\GOPATH\src\C2\sliver
+$env:CGO_ENABLED = '0'
+D:\Go\bin\go.exe build -mod=vendor -trimpath -tags "go_sqlite,server" -o D:\GOPATH\src\C2\sliver\sliver-server-wga.exe .\server
+```
+
+停下旧 server，用 `D:\GOPATH\src\C2\sliver\sliver-server-wga.exe` 启动（沿用原 `~/.sliver` 配置）。
+
+**Step 4（必做）· generate-cpp + 查 config.json（配置管线）**
+
+在 server console 里生成一个普通 mtls 镜像（不需要 WG）：
+
+```text
+generate-cpp --mtls 192.168.109.1 --os windows --arch amd64 --format exe --toolchain mingw --save D:/GOPATH/src/C2/sliver/output/
+```
+
+记下输出的 NAME（例如 `SOMETHING_…`），在另一个 PowerShell 里执行：
+
+```powershell
+$name = "<NAME>"
+$cfg = "$env:USERPROFILE\.sliver\slivers\windows\amd64\$name\config.json"
+$j = Get-Content $cfg -Raw | ConvertFrom-Json
+"wg_implant_priv_key=$($j.wg_implant_priv_key.Length) wg_server_pub_key=$($j.wg_server_pub_key.Length) wg_peer_tun_ip=$($j.wg_peer_tun_ip.Length)"
+"wg_key_exchange_port=$($j.wg_key_exchange_port) wg_tcp_comms_port=$($j.wg_tcp_comms_port)"
+```
+
+期望：
+- 第 1 行三个既有字段长度均 > 0（这条是旧的 WG secrets，早已在）；
+- 第 2 行：`wg_key_exchange_port=1337 wg_tcp_comms_port=8888`（`generate-cpp` 的 `--key-exchange` / `--tcp-comms` 默认值，`client/command/generate` 的 `DefaultWGKeyExPort`=1337、`DefaultWGNPort`=8888；本轮新增的就是这两个字段）。
+
+（可选）验证覆盖值：`generate-cpp … --key-exchange 1444 --tcp-comms 9999 …` 再查上面文件，期望 `wg_key_exchange_port=1444 wg_tcp_comms_port=9999`。
+
+**Step 5（推荐）· 回归：新镜像照常上线**
+
+把 `D:/GOPATH/src/C2/sliver/output/<NAME>.exe` 在 Windows VM 上运行 → console 出现 session → `use <ID>` → `ping` → 期望 `Pong <nonce>`（`generate-cpp` 常规 mtls 路径不受影响）。
+阶段 A 到此结束；C 植入体此时**仍不能**用 `wg://` 上线（`channel_wg.c` 的 dial 还是占位，阶段 B 做 Noise+UDP、C 做用户态 TCP）。
 
 ### 59.3 判据
 
