@@ -3939,3 +3939,28 @@ generate-cpp --wg 192.168.109.1:53 --os linux --arch amd64 --save D:/GOPATH/src/
 - Step 2 生成的 config.json 有完整 WG 字段（64 hex ×2 + tun IP + 1337/8888）；
 - Step 3 Windows 与 Step 4 Linux 均出现 **Transport=wg** 的会话，`ping` 返回 `Pong`，`whoami`/`ls` 正常；
 - 回归：既有 mtls 流程不受影响（`104 §57` 等此前 PASS 项）。
+
+### 62.4 首次上线排障记录（2026-12-19 15:35，修复中）
+
+首次实测（Windows `HIGH_HIGH-RISE` @ b331d64）无会话。逐层定位：
+
+1. **Key-exchange 响应 Empty 字段偏移错误**（子模块 `c60aeae`）：`MessageResponse` 布局为
+   `type(4) sender(4) receiver(4) ephemeral(32) empty(16) mac1(16) mac2(16)` —— 加密空块在 **44..60**；
+   旧代码/向量/桩把它放在 60..76（MAC1 字段），导致真实 wireguard-go 响应 AEAD 校验必失败。
+   已修 `wg_noise.c`（`msg + 44`）、向量生成器与 `tests/wgstub`（重新生成 `RESP_MSG` 向量，send/recv key 不变），
+   `wg_noise` 测试重新通过。
+2. **TCP 收包方向判断写反**（`wg_tcp.c`）：入站 IPv4 的 src 应是 `remote_ip`、dst 是 `local_ip`，旧代码反过来 →
+   SYN-ACK 全被丢。已修。
+3. 修复后对真实 server（`wg -l 51820`）用诊断 harness（`tests/unit/test_wg_bootstrap.c`）实测：
+   发出 initiation → **收到 92 字节响应 → consume rc=0 → `STEP1 handshake OK`**（真实 WireGuard 握手通了）；
+   但随后 server 不再回应新的 initiation（超时；server 仍在 0.0.0.0:51820 监听，日志无错误）。
+   → 需重启 WG listener 后再跑 harness（`jobs -k 3`；`wg -l 51820`），确认 STEP1..4。
+   harness 用法：
+   ```powershell
+   .\implant-cpp\build\mingw\bin\test_wg_bootstrap.exe 192.168.109.1 51820 ^
+     90d0156278a46c88ca93b254267799e405b61ffbbe2ef95e1a9f07793ce7cd7d ^
+     476ee6c29f9aeddf0762a11206e2ce193a2a8f8eac5d9be0b461611c0bbe042d 100.64.0.3 1337 8888
+   ```
+   期望 `STEP1 handshake OK` → `STEP2 tcp connect OK` → `STEP2 parse OK` → `STEP3 session handshake OK` → `STEP4 tcp connect OK` → `STEP4 MUX/1 write OK` → `wg bootstrap harness done`。
+
+> 端到端状态：**未 PASS**（等重启 listener 后复测）。修复合入子模块 `c60aeae`；本轮另有 WSL ctest 通过（见 §61/§60 记录）。

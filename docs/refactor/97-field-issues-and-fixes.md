@@ -1468,3 +1468,15 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 验证状态 | WSL ctest 23 项 22 通过（旧 `config_self_check`）；MinGW/MSVC gate ON/OFF 构建通过；**端到端（server `wg` listener + VM）待用户验收** |
 | 验收 | `104 §62`（`wg` listener → `generate-cpp --wg 192.168.109.1:53 …` → VM 上线 `Transport=wg` → `ping`/`whoami`，Windows + Linux） |
 | 已知限制 | 无 SACK/窗口缩放/时间戳；乱序丢弃靠对端重传；无 cookie reply/MAC2；无 key rekey 计时器；stage D 的 wg-* RPC handlers 未做 |
+
+---
+
+## 110. wg:// 首测失败定位：响应 Empty 字段偏移 + TCP 入站方向（2026-12-19，修复中）
+
+| 项 | 内容 |
+|---|---|
+| 现象 | `generate-cpp --wg 192.168.109.1:51820` 生成的 Windows 植入体运行后 `sessions` 无会话；server 日志无 key-exchange 连接 |
+| 根因 1 | `MessageResponse` 的空块在偏移 **44..60**（type4+sender4+receiver4+ephemeral32），旧代码/向量/桩按 60..76（MAC1）处理 → 真实 server 响应 AEAD 验证失败；已修 `wg_noise.c` + 重新生成向量（`c60aeae`） |
+| 根因 2 | `wg_tcp.c` 入站 IPv4 判断反过来（src 应为 remote_ip）；已修 |
+| 验证 | 诊断 harness `test_wg_bootstrap`（不进 ctest）：修复后对真实 server 握手通过（收到 92B 响应、consume rc=0、`STEP1 handshake OK`）；随后 server 不再回应新 initiation，需重启 WG listener 复测 STEP1..4 |
+| 待做 | 重启 `wg -l 51820` 后跑 harness → 通过后重新 generate-cpp 并上线（Transport=wg）→ 记录 PASS |
