@@ -3737,3 +3737,11 @@ $j = Get-Content $cfg -Raw | ConvertFrom-Json
 
 - 59.2 第 1 条全过；第 2 条通过；第 3 条（若跑）字段与默认值对；第 4 条不回归。
 - 阶段 B 预告：Noise_IK 发起方 + UDP（mbedTLS 原语），用 WSL 里的 `wireguard-go` Go 桩做握手/回传对拍。
+
+### 59.4 验收记录（2026-12-19 14:33，**PASS**）
+
+- Windows `implant-cpp\build\mingw\bin\test_wg.exe`：12 行 `ok` + `wg stage A checks passed`（退出码 0）→ Step 1 PASS。
+- WSL `ctest -R wg_bootstrap -V`：`1/1 Test #3: wg_bootstrap … Passed`、12 条 ok → Step 2 PASS；随后重配 `/tmp/wasm-c` 并全量重建成功（仅告警）。
+- server 重建（`sliver-server-wga.exe`）后 `generate-cpp --mtls … --toolchain mingw`：config.json `wg_key_exchange_port=1337 wg_tcp_comms_port=8888` → Step 4 新字段 PASS（`wg_implant_priv_key=0 wg_server_pub_key=0 wg_peer_tun_ip=0` 因本次为纯 mtls 生成、未带 WG，属预期）。
+- 生成的 `FUNCTIONAL_DISH.exe`（@f6182dc0，761 KiB）在 Windows VM 上线：session `4102f0bf`，`use` 后 `ping` → `Ping 480424` / `Pong 480424` → Step 5 回归 PASS。
+- 判据：`104 §59.3` 全部满足 → **阶段 A 验收 PASS**。下一步阶段 B（Noise_IK + UDP + wireguard-go 桩对拍）。

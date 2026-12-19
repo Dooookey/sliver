@@ -1432,3 +1432,4 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 阶段 A（`f6182dc` + `server/cppbuild/config.go`） | cppbuild 输出 `wg_key_exchange_port`/`wg_tcp_comms_port`；SliverConfigGen 生成 `SLIVER_WG_KEY_EXCHANGE_PORT`/`SLIVER_WG_TCP_COMMS_PORT`（缺省/0 → 1337/8888）；config.h 两个 accessor；`sliver_wg_parse_key_exchange()`（对齐 Go `doKeyExchange` 校验）；`tests/unit/test_wg.c`（ctest `wg_bootstrap`，12 断言通过） |
 | 验证 | WSL gate-ON ctest 21 项 20 通过（旧 `config_self_check` 不计）；MinGW/MSVC gate ON/OFF 构建通过 |
 | 下一阶段 | B：Noise_IK 发起方 + UDP（mbedTLS：X25519/ChaCha20Poly1305/BLAKE2s），对 wireguard-go 桩做握手/传输对拍；C：极简 IPv4/TCP 客户端 + 帧管道上线；D：wg RPC handlers + 控制台验收 |
+| 阶段 A 验收（14:33） | **PASS**：test_wg.exe 12 条 ok；WSL ctest wg_bootstrap Passed；server 重建后 generate-cpp 的 config.json 出现 `wg_key_exchange_port=1337` / `wg_tcp_comms_port=8888`（纯 mtls 生成时 3 个 WG secrets 为空属预期）；FUNCTIONAL_DISH.exe 上线 ping→Pong；`104 §59.4` |

@@ -115,3 +115,8 @@
 
 - 按用户指示从 **WireGuard 传输阶段 A** 开始：设计文档 `118-wireguard-transport-design.md`；配置管线（cppbuild 发 `wg_key_exchange_port`/`wg_tcp_comms_port`，C 生成 `SLIVER_WG_KEY_EXCHANGE_PORT`/`SLIVER_WG_TCP_COMMS_PORT`，accessor）；`sliver_wg_parse_key_exchange()` + `wg_bootstrap` 单测（12 条）。子模块 `f6182dc`；验收单 `104 §59`。
 - 关键结论：key exchange 在隧道内（静态 keys 建隧道），阶段 A 只做纯函数/配置；B 才做 Noise_IK+UDP，C 做用户态 IPv4/TCP + 帧管道上线，D 才到 `wg-*` 命令验收。
+
+## 更新（2026-12-19 14:35）
+
+- WireGuard 传输**阶段 A 验收 PASS**（`104 §59.4`）：单测 `wg_bootstrap`、server 重建后 `generate-cpp` 输出 `wg_key_exchange_port`/`wg_tcp_comms_port`、常规 mtls 镜像回归上线（ping→Pong）。
+- 备注：纯 mtls 生成时 `wg_*` secrets 为空是预期（未带 WG）；下一步进入阶段 B（Noise_IK + UDP + wireguard-go 桩对拍）。
