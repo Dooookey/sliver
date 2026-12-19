@@ -33,6 +33,8 @@ type buildConfig struct {
 	// server-wide SLIVER_CPP_HEARTBEAT duration is the operator knob (see
 	// heartbeatFromEnv).
 	HeartbeatInterval int64        `json:"heartbeat_interval_ns,omitempty"`
+	WGKeyExchangePort int32        `json:"wg_key_exchange_port,omitempty"`
+	WGTcpCommsPort    int32        `json:"wg_tcp_comms_port,omitempty"`
 	Features          features     `json:"features"`
 	C2                []c2Entry    `json:"c2"`
 	Limits            limits       `json:"limits"`
@@ -132,6 +134,8 @@ func WriteConfigJSON(path, name string, build *clientpb.ImplantBuild, config *cl
 		MaxConnectionErrs: int(config.MaxConnectionErrors),
 		PollTimeout:       config.PollTimeout,
 		HeartbeatInterval: heartbeatFromEnv(),
+		WGKeyExchangePort: int32(config.WGKeyExchangePort),
+		WGTcpCommsPort:    int32(config.WGTcpCommsPort),
 		Features: features{
 			MTLS:  config.IncludeMTLS,
 			HTTP:  config.IncludeHTTP,

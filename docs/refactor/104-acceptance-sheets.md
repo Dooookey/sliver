@@ -3638,3 +3638,32 @@ grep "(" <DEMO>/a.txt
 - **Linux `NUCLEAR_ALPHABET` @7d38aea8**：`mkdir /tem/grepdemo/deep/level1/level2` → `…: Permission denied`（第一个失败组件的错误，`7d38aea` 修正）；
   `grep "("` → `[!] ( is not a valid regex: error parsing regexp: missing closing ): \`(\``（client 侧校验，同官方）。
 - 结合 `58.5`：S1（mkdir 父目录链、重复 mkdir、已存在文件报错）、S2（文件 grep+上下文）、S3（`-i`/`-e`）、S4（`-r` 递归/非递归）、S5（无命中；无效正则 client 拦截）**双平台全部 PASS**。
+
+---
+
+## 59. WireGuard 传输 阶段 A：配置管线 + key-exchange 解析（2026-12-19，待验收）
+
+### 59.1 交付（子模块 `f6182dc` + `server/cppbuild/config.go`）
+
+| 项 | 内容 |
+|---|---|
+| 配置管线 | `server/cppbuild/config.go` 的 config.json 增 `wg_key_exchange_port` / `wg_tcp_comms_port`（来自 `ImplantConfig.WGKeyExchangePort` / `WGTcpCommsPort`，`generate` 的 `--key-exchange` / `--tcp-comms`，默认 1337 / 8888）；`cmake/SliverConfigGen.cmake` 生成 `#define SLIVER_WG_KEY_EXCHANGE_PORT` / `SLIVER_WG_TCP_COMMS_PORT`（字段缺失或 0 → Go 默认 1337 / 8888）；`sliver/config.h` 新 accessor `sliver_config_wg_key_exchange_port()` / `sliver_config_wg_tcp_comms_port()` |
+| key-exchange 解析 | `sliver_wg_parse_key_exchange()`（`include/sliver/channel.h` + `src/transport/channel_wg.c`）：解析服务端回写的 `"<植入体私钥hex64>|<服务端公钥hex64>|<隧道IPv4>"`，与 Go `doKeyExchange` 同校验（≤256 字节、`|` 恰 3 段、每把 key 恰 64 hex、IPv4 点分四段 0-255 且无前导零）；成功回填三段并 NUL 结尾，失败给可读原因 |
+| 单测 | `tests/unit/test_wg.c`（ctest `wg_bootstrap`）12 条断言：valid、2 段、4 段、key 63 字符、非 hex、IP 256、IP 三段、IP 前导零、>256 字节、大写 hex、默认端口 1337、8888 |
+| 设计文档 | `docs/refactor/118-wireguard-transport-design.md`：协议事实 + A/B/C/D 分阶段（B = Noise_IK + UDP，C = 极简 IPv4/TCP 客户端 + `MUX/1`/yamux/签名字帧上线，D = wg RPC handlers + 控制台验收） |
+
+**重要事实**（阶段划分据此）：key exchange 的 TCP 连接跑在**粗隧道里**（用构建期静态 WG keys 建的隧道），所以阶段 A 只做"能单测的纯函数/配置"；真正的 bootstrap 端到端要等 B（Noise+UDP）和 C（用户态 TCP）完成。
+
+### 59.2 验收（无需 VM、无需重编 server）
+
+1. **WSL 单测**：`ctest -R wg_bootstrap -V` → 12 行 `ok` + `1/1 Test #… wg_bootstrap … Passed`；整套 ctest **21 项 20 通过**（仅旧的 `config_self_check` 失败不计）。
+2. **Windows 构建**：MinGW（gate ON/OFF）与 MSVC（gate ON/OFF）通过（本轮已跑）。
+3. **配置管线**（可选，验证 cppbuild 发字段 + C 端生成 define）：
+   重新 `generate-cpp` 任意镜像（如 `generate-cpp --mtls 192.168.109.1 --os windows --arch amd64 --toolchain mingw --save D:/…/output/`），打开生成的构建目录里 `config.json` 应能看到（有 WG 配置时）`"wg_key_exchange_port"` / `"wg_tcp_comms_port"`；对应的 `implant_build_config.h` 里出现 `SLIVER_WG_KEY_EXCHANGE_PORT 1337` / `SLIVER_WG_TCP_COMMS_PORT 8888`（默认值）。
+   - 若要带 WG 值生成：先把 WG listener 起起来（`jobs` → `wg`，默认 UDP 53 / comms 8888 / key-exchange 1337，见 `client/command/jobs/commands.go`），再 `generate --wg 192.168.109.1:53 --key-exchange 1337 --tcp-comms 8888 …`。阶段 A 只需确认这两个字段生成正确；植入体此时**仍不能**用 wg 上线（阶段 B/C 才做）。
+4. **回归**：`generate-cpp` 常规 mtls 镜像仍可正常构建/上线（`config.c` 两个 accessor 不影响既有路径）。
+
+### 59.3 判据
+
+- 59.2 第 1 条全过；第 2 条通过；第 3 条（若跑）字段与默认值对；第 4 条不回归。
+- 阶段 B 预告：Noise_IK 发起方 + UDP（mbedTLS 原语），用 WSL 里的 `wireguard-go` Go 桩做握手/回传对拍。

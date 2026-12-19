@@ -1420,3 +1420,15 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 验收 | `104 §58`（S1 mkdir 父目录、S2 上下文、S3 `-i/-e`、S4 `-r` 目录、S5 无命中/无效正则）；夹具 `a.txt`/`b.txt` 见 §58.2 |
 | 验收进度（13:36） | **PASS**：mkdirdemo 层级链（双平台）、grep 单文件/上下文/`-i`/`-e`/`-r`/非递归/无命中（双平台）；S5 `grep "("` 由 client 先拦截（`( is not a valid regex: …`，official 行为）。待补：Windows `mkdir C:/Users/Dokey/Desktop/grepdemo/a.txt`（上次路径笔误成 `gredemo`）。附：`sliver_fs_mkdirs` 现在保留第一个失败组件的错误（`7d38aea`），`/tem` 笔误现在报 `Permission denied` |
 | 最终验收（13:49） | **双平台 PASS**：Windows `mkdir …/grepdemo/a.txt`（已存在文件）→ `当文件已存在时，无法创建该文件。`（Win32 本地化文案）；Linux `/tem` → `Permission denied`；`grep "("` → client 校验文案；`104 §58.6` |
+
+---
+
+## 106. WireGuard 传输（阶段 A：配置管线 + key-exchange 解析，2026-12-19）
+
+| 项 | 内容 |
+|---|---|
+| 缺口 | C 植入体的 `wg://` 传输只有接口占位（`channel_wg.c` 的 dial 返回 not implemented）；Go 的 `wg-*` 控制台命令只在 `session.Transport == "wg"` 可用 → 需要 WireGuard 传输本身；设计见 `118-wireguard-transport-design.md` |
+| 协议事实 | key exchange 在**隧道内**（先用 build 期静态 WG keys 建隧道）；bootstrap：TCP `100.64.0.1:<WGKeyExchangePort>`（默认 1337）→ 服务端回写 `"<植入体新私钥hex64>|<服务端公钥hex64>|<隧道IPv4>"` → 用会话密钥重建设备 → TCP `100.64.0.1:<WGTcpCommsPort>`（默认 8888）→ `"MUX/1"`+yamux+签名字帧 |
+| 阶段 A（`f6182dc` + `server/cppbuild/config.go`） | cppbuild 输出 `wg_key_exchange_port`/`wg_tcp_comms_port`；SliverConfigGen 生成 `SLIVER_WG_KEY_EXCHANGE_PORT`/`SLIVER_WG_TCP_COMMS_PORT`（缺省/0 → 1337/8888）；config.h 两个 accessor；`sliver_wg_parse_key_exchange()`（对齐 Go `doKeyExchange` 校验）；`tests/unit/test_wg.c`（ctest `wg_bootstrap`，12 断言通过） |
+| 验证 | WSL gate-ON ctest 21 项 20 通过（旧 `config_self_check` 不计）；MinGW/MSVC gate ON/OFF 构建通过 |
+| 下一阶段 | B：Noise_IK 发起方 + UDP（mbedTLS：X25519/ChaCha20Poly1305/BLAKE2s），对 wireguard-go 桩做握手/传输对拍；C：极简 IPv4/TCP 客户端 + 帧管道上线；D：wg RPC handlers + 控制台验收 |

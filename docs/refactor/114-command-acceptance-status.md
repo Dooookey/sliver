@@ -110,3 +110,8 @@
 
 - `mkdir` 父目录 + `grep`（递归/`-i`/`-e`/上下文/无效正则/二进制）**双平台验收 PASS**（`104 §58.6`）。
 - C 区剩余：`wg-*`（依赖 WireGuard 传输，下一件大活）、`dns`（环境阻断）、MSVC migrate 去 CRT 后复测、P3 优化。
+
+## 更新（2026-12-19 14:05）
+
+- 按用户指示从 **WireGuard 传输阶段 A** 开始：设计文档 `118-wireguard-transport-design.md`；配置管线（cppbuild 发 `wg_key_exchange_port`/`wg_tcp_comms_port`，C 生成 `SLIVER_WG_KEY_EXCHANGE_PORT`/`SLIVER_WG_TCP_COMMS_PORT`，accessor）；`sliver_wg_parse_key_exchange()` + `wg_bootstrap` 单测（12 条）。子模块 `f6182dc`；验收单 `104 §59`。
+- 关键结论：key exchange 在隧道内（静态 keys 建隧道），阶段 A 只做纯函数/配置；B 才做 Noise_IK+UDP，C 做用户态 IPv4/TCP + 帧管道上线，D 才到 `wg-*` 命令验收。
