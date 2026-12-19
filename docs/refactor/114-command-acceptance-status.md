@@ -140,3 +140,9 @@
 
 - WireGuard **阶段 C-1 验收 PASS**（`104 §61.4`）：Windows 回环 5/5、WSL 实时 UDP 5/5、ctest 23 项 22 通过（旧 `config_self_check` 除外；wg_bootstrap/wg_noise/wg_device 全 Passed）。
 - 下一步 C-2：极简 IPv4/TCP 客户端栈 + key-exchange bootstrap + `MUX/1`+yamux+签名字帧 + `wg://` 上线（sessions 出现 Transport=wg）。
+
+## 更新（2026-12-19 15:40）
+
+- WireGuard **阶段 C-2** 实现完成（子模块 `b331d64`）：极简 IPv4/TCP 客户端（wg_tcp.c）、共享 STREAM 通道 helper、`sliver_channel_wg_dial` 全流程（静态密钥隧道→key exchange→会话密钥重建→comms→MUX/1+yamux+签名字帧）；密钥/端口来自构建配置。
+- 验证：WSL ctest 23 项 22 通过（旧 `config_self_check`）；MinGW/MSVC gate ON/OFF 构建通过；端到端待用户按 `104 §62` 验收（`wg` listener + `generate-cpp --wg 192.168.109.1:53` + VM 上线 Transport=wg）。
+- 验收通过后进入阶段 D（wg-* RPC handlers：wg-portfwd/wg-socks；`wg-config` 验证）。

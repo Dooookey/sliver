@@ -1457,3 +1457,14 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 备注 | Windows 上独立测试程序需 `sliver_plat_init()`（WSAStartup），已在 test 中调用 |
 | 下一件 | C-2：极简 IPv4/TCP 客户端栈 + key-exchange bootstrap + `MUX/1`/yamux/签名字帧 + `wg://` 上线（`sessions` → `Transport=wg`） |
 | 验收结果（PASS） | Windows 回环 5/5（initiator index 784291987，echo 16B counter 0 + keepalive counter 1）；WSL 实时 UDP 5/5；ctest 23 项 22 通过（旧 `config_self_check` 不计）；`104 §61.4` |
+
+---
+
+## 109. WireGuard 传输 阶段 C-2：极简 IPv4/TCP 客户端 + key-exchange bootstrap + `wg://` 通道（2026-12-19，已实现，待验收）
+
+| 项 | 内容 |
+|---|---|
+| 实现（`b331d64`） | `wg_tcp.c`（极简 TCP 客户端：带 MSS 的 SYN/SYN-ACK/ACK、按序数据、累计 ACK、校验和、256 KiB 发送缓冲 + go-back-N 重传、64 KiB 接收缓冲、乱序丢弃 + dup ACK、FIN/RST）；`channel_mtls.c` 抽出共享 `sliver_channel_stream_from_transport`；`channel_wg.c` 的 `sliver_channel_wg_dial`：静态密钥隧道 → 隧道内 TCP 100.64.0.1:1337 读 key exchange → 会话密钥重建 → 隧道内 TCP 100.64.0.1:8888 → `sliver_transport_t` → `"MUX/1"`/yamux/签名字帧 |
+| 验证状态 | WSL ctest 23 项 22 通过（旧 `config_self_check`）；MinGW/MSVC gate ON/OFF 构建通过；**端到端（server `wg` listener + VM）待用户验收** |
+| 验收 | `104 §62`（`wg` listener → `generate-cpp --wg 192.168.109.1:53 …` → VM 上线 `Transport=wg` → `ping`/`whoami`，Windows + Linux） |
+| 已知限制 | 无 SACK/窗口缩放/时间戳；乱序丢弃靠对端重传；无 cookie reply/MAC2；无 key rekey 计时器；stage D 的 wg-* RPC handlers 未做 |

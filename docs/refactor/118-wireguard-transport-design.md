@@ -100,3 +100,13 @@ wireguard-go device（服务端私钥、listen_port=port、每个 peer `public_k
   MSS、RST/FIN），在其上做 key-exchange bootstrap（TCP `100.64.0.1:1337` → `sliver_wg_parse_key_exchange`）
   后重建会话，再连 `100.64.0.1:8888`，跑 `"MUX/1"` + yamux + 签名字帧（与 channel_mtls 共用管道），
   最后 `sliver_channel_wg_dial` 返回 STREAM 通道 → `sessions` 出现 `Transport=wg`。
+
+## 7. 阶段 C-2 交付（子模块 `b331d64`）
+
+- `src/transport/wg_tcp.c`：极简 IPv4+TCP 客户端（SYN+MSS → SYN-ACK → ACK、双向按序数据、累积 ACK、
+  校验和、64 KiB 接收缓冲、256 KiB 发送缓冲 + go-back-N 重传 300 ms、乱序丢弃 + dup ACK、FIN/RST）。
+- `channel_mtls.c`/`channel.h`：共享 `sliver_channel_stream_from_transport()`（"MUX/1" + yamux + 签名字帧）。
+- `channel_wg.c`：`sliver_channel_wg_dial` 全流程（静态密钥隧道 → TCP key exchange → 会话密钥重建 →
+  TCP comms → 共享 STREAM 通道）；密钥/端口来自构建期配置。
+- 端到端验收（真机 + server `wg` listener）见 `104 §62`；自动化侧本轮只有 WSL ctest 23/22 与
+  MinGW/MSVC gate ON/OFF 构建。
