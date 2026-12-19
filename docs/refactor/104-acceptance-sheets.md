@@ -3816,3 +3816,62 @@ wsl -d Ubuntu -- bash -lc "cd /tmp/wasm-c && ctest -R wg_noise -V"
 - Windows `implant-cpp\build\mingw\bin\test_wg_noise.exe`：17 行 `ok` + `wg noise checks passed`（退出码 0）→ Step 1 PASS。
 - WSL `ctest -R wg_noise -V`：`1/1 Test #9: wg_noise … Passed`（17 条 ok，`wg noise checks passed`）→ Step 2 PASS。
 - 判据：`104 §60.3` 满足 → **阶段 B 验收 PASS**。下一步阶段 C（UDP socket + 极简 IPv4/TCP 客户端 + `MUX/1`/yamux/签名字帧，让 wg 会话上线）。
+
+---
+
+## 61. WireGuard 传输 阶段 C（第 1 部分）：UDP 设备 + 握手/传输收发（2026-12-19，待验收）
+
+### 61.1 交付（子模块 `c68807f`）
+
+| 文件 | 内容 |
+|---|---|
+| `include/sliver/wg_device.h`、`src/transport/wg_device.c` | WireGuard 设备（UDP）：`sliver_udp_open` 连接对端；从 64 hex 字符构建会话；`handshake`（initiation → 等 response → 消费得传输密钥，重试 `tries` 次）；`send/poll`（type4 传输包封/解，解出的 IPv4 包交上层）；keepalive（空传输包）；`sliver_plat_init()` 于测试中在 Windows 上做 WSAStartup |
+| `tests/wgstub/main.go` | Go responder 桩（x/crypto blake2s/chacha20poly1305/curve25519，照 wireguard-go `noise-protocol.go`）：收到 initiation 回 response 并派生密钥；收到传输包解密、用自己密钥/counter 回显明文（含空 keepalive 回显） |
+| `tests/unit/test_wg_device.c`（ctest `wg_device`） | 无参数时打印 `SKIP`（ctest 路径，退出 0）；带端口参数时实测：UDP 握手、发 16 字节包、等回显、keepalive 发/回显 |
+| `tests/wgstub/run_wg_device_test.sh` | 起桩（预编译的 linux/amd64 二进制 `implant-cpp/build/tmp/wgstub_linux`）+ 跑测试 |
+
+验证（本轮已跑）：WSL 实时 UDP 回环 **5/5 ok**（`device open` / `UDP handshake` / `transport send` / `echoed` / `keepalive echoed`）；
+Windows 本机回环同样 **5/5 ok**；WSL ctest 23 项 22 通过（旧 `config_self_check` 除外）；MinGW/MSVC gate ON/OFF 构建通过。
+
+### 61.2 验收步骤
+
+**Step 1（必做）· Windows 回环（两个 PowerShell 窗口）**
+
+窗口 A（桩）：
+```powershell
+cd D:\GOPATH\src\C2\sliver
+.\implant-cpp\build\mingw\bin\wgstub.exe -listen 127.0.0.1:45678
+```
+期望：`STUB responder static pubkey: 392d174a…` + `STUB listening on 127.0.0.1:45678`。
+
+窗口 B（测试）：
+```powershell
+.\implant-cpp\build\mingw\bin\test_wg_device.exe 45678
+```
+期望（5 行 ok + 结尾）：
+```text
+ok   device open (UDP socket + Noise session)
+ok   UDP handshake: initiation -> response consumed
+ok   transport send (16 bytes)
+ok   stub echoed the transport plaintext back
+ok   keepalive (empty transport packet) echoed back
+wg device checks passed
+```
+窗口 A 应同时看到：`STUB handshake response sent (initiator index …)`、`STUB transport rx 16 bytes (counter 0)`、`STUB transport rx 0 bytes (counter 1)`。
+
+（若 `wgstub.exe` 不存在，用本机 Go 重编：`$env:GOOS='windows'; $env:GOARCH='amd64'; $env:CGO_ENABLED='0'; D:\Go\bin\go.exe build -mod=vendor -o implant-cpp\build\mingw\bin\wgstub.exe ./implant-cpp/tests/wgstub`。）
+
+**Step 2（必做）· WSL 一键实时 UDP 测试**
+
+```powershell
+wsl -d Ubuntu -- /bin/bash /mnt/d/GOPATH/src/C2/sliver/implant-cpp/tests/wgstub/run_wg_device_test.sh /tmp/wasm-c 45678
+```
+期望末尾 `wg device checks passed` 与 `--- stub log ---` 里的 echo 记录。
+（脚本使用 `implant-cpp/build/tmp/wgstub_linux`，不在时用 Windows Go 交叉编译：`$env:GOOS='linux'; $env:GOARCH='amd64'; $env:CGO_ENABLED='0'; D:\Go\bin\go.exe build -mod=vendor -o implant-cpp\build\tmp\wgstub_linux ./implant-cpp/tests/wgstub`。）
+
+**Step 3（可选）· ctest**：`wsl -d Ubuntu -- bash -lc "cd /tmp/wasm-c && ctest"` → 23 项 22 通过（`config_self_check` 旧失败不计；`wg_device` 无参数打印 SKIP）。
+
+### 61.3 判据与边界
+
+- Step 1/2 全过（5/5 + `wg device checks passed`）；Step 3 不回归。
+- 边界：阶段 C 第 1 部分只做**数据报 + Noise 握手/传输**。下面才是第 2 部分：极简 IPv4+TCP 客户端栈（SYN/SYN-ACK/ACK、seq/ack、重传/窗口、RST/FIN）+ `"MUX/1"`/yamux/签名字帧 + key-exchange bootstrap + `wg://` 上线（`sessions` 里 `Transport=wg`）。

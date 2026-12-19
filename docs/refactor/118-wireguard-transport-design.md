@@ -91,3 +91,12 @@ wireguard-go device（服务端私钥、listen_port=port、每个 peer `public_k
   cookie reply（type 3）/MAC2、replay window/rekey 计时器（先按可工作的最小实现）。
 - 验证：WSL gate-ON ctest 22 项 21 通过（旧 `config_self_check` 除外）；MinGW/MSVC gate ON/OFF 构建；
   Windows `test_wg_noise.exe` 通过。
+
+## 6. 阶段 C 进度
+
+- **C-1（完成，`c68807f`）**：`src/transport/wg_device.c`（UDP 设备：握手重试、传输包收发、keepalive）+
+  `tests/wgstub` Go 应答桩 + `test_wg_device` 实时 UDP 测试（WSL 5/5、Windows 回环 5/5）。
+- **C-2（下一件）**：`src/transport/wg_tcp.c` 极简 IPv4 + TCP 客户端栈（SYN/SYN-ACK/ACK、seq/ack、重传、
+  MSS、RST/FIN），在其上做 key-exchange bootstrap（TCP `100.64.0.1:1337` → `sliver_wg_parse_key_exchange`）
+  后重建会话，再连 `100.64.0.1:8888`，跑 `"MUX/1"` + yamux + 签名字帧（与 channel_mtls 共用管道），
+  最后 `sliver_channel_wg_dial` 返回 STREAM 通道 → `sessions` 出现 `Transport=wg`。

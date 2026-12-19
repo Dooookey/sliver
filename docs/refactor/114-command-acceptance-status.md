@@ -130,3 +130,8 @@
 
 - WireGuard 传输**阶段 B 验收 PASS**（`104 §60.4`）：Windows `test_wg_noise.exe` 17 条 ok + `wg noise checks passed`；WSL `ctest -R wg_noise -V` `1/1 Test #9: wg_noise … Passed`。
 - 下一步：阶段 C —— UDP socket 收发 + 极简 IPv4/TCP 客户端栈 + `MUX/1` + yamux + 签名字帧，目标 `wg://` 会话上线（`sessions` 中 `Transport=wg`）。
+
+## 更新（2026-12-19 15:10）
+
+- WireGuard 阶段 C-1 完成（子模块 `c68807f`）：`wg_device.c`（UDP 握手/传输/keepalive）+ Go 应答桩 `tests/wgstub` + `test_wg_device`；WSL 实时 UDP 5/5、Windows 回环 5/5；WSL ctest 23 项 22 通过（旧 `config_self_check`）；MinGW/MSVC gate ON/OFF 构建。验收单 `104 §61`。
+- 下一步 C-2：极简 IPv4/TCP 客户端栈 + key-exchange bootstrap + `MUX/1`+yamux+签名字帧 + `wg://` 上线。

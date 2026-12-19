@@ -1445,3 +1445,14 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 未做 | UDP socket 收发、IPv4/TCP 栈、`MUX/1`+yamux+签名字帧上线（阶段 C）；cookie reply/MAC2、replay window/rekey 计时器（最小实现以后补）；wg RPC handlers（阶段 D） |
 | 验收 | `104 §60`（Windows `test_wg_noise.exe`、WSL `ctest -R wg_noise -V`、回归） |
 | 验收结果（PASS） | Windows `test_wg_noise.exe` 17 条 ok；WSL `ctest -R wg_noise -V` 1/1 Passed；`104 §60.4` |
+
+---
+
+## 108. WireGuard 传输 阶段 C-1：UDP 设备 + 握手/传输收发（2026-12-19，已实现，待验收）
+
+| 项 | 内容 |
+|---|---|
+| 实现（`c68807f`） | `include/sliver/wg_device.h` + `src/transport/wg_device.c`：UDP socket（`sliver_udp_open`/`sliver_socket_send/recv`/`sliver_socket_set_recv_timeout`）、64-hex 密钥 → 会话、`handshake`（initiation/response/密钥派生，重试与超时）、`send`/`poll`（type4 传输包到 IPv4 缓冲区）、keepalive（空包） |
+| 测试/桩 | `tests/wgstub/main.go`（Go responder，x/crypto 原语，echo 明文）；`tests/unit/test_wg_device.c`（无参数 SKIP；有端口时握手+发送+回显+keepalive）；`tests/wgstub/run_wg_device_test.sh`。WSL 实测 5/5、Windows 回环 5/5；WSL ctest 23 项 22 通过（旧 `config_self_check`）；MinGW/MSVC gate ON/OFF 构建 |
+| 备注 | Windows 上独立测试程序需 `sliver_plat_init()`（WSAStartup），已在 test 中调用 |
+| 下一件 | C-2：极简 IPv4/TCP 客户端栈 + key-exchange bootstrap + `MUX/1`/yamux/签名字帧 + `wg://` 上线（`sessions` → `Transport=wg`） |
