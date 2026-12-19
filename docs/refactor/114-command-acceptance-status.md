@@ -40,7 +40,7 @@
 | 项 | 状态 | 备注 |
 |---|---|---|
 | `extensions load / install / rm`、`wasm`（call-extension/WASI 完整路径） | **已 PASS（双平台，2026-12-17/19）** | Windows：`extensions` 四子命令、install→`hello` 输出 `hello`、rm 后命令消失、load 再出现；`wasm`（hello / ls / MemFS data.txt=`memfs-ok`）；Linux（zig，842 KiB）：`wasm hello`、`wasm ls`、extensions install/load/rm + `hello` 两次全过；`104 §56.6.2`、`97 #102/#103` | load/install/rm 为客户端编排（本地）；C 植入体新增 wasm RPC 族（120–126，WASI 运行时 + cppbuild 默认 `SLIVER_ENABLE_WASM_EXT=ON`）、CallExtension Args→argv；`104 §56`、`97` #102；gate-ON ctest 17/18（含 wasm_rpc），MinGW/MSVC 构建通过 |
-| `execute-shellcode`、`msf`、`msf-inject` | 已实现，待验收（2026-12-19） | `TaskReq.Pid==0` → LocalTask（Win CreateThread / POSIX fork+wait）、POSIX RemoteTask no-op（对齐 Go）；`104 §57`、`97 #104`；测试 `local_shellcode`；msf 需 server 主机有 msfvenom（或用 `output/msfshim` 替身） |
+| `execute-shellcode`、`msf`、`msf-inject` | 大部分 PASS，剩 3 条 | `TaskReq.Pid==0` → LocalTask（Win CreateThread / POSIX fork+wait）、POSIX RemoteTask no-op（对齐 Go）；`104 §57`、`97 #104`；测试 `local_shellcode`；msf 需 server 主机有 msfvenom（或用 `output/msfshim` 替身） |
 | `portfwd` | 仅 dial | `103` #43、`104` §47.9 |
 | `wg-config` / `wg-portfwd add/rm` / `wg-socks start/stop` | 无验收/对齐记录 | 客户端 `client/command/wireguard`，文档未列 |
 | `grep` 残留 | 部分 | 目录递归未实现；`-i`/`-e` 未解码；Windows `-r` 仍报 `grep: cannot read path`；Windows `-A 1`/`-B 1` 无上下文块（`-A 3` 有）。`97` #75 行 973、`104` §43.9 |
@@ -84,3 +84,8 @@
 - `extensions load/install/rm` + `wasm`：Linux 补测 `memfs-ok` 通过（`104 §56.6.3`），整条双平台 PASS。
 - 下一条 `execute-shellcode` / `msf` / `msf-inject`：已实现 `TaskReq.Pid==0 → LocalTask`、POSIX `RemoteTask` no-op、夹具与单测；验收单 `104 §57`（子模块 `8da913e`）。
 - 备注：本机无 msfvenom，`msf`/`msf-inject` 验收用 `output/msfshim/msfvenom.exe` 替身（把 payload.bin 打到 stdout）；上游 client `PrintMsfRemote` 分支判反（成功打印 `Failed to inject payload: `）。
+
+## 更新（2026-12-19 12:10）
+
+- `execute-shellcode` / `msf`：Windows + Linux 实测 PASS（`104 §57.1`）；`msf` 成功时控制台显示 `[!] Failed to inject payload:`（空）是上游 `PrintMsfRemote` 判反，属成功。
+- 待补 3 条（`104 §57.2`）：S1 Windows `msf-inject --pid <pid> --payload … --lhost … --lport …`（上次缺 `--lhost`）；S2 Linux `execute-shellcode --pid 1 ret.bin`（no-op 成功）；S3 Linux `msf-inject --pid 1 …`（no-op 成功）。验收单已重写为速览 + 3 条补测 + 判读规则。
