@@ -43,8 +43,8 @@
 | `execute-shellcode`、`msf`、`msf-inject` | **已 PASS（双平台，2026-12-19 12:22）** | `TaskReq.Pid==0` → LocalTask（Win CreateThread / POSIX fork+wait）、POSIX RemoteTask no-op（对齐 Go）；`104 §57`、`97 #104`；测试 `local_shellcode`；msf 需 server 主机有 msfvenom（或用 `output/msfshim` 替身） |
 | `portfwd` | 仅 dial | `103` #43、`104` §47.9 |
 | `wg-config` / `wg-portfwd add/rm` / `wg-socks start/stop` | 无验收/对齐记录 | 客户端 `client/command/wireguard`，文档未列 |
-| `grep` 残留 | 部分 | 目录递归未实现；`-i`/`-e` 未解码；Windows `-r` 仍报 `grep: cannot read path`；Windows `-A 1`/`-B 1` 无上下文块（`-A 3` 有）。`97` #75 行 973、`104` §43.9 |
-| `mkdir` 父目录 | 部分 | 不建父目录（官方 `os.MkdirAll`）；"已存在文件当成功"已修，父目录语义待评估。`97` 行 174、`103` #35 |
+| `grep` 残留（递归/`-i`/`-e`/上下文/无效正则/二进制） | 已实现，待验收（2026-12-19，子模块 `8552d14`） | `104 §58`；`97 #105`；WSL ctest `grep_rpc` 9 组通过；MinGW/MSVC 构建通过 |
+| `mkdir` 父目录 | 已实现，待验收（2026-12-19） | 代码即 `sliver_fs_mkdirs`（`os.MkdirAll`）；本轮补 `test_platform` 5 条断言（WSL 通过）；验收 `104 §58` S1 |
 | `dns` 传输 | 环境阻断（N/A） | 服务端监听器不响应、官方植入体同样失败（`97` #141） |
 | MSVC 构建下 `migrate` | 已知缺陷，排期 | MSVC 静态 CRT 的 CFG 插桩 → Donut 映射 fast-fail（`0xC0000409`）→ notepad 崩、无新 session；当前用 `--toolchain mingw` PASS；**全量去除 CRT（免杀阶段）后复测 MSVC 产物**（`97` #94、`111` §4、`104` §52.5 注） |
 | `--debug-file` Release 日志 | 已修（2026-12-17） | `97` #84：`SLIVER_LOG_FILE_PRESENT` 生成头仅在少数 TU 可见 → 其它 TU 的 `LOG_*` 为 no-op；`log.h` 现按 `__has_include` include 生成头；已在 `EXCITED_FILL @ a84dd439` 实测写出 `socks:` INFO 行（`104 §55.11.1`） |
@@ -94,3 +94,8 @@
 
 - `execute-shellcode` / `msf` / `msf-inject` 双平台验收 **PASS**（`104 §57.6`）：Windows `msf-inject --pid 5048` 两次、第二次 VM 弹新 notepad（可见效果）；Linux `--pid 1` 与 `msf-inject --pid 1` 均成功（no-op 对齐 Go）；`msf` 控制台 `Failed to inject payload:`（空）为上游打印反转 = 成功。
 - 下一条按 `114` C 区顺序：`wg-config / wg-portfwd add|rm / wg-socks start|stop`（WireGuard 控制面）。
+
+## 更新（2026-12-19 13:05）
+
+- 按用户选择做 C 区两个小收口：`mkdir` 父目录（代码已具备，补 `test_platform` mkdirs 5 条断言）+ `grep` 残留（新增自包含 Go-regexp 子集引擎、递归/非递归目录遍历、多文件 `Grep.Results`、每行多 `Positions`、`-i`/`-e`、上下文 ≤3、无效正则文案、二进制标记）。验收单 `104 §58`；子模块 `8552d14`。
+- WSL gate-ON ctest 20 项 19 通过（只有旧的 `config_self_check` 失败）；MinGW/MSVC gate-ON/OFF 构建通过。

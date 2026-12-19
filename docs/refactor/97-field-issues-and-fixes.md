@@ -1407,3 +1407,14 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 提交 | 子模块 `8da913e`；文档 `104 §56.6.3`, `§57` |
 | 验收进展（12-19） | **PASS**：Windows `execute-shellcode`（ret / -r / `--pid 4292 w64_notepad.bin`）、Linux `execute-shellcode`（writefile → `/tmp/sliver_task_ok`=`ok`）、两平台 `msf --payload … --lhost … --lport …`（Task 成功；控制台因上游 `PrintMsfRemote` 判反显示 `Failed to inject payload:` 空错误）。待补：Windows `msf-inject`（上次缺 `--lhost`，client 报 `Invalid lhost ''`）、Linux `--pid`/`msf-inject` no-op 两条；`104 §57.2` S1–S3 |
 | 最终验收（12-19 12:22） | **双平台 PASS**：Windows `msf-inject --pid 5048 …` 两次（第二次 VM 弹新 notepad 窗口）；Linux `execute-shellcode --pid 1` 与 `msf-inject --pid 1` 均成功（no-op 对齐 Go）；`104 §57.6` |
+
+---
+
+## 105. `mkdir` 父目录 / `grep` 递归 · `-i` · `-e` · 上下文（2026-12-19，已实现，待验收）
+
+| 项 | 内容 |
+|---|---|
+| 根因 | `grep` 的 C 实现是 `strstr` 子串匹配且目录一律报错（`recursive` 解了不用）；client 的 `-i`/`-e` 实际是把 Go 正则前缀 `(?i)` / `(^|\s)…(\s|$)` 塞进 `SearchPattern`，子串匹配无法解释；`mkdir` 文档里"不建父目录"是旧记录，代码早已是 `sliver_fs_mkdirs`（`os.MkdirAll` 语义），缺测试 |
+| 实现（子模块 `8552d14`） | 新增 `src/core/regex.c` + `include/sliver/regex.h`（自包含 Go-regexp 子集：`(?i)` 等内联 flags、分组、分支、`* + ? {m,n}`、字符类、`\d \s \w \b`、`^ $ .`）；`dispatch.c` 的 grep：正则编译失败 → `There was a problem with the supplied search pattern: ...`；文件/目录（`Recursive`）/`dir/glob` 遍历（跳过符号链接目录、深度 16）；多文件 `Grep.Results`（`sliver_grep_encode_files`，`test_grep.c` 验 9 组）；非 UTF-8 行 → `IsBinary` + 仅 `LineNumber`；上下文 before/after 重写（pending 队列，≤3）；每行全部 `Positions`；`test_platform.c` 增 `mkdirs` 5 条断言 |
+| 测试 | WSL gate-ON ctest 20 项 19 通过（旧 `config_self_check`）；MinGW/MSVC gate-ON/OFF 构建通过；grep_rpc 通过 |
+| 验收 | `104 §58`（S1 mkdir 父目录、S2 上下文、S3 `-i/-e`、S4 `-r` 目录、S5 无命中/无效正则）；夹具 `a.txt`/`b.txt` 见 §58.2 |
