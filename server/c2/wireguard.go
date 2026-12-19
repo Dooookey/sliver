@@ -28,6 +28,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
 
@@ -107,7 +108,11 @@ func StartWGListener(port uint16, netstackPort uint16, keyExchangeListenPort uin
 	// Set this to device.LogLevelVerbose when debugging for verbose logs
 	// We should probably set this to LogLevelError and figure out how to
 	// redirect the logs from stdout
-	dev := device.NewDevice(tun, newWGUDPBind(), device.NewLogger(device.LogLevelSilent, "[c2/wg] "))
+	wgDevLogLevel := device.LogLevelSilent
+	if os.Getenv("SLIVER_WG_VERBOSE") != "" {
+		wgDevLogLevel = device.LogLevelVerbose
+	}
+	dev := device.NewDevice(tun, newWGUDPBind(), device.NewLogger(wgDevLogLevel, "[c2/wg] "))
 
 	wgConf := bytes.NewBuffer(nil)
 	fmt.Fprintf(wgConf, "private_key=%s\n", privateKey)

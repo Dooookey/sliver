@@ -3964,3 +3964,29 @@ generate-cpp --wg 192.168.109.1:53 --os linux --arch amd64 --save D:/GOPATH/src/
    期望 `STEP1 handshake OK` → `STEP2 tcp connect OK` → `STEP2 parse OK` → `STEP3 session handshake OK` → `STEP4 tcp connect OK` → `STEP4 MUX/1 write OK` → `wg bootstrap harness done`。
 
 > 端到端状态：**未 PASS**（等重启 listener 后复测）。修复合入子模块 `c60aeae`；本轮另有 WSL ctest 通过（见 §61/§60 记录）。
+
+### 62.5 排障记录 2（2026-12-19 15:50）：server 端 Windows WG bind 的接收协程被 WSAECONNRESET 杀死
+
+`SLIVER_WG_VERBOSE` 下服务端日志（`sliver-server-wgdbg.exe`）：
+
+```text
+[c2/wg] peer(Nroz…) - Received handshake initiation
+[c2/wg] peer(Nroz…) - Sending handshake response
+[c2/wg] peer(lxZe…) - UAPI: Created / Adding allowedip / Starting     ← key exchange 新 peer
+[c2/wg] Failed to receive v4 packet: An existing connection was forcibly closed by the remote host.
+[c2/wg] Routine: receive incoming v4 - stopped
+```
+
+根因：Windows 上 `conn.NewDefaultBind()` 是 WinRing bind；bootstrap 隧道用完后 C 植入体关闭了短命 UDP socket，
+server 再向该 endpoint 发包 → ICMP port unreachable → Windows 下一次 recv 返回 **WSAECONNRESET** →
+wireguard-go 的 `RoutineReceiveIncoming` 把非临时错误当致命错误 `return`，v4 接收协程永久退出 →
+之后所有 handshake initiation 都被静默丢弃（这正是 STEP3 超时及随后 STEP1 也不再回应的原因）。
+（仓库里 arm64 早已为此改用 `conn.NewStdNetBind()`，amd64 仍用 WinRing。）
+
+修复：`server/c2/wireguard_bind_windows.go`（`//go:build windows`，全 Windows 架构）返回 `conn.NewStdNetBind()`；
+`wireguard_bind_default.go` 改为 `//go:build !windows`；删除 arm64 专用 bind 文件，测试改为
+`wireguard_bind_windows_test.go`。wireguard-go 设备日志级别改为默认 silent、`SLIVER_WG_VERBOSE` 环境变量开启 verbose。
+新 server 二进制：`sliver-server-wgfix.exe`。
+
+**复测步骤**：停旧 server → `.\sliver-server-wgfix.exe` → `wg -l 51820` → 跑 `test_wg_bootstrap.exe …`
+（同 §62.4 参数）→ 期望 STEP1..4 OK + `wg bootstrap harness done`；通过后重新 `generate-cpp --wg 192.168.109.1:51820 …` 上线看 `sessions` 的 `Transport=wg`。

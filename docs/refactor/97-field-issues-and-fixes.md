@@ -1480,3 +1480,14 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 根因 2 | `wg_tcp.c` 入站 IPv4 判断反过来（src 应为 remote_ip）；已修 |
 | 验证 | 诊断 harness `test_wg_bootstrap`（不进 ctest）：修复后对真实 server 握手通过（收到 92B 响应、consume rc=0、`STEP1 handshake OK`）；随后 server 不再回应新 initiation，需重启 WG listener 复测 STEP1..4 |
 | 待做 | 重启 `wg -l 51820` 后跑 harness → 通过后重新 generate-cpp 并上线（Transport=wg）→ 记录 PASS |
+
+---
+
+## 111. wg:// 服务端 Windows bind：WinRing 接收协程被 WSAECONNRESET 杀死（2026-12-19，修复）
+
+| 项 | 内容 |
+|---|---|
+| 现象 | 首次握手/隧道内 key-exchange 成功（`Accepted connection to wg key exchange listener`、`Successfully generated and applied new wg peer`）后，server 对后续所有 handshake initiation 静默不响应（`sessions` 无 Transport=wg 会话）。 |
+| 根因（verbose 日志证据） | `Failed to receive v4 packet: An existing connection was forcibly closed by the remote host.` → `Routine: receive incoming v4 - stopped`。Windows 默认 `conn.NewDefaultBind()` 为 WinRing bind；短命 bootstrap UDP socket 关闭后 server 再发包 → ICMP port unreachable → recv 返回 WSAECONNRESET → wireguard-go 接收协程把非临时错误当致命错误退出，v4 接收永久停止。 |
+| 修复 | `server/c2/wireguard_bind_windows.go`（`//go:build windows`）→ `conn.NewStdNetBind()`（arm64 早已如此，现扩到全部 Windows）；`wireguard_bind_default.go` 改 `//go:build !windows`；移除 arm64 专用文件并改测试为 `wireguard_bind_windows_test.go`；wg 设备日志默认 silent，`SLIVER_WG_VERBOSE` 开启 verbose。新 binary `sliver-server-wgfix.exe`。 |
+| 复测 | 用 `sliver-server-wgfix.exe` 起 `wg -l 51820` → `test_wg_bootstrap.exe …` 期望 STEP1..4 全过 → 重新 `generate-cpp --wg 192.168.109.1:51820 …` 上线观察 `sessions` Transport=wg |
