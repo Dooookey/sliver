@@ -1491,3 +1491,14 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 根因（verbose 日志证据） | `Failed to receive v4 packet: An existing connection was forcibly closed by the remote host.` → `Routine: receive incoming v4 - stopped`。Windows 默认 `conn.NewDefaultBind()` 为 WinRing bind；短命 bootstrap UDP socket 关闭后 server 再发包 → ICMP port unreachable → recv 返回 WSAECONNRESET → wireguard-go 接收协程把非临时错误当致命错误退出，v4 接收永久停止。 |
 | 修复 | `server/c2/wireguard_bind_windows.go`（`//go:build windows`）→ `conn.NewStdNetBind()`（arm64 早已如此，现扩到全部 Windows）；`wireguard_bind_default.go` 改 `//go:build !windows`；移除 arm64 专用文件并改测试为 `wireguard_bind_windows_test.go`；wg 设备日志默认 silent，`SLIVER_WG_VERBOSE` 开启 verbose。新 binary `sliver-server-wgfix.exe`。 |
 | 复测 | 用 `sliver-server-wgfix.exe` 起 `wg -l 51820` → `test_wg_bootstrap.exe …` 期望 STEP1..4 全过 → 重新 `generate-cpp --wg 192.168.109.1:51820 …` 上线观察 `sessions` Transport=wg |
+
+---
+
+## 112. wg bootstrap harness 全流程通过 + wg_tcp 锁粒度（2026-12-19，子模块 `0cc36ec`）
+
+| 项 | 内容 |
+|---|---|
+| 结论 | server 换 `conn.NewStdNetBind()`（`41c504b9`）后，`test_wg_bootstrap` 对真实 server（`wg -l 51820`）全流程通过：STEP1 handshake OK / STEP2 tcp connect + 140B key exchange + parse → 100.64.0.7 / STEP3 session handshake OK / STEP4 tcp connect + MUX/1 write OK / harness done |
+| 顺带修复 | `wg_tcp` 的 read/write 在等待时长时间持有状态锁（读等待 30 s 不释放），会饿死 yamux 的读/写线程；改为 20–50 ms 分片轮询，片间释放锁并 sleep 5–10 ms |
+| 验证 | WSL ctest 23 项 22 通过（旧 `config_self_check`）；MinGW 构建 OK；harness 对真实 server 全流程通过 |
+| 下一步 | `generate-cpp --wg 192.168.109.1:51820 …`（submodule `0cc36ec`）VM 上线，`sessions` 期望 `Transport=wg`，`ping` → Pong |

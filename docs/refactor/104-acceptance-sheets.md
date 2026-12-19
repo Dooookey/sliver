@@ -3990,3 +3990,23 @@ wireguard-go 的 `RoutineReceiveIncoming` 把非临时错误当致命错误 `ret
 
 **复测步骤**：停旧 server → `.\sliver-server-wgfix.exe` → `wg -l 51820` → 跑 `test_wg_bootstrap.exe …`
 （同 §62.4 参数）→ 期望 STEP1..4 OK + `wg bootstrap harness done`；通过后重新 `generate-cpp --wg 192.168.109.1:51820 …` 上线看 `sessions` 的 `Transport=wg`。
+
+### 62.6 诊断 harness 全流程通过（2026-12-19 15:55，真实 server + `StdNetBind` 修复后）
+
+`sliver-server-wgfix.exe`（Windows WG bind 改为 `StdNetBind`）+ `wg -l 51820`；
+`test_wg_bootstrap.exe 192.168.109.1 51820 <priv> <pub> 100.64.0.3 1337 8888`（源码 `0cc36ec`）：
+
+```text
+STEP1 handshake OK
+STEP2 tcp connect OK
+STEP2 key exchange reply: 140 bytes
+STEP2 parse OK (session tun ip 100.64.0.7)
+STEP3 session handshake OK
+STEP4 tcp connect OK
+STEP4 MUX/1 write OK
+wg bootstrap harness done
+```
+
+- 说明：真实 wireguard-go 握手（静态密钥）、极简 TCP 栈、key-exchange（140 字节回复）、会话密钥隧道重建、
+  comms 端口 TCP 连接、`"MUX/1"` 写入全部通过；另修 `wg_tcp` 读写锁在等待时长时间占锁的问题（`0cc36ec`）。
+- 下一步：用 `0cc36ec` 重新 `generate-cpp --wg 192.168.109.1:51820 …`，VM 运行 → `sessions` 出现 `Transport=wg` → `use` → `ping`/`whoami`；Windows 与 Linux 各一遍。
