@@ -99,3 +99,9 @@
 
 - 按用户选择做 C 区两个小收口：`mkdir` 父目录（代码已具备，补 `test_platform` mkdirs 5 条断言）+ `grep` 残留（新增自包含 Go-regexp 子集引擎、递归/非递归目录遍历、多文件 `Grep.Results`、每行多 `Positions`、`-i`/`-e`、上下文 ≤3、无效正则文案、二进制标记）。验收单 `104 §58`；子模块 `8552d14`。
 - WSL gate-ON ctest 20 项 19 通过（只有旧的 `config_self_check` 失败）；MinGW/MSVC gate-ON/OFF 构建通过。
+
+## 更新（2026-12-19 13:40）
+
+- `mkdir` 父目录 + `grep`（`104 §58.5`）验收：**双平台大部分 PASS**（mkdir 链、grep 文件/上下文/`-i`/`-e`/`-r`/非递归/无命中）；剩余 Windows `mkdir C:/Users/Dokey/Desktop/grepdemo/a.txt`（上次笔误 `gredemo`）待补跑。
+- `grep "("`：console 的 client 在发 RPC 前即 `regexp.Compile` 报错（official 行为），植入体侧无效正则文案由 `grep_rpc` 单测覆盖。
+- `sliver_fs_mkdirs` 失败文案修正（子模块 `7d38aea`）：保留第一个失败组件的错误（`/tem` 现在报 `Permission denied`）；POSIX 仅按 `/` 分层；Windows 跳过 `C:`/UNC server 前缀。

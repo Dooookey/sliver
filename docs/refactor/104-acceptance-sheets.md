@@ -3600,3 +3600,32 @@ grep "(" <DEMO>/a.txt
 
 - S1 三条全符合；S2 两条输出与上下文块符合；S3 命中行数 2 / 1；S4 命中行数 2（含 `sub/b.txt`）/ 1；S5 分别为 0 命中与错误文案。
 - 任何一条不符，把控制台输出贴回来（含 `grep ...` 整行与 `Found N` 行）。
+
+### 58.5 验收进度（2026-12-19 13:36，Windows `SOPHISTICATED_RACCOON` @8552d14f / Linux `EUROPEAN_FACULTY` @8552d14f）
+
+| 步骤 | Windows | Linux |
+|---|---|---|
+| S1 `mkdir <DEMO>/deep/level1/level2` | **PASS**：成功并打印路径；`ls level1` 见 `level2`；重复 `mkdir` 成功 | **PASS**：`/tmp/grepdemo/deep/level1/level2` 成功，`ls` 见 `level2`；重复 `mkdir` 成功 |
+| S1 `mkdir <DEMO>/a.txt`（已存在**文件**） | 路径打错成 `gredemo/a.txt`（不是 `grepdemo`）→ 新建了一个目录，不构成测试；**待补跑** | **PASS**：`mkdir /tmp/grepdemo/a.txt: File exists` |
+| S2 `grep hello a.txt` | **PASS**：`Found 1 matching line`，`Line 4: line4 hello` | **PASS** |
+| S2 `-A 1 -B 1` | **PASS**：`(match on line 4)` + `line3 beta` / `line4 hello` / `line5 gamma` | **PASS**（同上） |
+| S3 `-i` | **PASS**：`Found 2 matching lines`（Line 2 `HELLO` + Line 4 `hello`） | **PASS** |
+| S3 `-e` | **PASS**：`Found 1 matching line`（Line 4） | **PASS** |
+| S4 `-r <DEMO>` | **PASS**：`Found 2 matching lines`（`a.txt` L4 + `sub/b.txt` L2） | **PASS**：`/tmp/grepdemo/sub/b.txt: Line 2` + `/tmp/grepdemo/a.txt: Line 4` |
+| S4 不带 `-r` | **PASS**：`Found 1 matching line`（仅 `a.txt`） | **PASS** |
+| S5 无命中 `zzz_absent` | **PASS**：`Found 0 matching lines` | **PASS** |
+| S5 无效正则 `grep "("` | **client 侧拦截**：`[!] ( is not a valid regex: error parsing regexp: missing closing ): `(``（官方 console 在发 RPC 前就 `regexp.Compile`，请求未到植入体） | 同左 |
+
+**说明（不是缺陷）**
+
+- Windows 的 `grep hello C:/Users/dokey/Desktop/gredemo/a.txt` 返回 `Found 0 matching lines`：上一行 `mkdir …gredemo/a.txt` 把 `gredemo/a.txt` 建成了**空目录**，对空目录非递归搜索 = 0 个文件 → 0 命中，符合语义（`gredemo` 是笔误，非 `grepdemo`）。
+- `grep "("` 在 console 里永远先被 client 的 `regexp.Compile` 拦下（官方行为）；植入体的无效正则文案（`There was a problem with the supplied search pattern: …`）由 `grep_rpc` 单测覆盖（已通过）。
+- Linux `mkdir /tem/grepdemo/deep/level1/level2`（笔误 `/tem`）：kali 非 root 无法在 `/` 下建 `tem`，所以失败是正确行为；旧代码忽略中间失败导致文案是误导性的 `No such file or directory`。已在子模块 `7d38aea` 修正：`sliver_fs_mkdirs` 在第一个创建失败的组件上停止并保留其错误（现在应为 `…: Permission denied`）；同时 POSIX 只按 `/` 分层（`\` 是文件名合法字符），Windows 跳过 `C:` /  UNC server 前缀。
+- Linux `ls /tmp/grepdemo/level1` 显示 `/tmp/grepdemo (0 items)`：该路径不存在（正确路径是 `deep/level1`），非缺陷。
+
+**剩余需补跑（重新 generate-cpp 到 `7d38aea` 后）**
+
+1. Windows：`mkdir C:/Users/Dokey/Desktop/grepdemo/a.txt`（`a.txt` 是已存在文件）→ 期望报错（`mkdir …: File exists` 类文案），不显示成功；再 `ls C:/Users/Dokey/Desktop/grepdemo` 确认 `a.txt` 还是文件。
+2. （可选）Linux：`mkdir /tem/grepdemo/deep/level1/level2` → 现在应报 `Permission denied`（而不是 `No such file or directory`）。
+
+其余 S2–S5 双平台**均 PASS**；补完这两条后 `104 §58` 整节收口。
