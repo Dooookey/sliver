@@ -125,3 +125,8 @@
 
 - WireGuard 传输**阶段 B** 实现完成（子模块 `190ad07`）：Noise_IK 发起方（BLAKE2s-256 自带实现 + KDF/HMAC + 148B initiation + 92B response 消费 + type4 传输包 seal/open + keepalive）；`wg_noise` 单测 17 条通过（与 Go 参考向量对拍）；WSL ctest 22 项 21 通过（旧 `config_self_check` 除外）；MinGW/MSVC gate ON/OFF 构建通过；Windows `test_wg_noise.exe` 通过。验收单 `104 §60`。
 - 下一步阶段 C：UDP socket 收发 + 极简 IPv4/TCP 客户端 + `MUX/1`/yamux/签名字帧上线（wg 会话能出现在 sessions）。
+
+## 更新（2026-12-19 15:00）
+
+- WireGuard 传输**阶段 B 验收 PASS**（`104 §60.4`）：Windows `test_wg_noise.exe` 17 条 ok + `wg noise checks passed`；WSL `ctest -R wg_noise -V` `1/1 Test #9: wg_noise … Passed`。
+- 下一步：阶段 C —— UDP socket 收发 + 极简 IPv4/TCP 客户端栈 + `MUX/1` + yamux + 签名字帧，目标 `wg://` 会话上线（`sessions` 中 `Transport=wg`）。

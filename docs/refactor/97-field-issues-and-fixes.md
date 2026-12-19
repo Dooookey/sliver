@@ -1444,3 +1444,4 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 测试（子模块 `190ad07`） | `tests/unit/test_wg_noise.c`（ctest `wg_noise`，17 条已知答案断言：向量用 Go 参考程序按 wireguard-go `noise-protocol.go` 同步骤 + Go x/crypto（blake2s/chacha20poly1305/curve25519）生成）全部通过；WSL ctest 22 项 21 通过（旧 `config_self_check` 不计）；MinGW/MSVC gate ON/OFF 构建通过；Windows `test_wg_noise.exe` 通过 |
 | 未做 | UDP socket 收发、IPv4/TCP 栈、`MUX/1`+yamux+签名字帧上线（阶段 C）；cookie reply/MAC2、replay window/rekey 计时器（最小实现以后补）；wg RPC handlers（阶段 D） |
 | 验收 | `104 §60`（Windows `test_wg_noise.exe`、WSL `ctest -R wg_noise -V`、回归） |
+| 验收结果（PASS） | Windows `test_wg_noise.exe` 17 条 ok；WSL `ctest -R wg_noise -V` 1/1 Passed；`104 §60.4` |

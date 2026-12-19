@@ -3810,3 +3810,9 @@ wsl -d Ubuntu -- bash -lc "cd /tmp/wasm-c && ctest -R wg_noise -V"
 
 - Step 1 与 Step 2 全过（17 条 + Passed）；Step 3 不回归。
 - 阶段 B 的边界：真机 wg 会话**仍需**阶段 C（UDP socket + IPv4/TCP 客户端 + `"MUX/1"`/yamux 帧管道），届时才能 `wg://` 上线并验收 `wg-*`。
+
+### 60.4 验收记录（2026-12-19，**PASS**）
+
+- Windows `implant-cpp\build\mingw\bin\test_wg_noise.exe`：17 行 `ok` + `wg noise checks passed`（退出码 0）→ Step 1 PASS。
+- WSL `ctest -R wg_noise -V`：`1/1 Test #9: wg_noise … Passed`（17 条 ok，`wg noise checks passed`）→ Step 2 PASS。
+- 判据：`104 §60.3` 满足 → **阶段 B 验收 PASS**。下一步阶段 C（UDP socket + 极简 IPv4/TCP 客户端 + `MUX/1`/yamux/签名字帧，让 wg 会话上线）。
