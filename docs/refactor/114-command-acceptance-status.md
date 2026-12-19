@@ -43,8 +43,8 @@
 | `execute-shellcode`、`msf`、`msf-inject` | **已 PASS（双平台，2026-12-19 12:22）** | `TaskReq.Pid==0` → LocalTask（Win CreateThread / POSIX fork+wait）、POSIX RemoteTask no-op（对齐 Go）；`104 §57`、`97 #104`；测试 `local_shellcode`；msf 需 server 主机有 msfvenom（或用 `output/msfshim` 替身） |
 | `portfwd` | 仅 dial | `103` #43、`104` §47.9 |
 | `wg-config` / `wg-portfwd add/rm` / `wg-socks start/stop` | 无验收/对齐记录 | 客户端 `client/command/wireguard`，文档未列 |
-| `grep` 残留（递归/`-i`/`-e`/上下文/无效正则/二进制） | 已实现，待验收（2026-12-19，子模块 `8552d14`） | `104 §58`；`97 #105`；WSL ctest `grep_rpc` 9 组通过；MinGW/MSVC 构建通过 |
-| `mkdir` 父目录 | 已实现，待验收（2026-12-19） | 代码即 `sliver_fs_mkdirs`（`os.MkdirAll`）；本轮补 `test_platform` 5 条断言（WSL 通过）；验收 `104 §58` S1 |
+| `grep` 残留（递归/`-i`/`-e`/上下文/无效正则/二进制） | **已 PASS（双平台，2026-12-19）** | `104 §58.5/58.6`；`97 #105`；WSL ctest `grep_rpc` 通过 |
+| `mkdir` 父目录 | **已 PASS（双平台，2026-12-19）** | `104 §58.5/58.6`；子模块 `7d38aea` 修正首个失败组件错误传播 |
 | `dns` 传输 | 环境阻断（N/A） | 服务端监听器不响应、官方植入体同样失败（`97` #141） |
 | MSVC 构建下 `migrate` | 已知缺陷，排期 | MSVC 静态 CRT 的 CFG 插桩 → Donut 映射 fast-fail（`0xC0000409`）→ notepad 崩、无新 session；当前用 `--toolchain mingw` PASS；**全量去除 CRT（免杀阶段）后复测 MSVC 产物**（`97` #94、`111` §4、`104` §52.5 注） |
 | `--debug-file` Release 日志 | 已修（2026-12-17） | `97` #84：`SLIVER_LOG_FILE_PRESENT` 生成头仅在少数 TU 可见 → 其它 TU 的 `LOG_*` 为 no-op；`log.h` 现按 `__has_include` include 生成头；已在 `EXCITED_FILL @ a84dd439` 实测写出 `socks:` INFO 行（`104 §55.11.1`） |
@@ -105,3 +105,8 @@
 - `mkdir` 父目录 + `grep`（`104 §58.5`）验收：**双平台大部分 PASS**（mkdir 链、grep 文件/上下文/`-i`/`-e`/`-r`/非递归/无命中）；剩余 Windows `mkdir C:/Users/Dokey/Desktop/grepdemo/a.txt`（上次笔误 `gredemo`）待补跑。
 - `grep "("`：console 的 client 在发 RPC 前即 `regexp.Compile` 报错（official 行为），植入体侧无效正则文案由 `grep_rpc` 单测覆盖。
 - `sliver_fs_mkdirs` 失败文案修正（子模块 `7d38aea`）：保留第一个失败组件的错误（`/tem` 现在报 `Permission denied`）；POSIX 仅按 `/` 分层；Windows 跳过 `C:`/UNC server 前缀。
+
+## 更新（2026-12-19 13:50）
+
+- `mkdir` 父目录 + `grep`（递归/`-i`/`-e`/上下文/无效正则/二进制）**双平台验收 PASS**（`104 §58.6`）。
+- C 区剩余：`wg-*`（依赖 WireGuard 传输，下一件大活）、`dns`（环境阻断）、MSVC migrate 去 CRT 后复测、P3 优化。

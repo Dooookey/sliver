@@ -3629,3 +3629,12 @@ grep "(" <DEMO>/a.txt
 2. （可选）Linux：`mkdir /tem/grepdemo/deep/level1/level2` → 现在应报 `Permission denied`（而不是 `No such file or directory`）。
 
 其余 S2–S5 双平台**均 PASS**；补完这两条后 `104 §58` 整节收口。
+
+### 58.6 最终验收记录（2026-12-19 13:49，双平台 **PASS**）
+
+- **Windows `WONDERFUL_AGENT` @7d38aea8**：`mkdir C:/Users/Dokey/Desktop/grepdemo/a.txt`（已存在文件）→
+  `[!] rpc error: code = FailedPrecondition desc = mkdir C:/Users/Dokey/Desktop/grepdemo/a.txt: 当文件已存在时，无法创建该文件。`
+  （本地化 Win32 文案，即 ERROR_ALREADY_EXISTS 对应错误；未显示成功）。
+- **Linux `NUCLEAR_ALPHABET` @7d38aea8**：`mkdir /tem/grepdemo/deep/level1/level2` → `…: Permission denied`（第一个失败组件的错误，`7d38aea` 修正）；
+  `grep "("` → `[!] ( is not a valid regex: error parsing regexp: missing closing ): \`(\``（client 侧校验，同官方）。
+- 结合 `58.5`：S1（mkdir 父目录链、重复 mkdir、已存在文件报错）、S2（文件 grep+上下文）、S3（`-i`/`-e`）、S4（`-r` 递归/非递归）、S5（无命中；无效正则 client 拦截）**双平台全部 PASS**。

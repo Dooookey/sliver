@@ -1419,3 +1419,4 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 测试 | WSL gate-ON ctest 20 项 19 通过（旧 `config_self_check`）；MinGW/MSVC gate-ON/OFF 构建通过；grep_rpc 通过 |
 | 验收 | `104 §58`（S1 mkdir 父目录、S2 上下文、S3 `-i/-e`、S4 `-r` 目录、S5 无命中/无效正则）；夹具 `a.txt`/`b.txt` 见 §58.2 |
 | 验收进度（13:36） | **PASS**：mkdirdemo 层级链（双平台）、grep 单文件/上下文/`-i`/`-e`/`-r`/非递归/无命中（双平台）；S5 `grep "("` 由 client 先拦截（`( is not a valid regex: …`，official 行为）。待补：Windows `mkdir C:/Users/Dokey/Desktop/grepdemo/a.txt`（上次路径笔误成 `gredemo`）。附：`sliver_fs_mkdirs` 现在保留第一个失败组件的错误（`7d38aea`），`/tem` 笔误现在报 `Permission denied` |
+| 最终验收（13:49） | **双平台 PASS**：Windows `mkdir …/grepdemo/a.txt`（已存在文件）→ `当文件已存在时，无法创建该文件。`（Win32 本地化文案）；Linux `/tem` → `Permission denied`；`grep "("` → client 校验文案；`104 §58.6` |
