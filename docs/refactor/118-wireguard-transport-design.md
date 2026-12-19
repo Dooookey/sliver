@@ -1,6 +1,6 @@
 # WireGuard C2 传输：协议事实与分阶段实现（v0.31）
 
-> 2026-12-19。状态：**阶段 A 完成**（子模块 `f6182dc`）。阶段 B–D 未开始。
+> 2026-12-19。状态：**阶段 A 完成**（子模块 `f6182dc`）、**阶段 B 完成**（子模块 `190ad07`）。阶段 C–D 未开始。
 > 目标：让 C 植入体支持 `wg://` 传输，从而让控制台 `wg-portfwd add/rm/list`、
 > `wg-socks start/stop/list`（这些命令在 `session.Transport == "wg"` 时才可用）
 > 和 `wg-config` 可以在真机验收。
@@ -75,3 +75,19 @@ wireguard-go device（服务端私钥、listen_port=port、每个 peer `public_k
 - `server/c2/wireguard.go`（listener、key exchange 服务端、comms）
 - `implant/sliver/netstack` / `server/netstack`（用户态 TCP/IP）
 - `docs/refactor/26-dns-wg-transport-plan.md`（早期计划）
+
+## 5. 阶段 B 交付记录（子模块 `190ad07`）
+
+- 新增 `src/crypto/blake2s.c`（BLAKE2s-256 RFC 7693，单次 + 可选 key；mbedTLS 无 BLAKE2s）。
+- 新增 `src/transport/wg_noise.c` + `include/sliver/wg_noise.h`：WireGuard Noise_IK 发起方
+  （session init / 148 字节 initiation 含 MAC1 / 92 字节 response 消费与空包认证 /
+  KDF2 派生 `send_key`·`recv_key` / type 4 传输包 seal·open，16 字节对齐填充，keepalive）。
+  与 `vendor/golang.zx2c4.com/wireguard/device/noise-protocol.go` 的字段与算法逐步对应。
+- `tests/unit/test_wg_noise.c`（ctest `wg_noise`，17 条）：向量由 Go 参考程序按 wireguard-go 同步骤、
+  用 Go x/crypto（blake2s / chacha20poly1305 / curve25519）生成（含固定密钥/临钥/时间戳/索引），
+  C 侧逐字节对拍：initiation、KDF 派生密钥、counter 0 传输包、counter 1 keepalive、
+  responder→initiator 解密、篡改响应拒绝、未发起消费拒绝。
+- 未做（阶段 C）：UDP socket 收发、IPv4/TCP 客户端、`"MUX/1"`+yamux+签名字帧上线、
+  cookie reply（type 3）/MAC2、replay window/rekey 计时器（先按可工作的最小实现）。
+- 验证：WSL gate-ON ctest 22 项 21 通过（旧 `config_self_check` 除外）；MinGW/MSVC gate ON/OFF 构建；
+  Windows `test_wg_noise.exe` 通过。

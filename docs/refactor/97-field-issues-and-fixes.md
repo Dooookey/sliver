@@ -1433,3 +1433,14 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 验证 | WSL gate-ON ctest 21 项 20 通过（旧 `config_self_check` 不计）；MinGW/MSVC gate ON/OFF 构建通过 |
 | 下一阶段 | B：Noise_IK 发起方 + UDP（mbedTLS：X25519/ChaCha20Poly1305/BLAKE2s），对 wireguard-go 桩做握手/传输对拍；C：极简 IPv4/TCP 客户端 + 帧管道上线；D：wg RPC handlers + 控制台验收 |
 | 阶段 A 验收（14:33） | **PASS**：test_wg.exe 12 条 ok；WSL ctest wg_bootstrap Passed；server 重建后 generate-cpp 的 config.json 出现 `wg_key_exchange_port=1337` / `wg_tcp_comms_port=8888`（纯 mtls 生成时 3 个 WG secrets 为空属预期）；FUNCTIONAL_DISH.exe 上线 ping→Pong；`104 §59.4` |
+
+---
+
+## 107. WireGuard 传输 阶段 B：Noise_IK 发起方 + 传输加密（2026-12-19，已实现，待验收）
+
+| 项 | 内容 |
+|---|---|
+| 内容 | `include/sliver/wg_noise.h` + `src/transport/wg_noise.c`（Noise_IK 发起方：`session_init` / `handshake_initiate` 148B（ephemeral + 加密静态公钥 + 加密 TAI64N + KDF + MAC1）/ `handshake_consume_response` 92B（空包认证 + KDF2 派生 send/recv key）/ `transport_seal`·`open`（type4、16B 头、16 字节对齐、ChaCha20-Poly1305、nonce=0∥counter LE、keepalive））；`src/crypto/blake2s.c`（BLAKE2s-256 RFC 7693 + key，mbedTLS 未带）；复用 `sliver_chachapoly_seal/open`、`sliver_x25519_shared`、`sliver_random_bytes` |
+| 测试（子模块 `190ad07`） | `tests/unit/test_wg_noise.c`（ctest `wg_noise`，17 条已知答案断言：向量用 Go 参考程序按 wireguard-go `noise-protocol.go` 同步骤 + Go x/crypto（blake2s/chacha20poly1305/curve25519）生成）全部通过；WSL ctest 22 项 21 通过（旧 `config_self_check` 不计）；MinGW/MSVC gate ON/OFF 构建通过；Windows `test_wg_noise.exe` 通过 |
+| 未做 | UDP socket 收发、IPv4/TCP 栈、`MUX/1`+yamux+签名字帧上线（阶段 C）；cookie reply/MAC2、replay window/rekey 计时器（最小实现以后补）；wg RPC handlers（阶段 D） |
+| 验收 | `104 §60`（Windows `test_wg_noise.exe`、WSL `ctest -R wg_noise -V`、回归） |

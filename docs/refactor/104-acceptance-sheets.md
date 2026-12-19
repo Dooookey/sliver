@@ -3745,3 +3745,68 @@ $j = Get-Content $cfg -Raw | ConvertFrom-Json
 - server 重建（`sliver-server-wga.exe`）后 `generate-cpp --mtls … --toolchain mingw`：config.json `wg_key_exchange_port=1337 wg_tcp_comms_port=8888` → Step 4 新字段 PASS（`wg_implant_priv_key=0 wg_server_pub_key=0 wg_peer_tun_ip=0` 因本次为纯 mtls 生成、未带 WG，属预期）。
 - 生成的 `FUNCTIONAL_DISH.exe`（@f6182dc0，761 KiB）在 Windows VM 上线：session `4102f0bf`，`use` 后 `ping` → `Ping 480424` / `Pong 480424` → Step 5 回归 PASS。
 - 判据：`104 §59.3` 全部满足 → **阶段 A 验收 PASS**。下一步阶段 B（Noise_IK + UDP + wireguard-go 桩对拍）。
+
+---
+
+## 60. WireGuard 传输 阶段 B：Noise_IK 发起方 + 传输加密（2026-12-19，待验收）
+
+### 60.1 交付（子模块 `190ad07`）
+
+| 文件 | 内容 |
+|---|---|
+| `include/sliver/blake2s.h`、`src/crypto/blake2s.c` | BLAKE2s-256（RFC 7693，单次调用 + 可选 key，输出长度可变）；vendored mbedTLS 没有 BLAKE2s |
+| `include/sliver/wg_noise.h`、`src/transport/wg_noise.c` | WireGuard Noise_IK **发起方**，对照 `vendor/golang.zx2c4.com/wireguard/device/noise-protocol.go`：`session_init`（clamp 静态私钥 / 推导公钥 / 预计算 static-static DH）；`handshake_initiate`（148 字节 type1：ephemeral、加密静态公钥、加密 TAI64N 时间戳、BLAKE2s transcript、HMAC-BLAKE2s KDF1/2/3、keyed BLAKE2s-128 MAC1）；`handshake_consume_response`（92 字节 type2：校验空 AEAD 块 → KDF2(chain,nil) 得 `send_key`/`recv_key`）；`transport_seal/open`（type4：16 字节头 type/receiver/counter + 16 字节对齐零填充 + ChaCha20-Poly1305，nonce=0∥counter LE；支持空 keepalive） |
+| `tests/unit/test_wg_noise.c`（ctest `wg_noise`） | 17 条已知答案断言（向量由 Go 参考程序用 Go 自己的 x/crypto `blake2s`/`chacha20poly1305`/`curve25519` 按 wireguard-go 的 `noise-protocol.go` 同步骤生成）：BLAKE2s("abc"/"")、InitialChainKey/InitialHash、X25519 公钥、initiation 148 字节逐字节（含 MAC1）、consume 后的 send/recv key、counter=0 的发送密文、counter=1 的 keepalive 密文、Go responder→initiator 包解密、篡改响应被拒且状态保持 initiation-created、未发起即消费被拒 |
+
+实现沿用现有密码封装：`sliver_chachapoly_seal/open`、`sliver_x25519_shared`（mbedTLS PSA）、`sliver_random_bytes`。
+`wg_noise.c` 只做 crypto/Noise，**没有 UDP socket、没有 IP/TCP 栈**（那是阶段 C）。
+
+### 60.2 验收步骤（不需要 server 重编、不需要 VM）
+
+**Step 1（必做）· Windows 测试程序**
+
+```powershell
+cd D:\GOPATH\src\C2\sliver
+.\implant-cpp\build\mingw\bin\test_wg_noise.exe
+```
+
+期望：17 行 `ok` + 最后一行 `wg noise checks passed`（退出码 0）：
+
+```text
+ok   blake2s-256("abc") matches the Go vector
+ok   blake2s-256("") matches the Go vector
+ok   InitialChainKey matches
+ok   InitialHash matches
+ok   X25519 public key of the static private key matches
+ok   session init
+ok   handshake initiation matches the Go vector (148 bytes)
+ok   consume response
+ok   initiator send_key matches the Go derivation
+ok   initiator recv_key matches the Go derivation
+ok   remote index taken from the response sender
+ok   transport packet (counter 0) matches the Go ciphertext
+ok   keepalive packet (counter 1) matches the Go ciphertext
+ok   responder -> initiator transport packet decrypts to the expected plaintext
+ok   tampered response is rejected
+ok   state stays initiation-created after a rejected response
+ok   response before initiation is rejected
+wg noise checks passed
+```
+
+**Step 2（必做）· WSL ctest**
+
+```powershell
+wsl -d Ubuntu -- bash -lc "cd /tmp/wasm-c && ctest -R wg_noise -V"
+```
+
+期望：`1/1 Test #… wg_noise … Passed`（17 条 ok）；整套 `ctest` **22 项 21 通过**（唯一失败仍是旧的 `config_self_check`）。
+（`/tmp/wasm-c` 若不在，按 `104 §59.2` Step 2 的配置命令重建后再跑。）
+
+**Step 3（可选）· 回归**
+
+普通 mtls `generate-cpp` 镜像照常构建/上线（阶段 B 只改了 crypto/transport 源文件并加了一个开关无关的新测试；`sliver_config_feature_wg` 等不变，server 无改动）。如需完整回归：`generate-cpp --mtls …` → VM 运行 → `use` → `ping` → `Pong`。
+
+### 60.3 判据
+
+- Step 1 与 Step 2 全过（17 条 + Passed）；Step 3 不回归。
+- 阶段 B 的边界：真机 wg 会话**仍需**阶段 C（UDP socket + IPv4/TCP 客户端 + `"MUX/1"`/yamux 帧管道），届时才能 `wg://` 上线并验收 `wg-*`。

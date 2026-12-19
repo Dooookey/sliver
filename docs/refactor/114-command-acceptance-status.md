@@ -120,3 +120,8 @@
 
 - WireGuard 传输**阶段 A 验收 PASS**（`104 §59.4`）：单测 `wg_bootstrap`、server 重建后 `generate-cpp` 输出 `wg_key_exchange_port`/`wg_tcp_comms_port`、常规 mtls 镜像回归上线（ping→Pong）。
 - 备注：纯 mtls 生成时 `wg_*` secrets 为空是预期（未带 WG）；下一步进入阶段 B（Noise_IK + UDP + wireguard-go 桩对拍）。
+
+## 更新（2026-12-19 14:50）
+
+- WireGuard 传输**阶段 B** 实现完成（子模块 `190ad07`）：Noise_IK 发起方（BLAKE2s-256 自带实现 + KDF/HMAC + 148B initiation + 92B response 消费 + type4 传输包 seal/open + keepalive）；`wg_noise` 单测 17 条通过（与 Go 参考向量对拍）；WSL ctest 22 项 21 通过（旧 `config_self_check` 除外）；MinGW/MSVC gate ON/OFF 构建通过；Windows `test_wg_noise.exe` 通过。验收单 `104 §60`。
+- 下一步阶段 C：UDP socket 收发 + 极简 IPv4/TCP 客户端 + `MUX/1`/yamux/签名字帧上线（wg 会话能出现在 sessions）。
