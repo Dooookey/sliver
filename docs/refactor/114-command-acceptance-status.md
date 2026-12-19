@@ -135,3 +135,8 @@
 
 - WireGuard 阶段 C-1 完成（子模块 `c68807f`）：`wg_device.c`（UDP 握手/传输/keepalive）+ Go 应答桩 `tests/wgstub` + `test_wg_device`；WSL 实时 UDP 5/5、Windows 回环 5/5；WSL ctest 23 项 22 通过（旧 `config_self_check`）；MinGW/MSVC gate ON/OFF 构建。验收单 `104 §61`。
 - 下一步 C-2：极简 IPv4/TCP 客户端栈 + key-exchange bootstrap + `MUX/1`+yamux+签名字帧 + `wg://` 上线。
+
+## 更新（2026-12-19 15:20）
+
+- WireGuard **阶段 C-1 验收 PASS**（`104 §61.4`）：Windows 回环 5/5、WSL 实时 UDP 5/5、ctest 23 项 22 通过（旧 `config_self_check` 除外；wg_bootstrap/wg_noise/wg_device 全 Passed）。
+- 下一步 C-2：极简 IPv4/TCP 客户端栈 + key-exchange bootstrap + `MUX/1`+yamux+签名字帧 + `wg://` 上线（sessions 出现 Transport=wg）。

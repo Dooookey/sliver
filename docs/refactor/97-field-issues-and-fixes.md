@@ -1456,3 +1456,4 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 测试/桩 | `tests/wgstub/main.go`（Go responder，x/crypto 原语，echo 明文）；`tests/unit/test_wg_device.c`（无参数 SKIP；有端口时握手+发送+回显+keepalive）；`tests/wgstub/run_wg_device_test.sh`。WSL 实测 5/5、Windows 回环 5/5；WSL ctest 23 项 22 通过（旧 `config_self_check`）；MinGW/MSVC gate ON/OFF 构建 |
 | 备注 | Windows 上独立测试程序需 `sliver_plat_init()`（WSAStartup），已在 test 中调用 |
 | 下一件 | C-2：极简 IPv4/TCP 客户端栈 + key-exchange bootstrap + `MUX/1`/yamux/签名字帧 + `wg://` 上线（`sessions` → `Transport=wg`） |
+| 验收结果（PASS） | Windows 回环 5/5（initiator index 784291987，echo 16B counter 0 + keepalive counter 1）；WSL 实时 UDP 5/5；ctest 23 项 22 通过（旧 `config_self_check` 不计）；`104 §61.4` |

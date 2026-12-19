@@ -3875,3 +3875,10 @@ wsl -d Ubuntu -- /bin/bash /mnt/d/GOPATH/src/C2/sliver/implant-cpp/tests/wgstub/
 
 - Step 1/2 全过（5/5 + `wg device checks passed`）；Step 3 不回归。
 - 边界：阶段 C 第 1 部分只做**数据报 + Noise 握手/传输**。下面才是第 2 部分：极简 IPv4+TCP 客户端栈（SYN/SYN-ACK/ACK、seq/ack、重传/窗口、RST/FIN）+ `"MUX/1"`/yamux/签名字帧 + key-exchange bootstrap + `wg://` 上线（`sessions` 里 `Transport=wg`）。
+
+### 61.4 验收记录（2026-12-19，**PASS**）
+
+- Step 1 Windows 回环：窗口 A（`wgstub.exe -listen 127.0.0.1:45678`）打印 `STUB handshake response sent (initiator index 784291987)`、`STUB transport rx 16 bytes (counter 0): 534c495645522d57472d554450212121`、`STUB transport rx 0 bytes (counter 1)`；窗口 B `test_wg_device.exe 45678` 5 行 `ok` + `wg device checks passed` → PASS。
+- Step 2 WSL 实时 UDP：`run_wg_device_test.sh /tmp/wasm-c 45678` 5 行 `ok` + `wg device checks passed`，stub 日志同上（initiator index 2001829043）→ PASS。
+- Step 3 ctest：23 项 22 通过，唯一失败为旧的 `config_self_check`（与本条无关）；`wg_bootstrap` / `wg_noise` / `wg_device` 均 Passed → PASS。
+- 结论：**阶段 C-1 验收 PASS**。下一步 C-2（极简 IPv4/TCP 客户端栈 + key-exchange bootstrap + `MUX/1`/yamux/签名字帧 + `wg://` 上线）。
