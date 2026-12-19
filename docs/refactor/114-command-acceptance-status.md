@@ -40,7 +40,7 @@
 | 项 | 状态 | 备注 |
 |---|---|---|
 | `extensions load / install / rm`、`wasm`（call-extension/WASI 完整路径） | **已 PASS（双平台，2026-12-17/19）** | Windows：`extensions` 四子命令、install→`hello` 输出 `hello`、rm 后命令消失、load 再出现；`wasm`（hello / ls / MemFS data.txt=`memfs-ok`）；Linux（zig，842 KiB）：`wasm hello`、`wasm ls`、extensions install/load/rm + `hello` 两次全过；`104 §56.6.2`、`97 #102/#103` | load/install/rm 为客户端编排（本地）；C 植入体新增 wasm RPC 族（120–126，WASI 运行时 + cppbuild 默认 `SLIVER_ENABLE_WASM_EXT=ON`）、CallExtension Args→argv；`104 §56`、`97` #102；gate-ON ctest 17/18（含 wasm_rpc），MinGW/MSVC 构建通过 |
-| `execute-shellcode`、`msf`、`msf-inject` | 大部分 PASS，剩 3 条 | `TaskReq.Pid==0` → LocalTask（Win CreateThread / POSIX fork+wait）、POSIX RemoteTask no-op（对齐 Go）；`104 §57`、`97 #104`；测试 `local_shellcode`；msf 需 server 主机有 msfvenom（或用 `output/msfshim` 替身） |
+| `execute-shellcode`、`msf`、`msf-inject` | **已 PASS（双平台，2026-12-19 12:22）** | `TaskReq.Pid==0` → LocalTask（Win CreateThread / POSIX fork+wait）、POSIX RemoteTask no-op（对齐 Go）；`104 §57`、`97 #104`；测试 `local_shellcode`；msf 需 server 主机有 msfvenom（或用 `output/msfshim` 替身） |
 | `portfwd` | 仅 dial | `103` #43、`104` §47.9 |
 | `wg-config` / `wg-portfwd add/rm` / `wg-socks start/stop` | 无验收/对齐记录 | 客户端 `client/command/wireguard`，文档未列 |
 | `grep` 残留 | 部分 | 目录递归未实现；`-i`/`-e` 未解码；Windows `-r` 仍报 `grep: cannot read path`；Windows `-A 1`/`-B 1` 无上下文块（`-A 3` 有）。`97` #75 行 973、`104` §43.9 |
@@ -54,7 +54,7 @@
 
 - **有用户真机验收记录的命令** = 上表 A 区（含文件读取/传输增强、socks5 V0/V1、registry 7 条、services、mount、memfiles、terminate、tasks、extensions list、grep、procdump、runas、ssh、portfwd dial、rportfwd、sideload、spawndll、execute-assembly（含 `-i`）、migrate（MinGW））。
 - **仅 harness 绿、未在 `104` 验收的** = B 区 8 项（`EXECUTE-CHILDREN`、`EXECUTE-WINDOWS`、`CONCURRENCY`、`RECONFIGURE`、`TASK`、`REGEXT-OS`、`REGEXT-INIT`、`EXT-REJECT`）。
-- **未实现/部分/排期** = C 区（wg-*、grep 残留、mkdir 父目录、dns 阻断、MSVC migrate 去 CRT 后复测、P3 优化）；`extensions load/install/rm` + `wasm` 已验收 PASS（`104 §56.6.2`）；`execute-shellcode/msf/msf-inject` 已实现待验收（`104 §57`）。
+- **未实现/部分/排期** = C 区（wg-*、grep 残留、mkdir 父目录、dns 阻断、MSVC migrate 去 CRT 后复测、P3 优化）；`extensions load/install/rm` + `wasm` 已验收 PASS（`104 §56.6.2`）；`execute-shellcode/msf/msf-inject` 已验收 PASS（`104 §57.6`）。
 
 ## 更新（2026-12-17 15:14）
 
@@ -89,3 +89,8 @@
 
 - `execute-shellcode` / `msf`：Windows + Linux 实测 PASS（`104 §57.1`）；`msf` 成功时控制台显示 `[!] Failed to inject payload:`（空）是上游 `PrintMsfRemote` 判反，属成功。
 - 待补 3 条（`104 §57.2`）：S1 Windows `msf-inject --pid <pid> --payload … --lhost … --lport …`（上次缺 `--lhost`）；S2 Linux `execute-shellcode --pid 1 ret.bin`（no-op 成功）；S3 Linux `msf-inject --pid 1 …`（no-op 成功）。验收单已重写为速览 + 3 条补测 + 判读规则。
+
+## 更新（2026-12-19 12:22）
+
+- `execute-shellcode` / `msf` / `msf-inject` 双平台验收 **PASS**（`104 §57.6`）：Windows `msf-inject --pid 5048` 两次、第二次 VM 弹新 notepad（可见效果）；Linux `--pid 1` 与 `msf-inject --pid 1` 均成功（no-op 对齐 Go）；`msf` 控制台 `Failed to inject payload:`（空）为上游打印反转 = 成功。
+- 下一条按 `114` C 区顺序：`wg-config / wg-portfwd add|rm / wg-socks start|stop`（WireGuard 控制面）。

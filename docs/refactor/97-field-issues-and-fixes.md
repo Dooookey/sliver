@@ -1406,3 +1406,4 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 验收 | `104 §57`（A 本地 Pid=0 双平台、B Windows 远程注入、C msf/msf-inject；本机无 msfvenom 时用 `output/msfshim/msfvenom.exe` 替身；注意上游 `PrintMsfRemote` 打印判反） |
 | 提交 | 子模块 `8da913e`；文档 `104 §56.6.3`, `§57` |
 | 验收进展（12-19） | **PASS**：Windows `execute-shellcode`（ret / -r / `--pid 4292 w64_notepad.bin`）、Linux `execute-shellcode`（writefile → `/tmp/sliver_task_ok`=`ok`）、两平台 `msf --payload … --lhost … --lport …`（Task 成功；控制台因上游 `PrintMsfRemote` 判反显示 `Failed to inject payload:` 空错误）。待补：Windows `msf-inject`（上次缺 `--lhost`，client 报 `Invalid lhost ''`）、Linux `--pid`/`msf-inject` no-op 两条；`104 §57.2` S1–S3 |
+| 最终验收（12-19 12:22） | **双平台 PASS**：Windows `msf-inject --pid 5048 …` 两次（第二次 VM 弹新 notepad 窗口）；Linux `execute-shellcode --pid 1` 与 `msf-inject --pid 1` 均成功（no-op 对齐 Go）；`104 §57.6` |
