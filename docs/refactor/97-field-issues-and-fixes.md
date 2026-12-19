@@ -1393,3 +1393,15 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 生效方式 | 服务端 console 内嵌 client 命令树 → 必须重启 server。本机已编 `sliver-server-wasm2.exe`（16:24，含本次 client 修复）；植入体代码无变化，旧植入体重连即可（FASHIONABLE_CAMEO @ 2569ccd8） |
 | 复测 | 按 `104 §56.6`：`extensions` 帮助出现 install/load/rm/list → install → 立即有 `hello` 命令且 `Got output: hello` → rm 后 `hello` 立即消失 → load 再加回 |
 | 备注 | `wasm -f C:\Users\Dokey\Desktop\data.txt` 曾报 `Added 0 file(s)`：`-f` 读**操作者本机**文件，Dokey 的桌面在目标 VM 上；改为本机路径后 `memfs-ok` 正常（§56.3 已写明） |
+
+---
+
+## 104. `execute-shellcode` / `msf` / `msf-inject`：`TaskReq.Pid == 0` 被 C 植入体拒绝（2026-12-19，已实现，待验收）
+
+| 项 | 内容 |
+|---|---|
+| 根因 | Go 植入体 `taskHandler`：`Pid == 0` → `taskrunner.LocalTask`（本进程/子进程执行），`Pid != 0` → `RemoteTask`；Linux `RemoteTask` 直接 `return nil`。C 植入体 `handle_task` 原来要求 `pid != 0`（"task: Pid and Data are required"），所以 `execute-shellcode`（不带 `--pid`）和 `msf`（服务端发 `Pid=0, RWXPages=true, Encoder=raw`）必定失败；Linux 上 `--pid` 会报注入失败（应为 no-op 成功） |
+| 实现 | `sliver_local_shellcode()`（`include/sliver/inject.h`）：Windows `VirtualAlloc`(RW/RWX)→拷贝→`!rwx` 改 RX→`CreateThread`；POSIX `mmap` RW→拷贝→`mprotect` RX→`fork` 子进程（关 fd≥3）→调用→`_exit(0)`，父 `waitpid`（信号/非零退出=失败）。`handle_task`：`pid==0` 走本地；`pid!=0` 走 `sliver_inject_shellcode`。POSIX `sliver_inject_shellcode` 改为 no-op 返回 0（对齐 Go `RemoteTask`）。`Encoder="gzip"` 兼容保留 |
+| 测试 | 新增 `tests/unit/test_local_shellcode.c`（ret 成功；POSIX ud2 失败）；夹具 `shellcode-ret.bin`、`shellcode-linux-x64-writefile.{s,bin}`（写 /tmp/sliver_task_ok）。WSL gate-ON ctest 19 项 18 通过（旧 `config_self_check`）；MinGW/MSVC 的 gate-ON/OFF 构建通过 |
+| 验收 | `104 §57`（A 本地 Pid=0 双平台、B Windows 远程注入、C msf/msf-inject；本机无 msfvenom 时用 `output/msfshim/msfvenom.exe` 替身；注意上游 `PrintMsfRemote` 打印判反） |
+| 提交 | 子模块 `8da913e`；文档 `104 §56.6.3`, `§57` |
