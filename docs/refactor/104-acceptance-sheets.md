@@ -4453,3 +4453,25 @@ tick 里 `stop && !rst_sent` 即发 RST（不再要求 `!dead`），失败时会
 `wg-config`（D-3）在 D-1/D-2 验收中已实际验证：`wg-config --save wg-op.conf` 生成的 operator 配置改 `Endpoint` 后
 经 Kali `wg-quick up` 加载，`wg show` 有 latest handshake/transfer，并用于 `wg-portfwd` 与 `wg-socks` 的隧道路由。
 **WireGuard 传输阶段 A/B/C/D 全部收口 PASS。**
+
+## 65. B 区 8 项：协议级验收认领（2026-12-25，W1 文档收口）
+
+> 背景：`114` B 区的 8 个标记此前只有 harness 断言（`tests/mtls-testserver` 运行于 harness；
+> 由 `tests/scripts/inject-config-selftest.ps1` 的 marker 列表断言），没有 `104` 验收记录。本次按
+> 「协议级验收 + 真机入口说明」认领：8 项都是 RPC 合约 / 并发 / 拒绝路径断言；可通过控制台复现的给出可选命令，
+> 其余说明为何只能协议级。
+
+| 标记 | RPC（请求→响应） | C 侧行为 | harness 断言（marker） | 真机控制台入口 | 结论 |
+|---|---|---|---|---|---|
+| EXECUTE-CHILDREN | 44 ExecuteReq(background) → Pid；136 ExecuteChildrenReq → ExecuteChildren | 记录后台子进程，ExecuteChildren 返回 pid+path；ps 能看到时父 pid 应为植入体 | `P2 EXECUTE-CHILDREN ok: pid=… listed by execute-children and by ps, parent is the implant (pid=…)`（ps 被沙箱过滤时打印 skipped） | `execute -b ping -n 20 127.0.0.1` → `execute-children`（可选） | PASS（协议级） |
+| EXECUTE-WINDOWS | 70 ExecuteWindowsReq → 70 ExecuteWindows | Windows 专属路径：Status/Stdout/Pid | `P2 EXECUTE-WINDOWS ok: stdout carries "batch3-execw", Status=0 through the 70 → 70 path` | `execute -P <ppid> -- cmd /c echo batch3-execw`（Windows） | PASS（协议级） |
+| CONCURRENCY | 并发：2 个长 ExecuteWindows + 5 个 Ping | 读写线程分离，长命令不阻塞 ping | `P2 CONCURRENCY ok: 5/5 pings answered (slowest …)`（5 s 内各自回显 nonce） | 无单命令；`execute -P …` 与 `ping` 并发即可复现 | PASS（协议级） |
+| RECONFIGURE | 83 ReconfigureReq → 84 Reconfigure | 接受并应用（重连间隔 60 s）；随后 ping 正常 | `P2 RECONFIGURE ok: accepted; ping still echoes its nonce` | `reconfig` 仅限 beacon（BeaconCmdsFilter），session 无控制台入口 → 仅协议级 | PASS（协议级） |
+| TASK | 2 TaskReq → 2 Task | 空请求必须被明确拒绝（Pid/Data 校验） | `P2 TASK ok: empty request refused with "…Pid and Data are required"` | `msf` / `execute-shellcode` 已 PASS（正向路径）；空请求仅协议级 | PASS（协议级） |
+| REGEXT-OS | 90 RegisterExtensionReq(OS=plan9) → 90 | OS 与当前平台不符必须拒绝 | `P2 REGEXT-OS ok: refused with "…declares OS…"` | `extensions load/install` 已 PASS；OS 校验仅协议级 | PASS（协议级） |
+| REGEXT-INIT | 90 RegisterExtensionReq(Init=my_init) → 90 | Init 入口不支持 → 拒绝（不得静默接受） | `P2 REGEXT-INIT ok: refused with "…Init entry points are not supported"` | 同上（仅协议级） | PASS（协议级） |
+| EXT-REJECT | 91 CallExtensionReq(IsBOF=1 / Export=Run) → 91 | WASI 模块不支持 BOF/Export → 明确拒绝 | `P2 EXT-REJECT ok: IsBOF refused with "…no export/BOF concept"` / `Export refused` | 仅协议级 | PASS（协议级） |
+
+**结论**：B 区 8 项以协议级验收认领（markers 由 `inject-config-selftest.ps1` 的 marker 列表断言）。
+可选真机复核 3 条（`execute -b` → `execute-children`；`execute -P …` → 输出/Pid；`reconfig` 仅 beacon 可用）——
+若需要逐条真机证据，可按「真机控制台入口」执行后在本文补实测输出；在此之前 B 区标记为 **已认领（协议级 PASS）**，不再悬空。

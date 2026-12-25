@@ -59,3 +59,10 @@
 - `grep` 残留（递归/`-i`/`-e`/上下文/无效正则/二进制）、`mkdir` 父目录、`extensions load/install/rm`、`wasm`、`execute-shellcode`/`msf`/`msf-inject` 均已双平台 PASS（`104 §56–§58`）。
 - `portfwd` “仅 dial”= 上游 Go `PortfwdReqHandler` 也是 dial-only，**非缺口**。
 - `97 #84`（`--debug-file` Release 日志）已修并验证；`97 #94` 的残留即 P-A1。
+
+## 4. 进度
+
+| 项 | 状态 | 备注 |
+|---|---|---|
+| W1 / P-G1 | 已完成（2026-12-26） | `104 §65`：B 区 8 项协议级验收认领（harness markers + 真机入口说明） |
+| W1 / P-G2 | 已完成（2026-12-26） | `64-known-debts.md` 重写为 UTF-8 并复核条目；开放项映射到本文件 ID |

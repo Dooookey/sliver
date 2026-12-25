@@ -34,6 +34,8 @@
 > 说明：`SERVICES`、`SERVICE-*`、`MOUNT`、`PROCDUMP`、`SPAWN-DLL`、`SIDELOAD*`、`EXECASSEMBLY*`、`MIGRATE*`、`EXTENSIONS`、`SSH`、`RUNAS`、
 > `PORTFWD-DIAL`、`SHELL*`、`MEMFILES-*`、`REGISTRY-*`、`TERMINATE`、`TASKS`、`GREP` 等标记对应的命令**已移入 A 区**（有 `104` 验收记录）。
 > B 区剩余条目目前只在 harness 里由 C 侧断言，若要收口需按 `104` 格式补真机验收单。
+>
+> 2026-12-25（W1）：B 区 8 项已按**协议级验收**认领 → `104 §65`（harness marker + 真机入口说明）；不再悬空。
 
 ## C. 未实现 / 仅部分 / 受阻 / 排期
 
@@ -188,3 +190,7 @@
 
 - 12-25 期间 114 的逐条“更新”记录未落盘（脚本守卫写反）；对应内容以 `104 §62.8–§64.6`、`97 #114–#124`（补记）与本文「收尾（2026-12-25 16:00）」为准。
 - 待实现/待优化项汇总与排期见 `119-pending-backlog-and-schedule.md`（2026-12-25）。
+
+## 更新（2026-12-26）
+
+- W1 文档收口：B 区 8 项以协议级验收认领（`104 §65`）；`64-known-debts.md` 乱码已重写为 UTF-8 并复核现状（指向 `119`）。无代码改动。
