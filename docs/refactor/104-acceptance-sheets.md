@@ -4362,3 +4362,16 @@ tick 里 `stop && !rst_sent` 即发 RST（不再要求 `!dead`），失败时会
 3. 若 Kali 8080 确认无误仍超时：用 `--debug` 重生成 Linux 植入体，日志里取
    `wg-portfwd: listener …`、`wg-portfwd: SYN on 4444 from …`、`wg-portfwd: relay up -> 127.0.0.1:8080`
    或 `wg-portfwd: target connect failed (…)`。
+
+### 63.10 阶段 D-1 `wg-portfwd add/rm/list` 双端验收 PASS（2026-12-25）
+
+- server：`sliver-server-wgfwd.exe`（`93ca59d7`：WG listener netstack 开启 NIC forwarding）；植入体：子模块 `6e4770e`（含按需 RST）。
+- **Windows**：`ELECTRICAL_METEOROLOGY`（100.64.0.72）`wg-portfwd add --bind 4444 --remote 127.0.0.1:8080` → 列表 ID 0；
+  Kali `curl -v http://100.64.0.72:4444/` → `Connected` + `HTTP/1.0 200 OK`（Python SimpleHTTP 目录列表 2277 B）；
+  `rm 0` 成功；`rm 123` → `no forwarder found for id 123`。
+- **Linux**：`SUPER_BATHHOUSE`（100.64.0.74）add → 列表 ID 0；Kali `curl -v http://100.64.0.74:4444/` →
+  `Connected` + `HTTP/1.0 200 OK`（Python SimpleHTTP 目录列表 1979 B）；确认 Kali 本机 8080 `python3 -m http.server 8080` 在监听。
+- 报错前言：上一轮 Linux 超时的原因是 Kali 本机 8080 未真正监听（Windows 主机上测 127.0.0.1:8080 与 Kali 无关），
+  另顺带修了 worker 连目标失败时不发 RST、导致 operator 空挂的问题（`6e4770e`）。
+
+**结论：阶段 D-1 `wg-portfwd add / rm / list` 双端 PASS。** 下一步：D-2 `wg-socks start/stop/list`。
