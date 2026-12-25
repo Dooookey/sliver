@@ -1515,3 +1515,24 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 修复 | 新增 `sliver_wg_tcp_set_device()`；dial 中 `st->dev = dev; st->tcp = tcp;` 后 `sliver_wg_tcp_set_device(tcp, &st->dev)` |
 | 验证 | 修复后 WSL 运行：`session: registered as INTENSE_SITUATION (linux/amd64, pid 2628)`、`heartbeat every 120000 ms`；server：`Accepted incoming connection: 100.64.0.22:20660`、`Session c5871cad-… is from a new host`。WSL ctest 21/21，MinGW 构建 OK，`wg_noise`/`test_wg_bootstrap` 通过 |
 | 待验收 | 用 `b22a831` 重生成 Windows/Linux 植入体，`sessions` 看 `Transport=wg`，`ping`/`whoami` |
+
+---
+
+## 114–124. WireGuard 阶段 C-2/D 收口补记（2026-12-25，合并记录）
+
+> 说明：这些条目在 2026-12-25 逐条追加时，脚本的“已存在”守卫写在追加之后，导致没有落盘；此处按
+> `104`/`114` 的对应章节补记，编号保持一致。
+
+| 序号 | 内容 | 结果 |
+|---|---|---|
+| #114 | wg:// 传输（阶段 A/B/C）真机验收 PASS（`104 §62.8`） | Windows `FAT_CD` / Linux `MISLEADING_PINECONE`：`Transport=wg`、`info`/`ping`/`whoami` |
+| #115 | wg 会话空闲约 30 s 后 `yamux: keepalive failed`（`104 §62.9`） | 根因：`sliver_wg_tcp_read` 空闲 30 s 后返回 -1（yamux 视为致命；应 -2）；修复 `feba58f` |
+| #116 | wg 空闲 ~3 分钟后 Lost session：缺 WireGuard rekey（`104 §62.10`） | 根因 RejectAfterTime=180 s；实现 rekey（100 s 触发、2 s 重试、旧密钥 15 s 宽限）`35cab28` |
+| #117 | wg rekey 后仍掉线：缺握手确认 keepalive（`104 §62.11`） | 消费响应后发空 transport 包（promote next→current）`b6d229d` |
+| #118 | 阶段 D-1 wg-portfwd 实现（`104 §63`） | `wg_fwd`（listener/被动 TCP/中继）、消息 74/75/78、dispatch；`0211c80` |
+| #119 | wg 会话 kill 后 server 报 yamux keepalive failed（`104 §63.6`） | kill 退出前在隧道 TCP 发 FIN（`sliver_wg_tcp_shutdown` + `sliver_channel_shutdown_transport`）`974dcfa` |
+| #120 | wg-portfwd curl 超时：server WG netstack 未开启 NIC forwarding（`104 §63.8`） | gVisor 默认丢弃非本地目的包 → `SetNICForwarding`；主库 `93ca59d7`、新 server `sliver-server-wgfwd.exe` |
+| #121 | wg-portfwd Linux 会话 GET 后超时（`104 §63.9`） | Kali 8080 未监听 + 中继失败未发 RST；`6e4770e` |
+| #122 | 阶段 D-1 wg-portfwd 双端验收 PASS（`104 §63.10`） | Windows `100.64.0.72` / Linux `100.64.0.74`：`curl` HTTP 200 |
+| #123 | 阶段 D-2 wg-socks 实现（`104 §64`） | SOCKS5 服务端 + 消息 76/77/79 + dispatch；`49a7829` |
+| #124 | 阶段 D-2 wg-socks 双端验收 PASS + WG 全阶段收口（`104 §64.6`） | Windows `100.64.0.76` / Linux `100.64.0.78`：`curl --socks5` → `SOCKS5 request granted` + 200 |

@@ -41,8 +41,8 @@
 |---|---|---|
 | `extensions load / install / rm`、`wasm`（call-extension/WASI 完整路径） | **已 PASS（双平台，2026-12-17/19）** | Windows：`extensions` 四子命令、install→`hello` 输出 `hello`、rm 后命令消失、load 再出现；`wasm`（hello / ls / MemFS data.txt=`memfs-ok`）；Linux（zig，842 KiB）：`wasm hello`、`wasm ls`、extensions install/load/rm + `hello` 两次全过；`104 §56.6.2`、`97 #102/#103` | load/install/rm 为客户端编排（本地）；C 植入体新增 wasm RPC 族（120–126，WASI 运行时 + cppbuild 默认 `SLIVER_ENABLE_WASM_EXT=ON`）、CallExtension Args→argv；`104 §56`、`97` #102；gate-ON ctest 17/18（含 wasm_rpc），MinGW/MSVC 构建通过 |
 | `execute-shellcode`、`msf`、`msf-inject` | **已 PASS（双平台，2026-12-19 12:22）** | `TaskReq.Pid==0` → LocalTask（Win CreateThread / POSIX fork+wait）、POSIX RemoteTask no-op（对齐 Go）；`104 §57`、`97 #104`；测试 `local_shellcode`；msf 需 server 主机有 msfvenom（或用 `output/msfshim` 替身） |
-| `portfwd` | 仅 dial | `103` #43、`104` §47.9 |
-| `wg-config` / `wg-portfwd add/rm` / `wg-socks start/stop` | 无验收/对齐记录 | 客户端 `client/command/wireguard`，文档未列 |
+| `portfwd` | 仅 dial（= 上游 Go dial-only，非缺口） | `103` #43、`104` §47.9 |
+| `wg-config` / `wg-portfwd add/rm/list` / `wg-socks start/stop/list` | **已 PASS（双平台，2026-12-25）** | `104 §62.8`、`§63.10`、`§64.6`；`97 #114/#122/#124`；D-3 `wg-config` 由 D-1/D-2 实际验证 |
 | `grep` 残留（递归/`-i`/`-e`/上下文/无效正则/二进制） | **已 PASS（双平台，2026-12-19）** | `104 §58.5/58.6`；`97 #105`；WSL ctest `grep_rpc` 通过 |
 | `mkdir` 父目录 | **已 PASS（双平台，2026-12-19）** | `104 §58.5/58.6`；子模块 `7d38aea` 修正首个失败组件错误传播 |
 | `dns` 传输 | 环境阻断（N/A） | 服务端监听器不响应、官方植入体同样失败（`97` #141） |
@@ -183,3 +183,8 @@
 - `dns` 传输：环境阻断。
 - MSVC migrate 去 CRT 后复测。
 - P3 优化项。
+
+## 补记（2026-12-25）
+
+- 12-25 期间 114 的逐条“更新”记录未落盘（脚本守卫写反）；对应内容以 `104 §62.8–§64.6`、`97 #114–#124`（补记）与本文「收尾（2026-12-25 16:00）」为准。
+- 待实现/待优化项汇总与排期见 `119-pending-backlog-and-schedule.md`（2026-12-25）。
