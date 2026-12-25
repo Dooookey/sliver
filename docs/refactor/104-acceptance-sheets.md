@@ -4621,3 +4621,51 @@ efactor	9-pending-backlog-and-schedule.md -Pattern '^## 4\. 进度'
 
 **W2 结论：P-B1 / P-B2 / P-B3 / P-B4 全部 PASS。**
 （P-B1：上传 Ctrl+C 中断 + `--resume` 续传完成；P-B3：beacon 速度；P-B4：`-Beacon` 夹具 harness 复跑通过；P-B2：dry-run 计划输出如上，无 RPC/无传输。）
+
+## 68. W3 · WG 硬化（P-C1 cookie/MAC2、P-C2 重放窗口、P-C3 wg_tcp 乱序/评估、P-C4 wg-socks 失败应答）验收单（2026-12-25，子模块 `5a917fc`）
+
+### 68.1 改动摘要
+
+| 项 | 实现 | 文件（子模块） |
+|---|---|---|
+| P-C1 cookie/MAC2 | XChaCha20-Poly1305（HChaCha20 子密钥）`sliver_xchachapoly_seal/open`；initiation 记录 MAC1，cookie 新鲜（≤120 s）时写 MAC2 = keyed BLAKE2s-128(cookie, msg[:132])；type 3 cookie reply 用 key=BLAKE2s("cookie--"\|\|peer_static_pub)、AAD=上次 MAC1 解密；`handshake()` 与 `poll()` 收到 cookie reply 后重发带 MAC2 的 initiation；rekey 会话跨 `session_init` 保留 cookie | `include/sliver/crypto.h`、`src/crypto/crypto_mbedtls.c`、`include/sliver/wg_noise.h`、`src/transport/wg_noise.c`、`src/transport/wg_device.c` |
+| P-C2 重放窗口 | 2048 包滑动窗口（recv_max + 32×64-bit 位图，bit i = recv_max-i）；`transport_open` 先查重放再解密、成功后记录；消费响应/ rekey 换钥时重置 | `wg_noise.c`、`wg_device.c` |
+| P-C3 乱序缓存 | 8 段乱序接收缓存（WG_TCP_MSS=1200）：seq>rcv_nxt 时缓存并回 dup ACK，缺口收到后 drain；window scale / SACK / 时间戳评估见 68.5（不做，给理由） | `src/transport/wg_tcp.c`、`include/sliver/wg_tcp.h` |
+| P-C4 socks 失败应答 | 目标不可达 / 协议错误：`normal_close=1`（0x05 等应答先入 tx）→ pump flush 后发 FIN；不再 RST 抢先导致应答丢失 | `src/transport/wg_fwd.c` |
+| 测试 | `test_wg_noise` 增：MAC2 向量（Go x/crypto/blake2s，`6565f211…`）、cookie reply 向量（Go x/crypto/chacha20poly1305）、篡改拒绝、重放（乱序/重复/超窗/2100 连续递增）；`tests/wgstub` 增 `-cookie` 模式（首个 initiation 回 cookie reply、下一次要求 MAC2）+ `run_wg_device_cookie_test.sh` | `tests/unit/test_wg_noise.c`、`tests/wgstub/main.go`、`tests/wgstub/run_wg_device_cookie_test.sh` |
+
+### 68.2 本机门禁（2026-12-25，全部通过）
+
+| 门禁 | 结果 |
+|---|---|
+| WSL `run_wsl_test.sh` | `build_exit=0`；**100% tests passed, 0 failed out of 21**（含 wg_noise 新增断言全过） |
+| 普通 device 流程 `run_wg_device_test.sh` | `wg device checks passed`（open / 握手 / 回显 / keepalive） |
+| cookie 流程 `run_wg_device_cookie_test.sh` | `cookie flow observed (cookie reply -> MAC2 -> handshake response)` + `wg device checks passed`；stub 日志：`STUB cookie reply sent (MAC2 required on the next initiation)` → `STUB initiation: MAC2 valid -> handshake response` |
+| MinGW（build/mingw） | 构建 OK |
+| MSVC（build/wasm-msvc，VS2022） | 构建 OK |
+
+### 68.3 用户验收（真机 wg 基线回归；需用当前源码重新生成 wg 植入体）
+
+W3 改了 C 植入体，请用 `--wg 192.168.109.1:51820` 重新生成 Windows / Linux 植入体，逐项回归既有 PASS 点：
+
+1. **上线**：`sessions` 显示 `Transport=wg`、`[ALIVE]`；`ping` → Pong、`whoami` 正常。
+2. **空闲 ≥5 分钟（跨 100 s rekey）**：会话不掉线（`sessions` 仍 ALIVE；无 `Lost session` / 重连）。
+3. **`wg-portfwd`**：`wg-portfwd add --bind 4444 --remote 127.0.0.1:8080` → Kali `curl http://<新tunIP>:4444/` → `HTTP/1.0 200 OK`；`rm 0` 正常。
+4. **`wg-socks`**：`wg-socks start --bind 3090` → 列表显示 `0 | <tunIP>:3090`；Kali `curl --socks5 <tunIP>:3090 http://127.0.0.1:8080/` → `SOCKS5 request granted` + 200；`wg-socks stop 0` 正常。
+
+说明：P-C1 的 cookie 路径在真机 server 上需 under-load 才触发（不易造），已由本机 wgstub `-cookie` 流程覆盖；P-C2/P-C3 由单测 + 上述基线回归覆盖；P-C4 为失败路径打磨（非既有 PASS 点）。
+
+### 68.4 状态
+
+**待用户验收（wg 基线回归）**；本机门禁已全部通过（见 68.2）。
+
+### 68.5 P-C3 评估结论（window scale / SACK / 时间戳）
+
+- **window scale：不启用。** 接收缓冲只有 64 KiB（`WG_TCP_RX_CAP=65536`），未缩放 16 位窗口足够通告整个接收缓冲；窗口缩放只在窗口 >64 KiB 时有收益，需先扩大接收缓冲（内存 × 连接数），本轮不做。
+- **SACK：不启用。** 乱序缓存只有 8×1200 B = 9.6 KiB，缺口补齐即 drain；对端（gVisor/Linux）丢包由 300 ms RTO 重传恢复。SACK 收益依赖大窗口 × 高 BDP，记为后续可选项。
+- **时间戳：不启用。** 隧道 RTT 低，RTO 估计够用；时间戳还要额外协商/回显（PAWS）。记为后续可选项。
+- 因此 P-C3 本轮交付 = 乱序接收缓存（8 段）+ 上述评估结论，不新增 TCP 选项，避免影响已验收的 wg 握手/传输路径。
+
+### 68.6 回滚
+
+- 回滚子模块提交 `5a917fc` 即回到 W2 收口状态（`847ae3f`）；回归 `104 §59–§64`（wg 阶段 A–D）。

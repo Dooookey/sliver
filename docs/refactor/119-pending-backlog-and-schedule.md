@@ -72,3 +72,8 @@
 | W2 / P-B3 | 已实现（2026-12-26） | `transfers` SPEED 滚动窗口 30 s，完成后总平均 |
 | W2 / P-B4 | 已完成（2026-12-26） | 夹具对齐（多 check-in、新 stream 回复）；本机 `-Beacon` harness PASS |
 | W2 验收单 | **PASS（2026-12-25 用户验收）** | P-B1/P-B2/P-B3/P-B4 全过（`104 §67.6`）；P-B2 需用 16:13 新 exe 重启控制台 |
+| W3 / P-C1 | 已实现（2026-12-26，子模块 `5a917fc`） | XChaCha20-Poly1305 + cookie/MAC2（wg_noise/wg_device）；wgstub -cookie + device 测试 PASS |
+| W3 / P-C2 | 已实现（2026-12-26） | 2048 包重放窗口（transport_open 查+记；换钥重置）；wg_noise 单测覆盖 |
+| W3 / P-C3 | 已实现（2026-12-26） | wg_tcp 8 段乱序缓存；window scale/SACK/时间戳评估不做（`104 §68.5`） |
+| W3 / P-C4 | 已实现（2026-12-26） | wg-socks 失败应答 flush 后 FIN（不再 RST 抢先） |
+| W3 验收单 | 待用户验收 | `104 §68`（真机 wg 基线回归） |

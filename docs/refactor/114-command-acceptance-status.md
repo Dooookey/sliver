@@ -210,3 +210,9 @@
 
 - **W2 全部 PASS**（`104 §67.6`）：P-B1 上传 Ctrl+C + `--resume`（用户验收）；P-B2 `--dry-run`（新 exe 重启后：upload 3 种 + download，计划输出且无 RPC）；P-B3 beacon 速度（用户判定）；P-B4 `-Beacon` 夹具（用户复跑 harness PASS）。
 - 下一步：**W3 WG 硬化**（P-C1 cookie/MAC2、P-C2 重放窗口、P-C3 `wg_tcp` 乱序/选项评估、P-C4 `wg-socks` 失败应答）。
+
+## 更新（2026-12-26 W3）
+
+- W3 实现完成（子模块 `5a917fc`）：P-C1 cookie reply/MAC2；P-C2 2048 包重放窗口；P-C3 wg_tcp 乱序缓存（window scale/SACK/时间戳评估不做，`104 §68.5`）；P-C4 wg-socks 失败应答 flush 0x05 后 FIN。
+- 本机门禁：WSL ctest 21/21；`run_wg_device_test.sh` PASS；`run_wg_device_cookie_test.sh` PASS（cookie reply → MAC2 → handshake response）；MinGW/MSVC 构建 OK。
+- 验收单 `104 §68`（待用户真机 wg 基线回归：上线、空闲 5 分钟、wg-portfwd、wg-socks）。

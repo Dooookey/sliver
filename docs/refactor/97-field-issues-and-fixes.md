@@ -1554,3 +1554,17 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 P-B2 未通过是因为用户控制台进程为 15:07 启动的旧 `sliver-server-wgfwd`（早于 16:13 新构建）；新 exe 已含 `--dry-run` 串，待重启新 exe 后复测。
 
 **W2 收口（2026-12-25 16:42）**：P-B1/P-B3/P-B4 已 PASS；P-B2 用 16:13 新 `sliver-server-wgfwd.exe` 重启后复测通过（dry-run 输出计划、无 RPC：`32 MiB/default → 13 slices`、`-c 1 MiB → 400 slices`、`-c 0 → single request`、`download` chunk `190 MiB default for mtls`）。**W2 全部 PASS**（`104 §67.6`）。
+
+---
+
+## 126. W3 · WG 硬化实现（2026-12-25，子模块 `5a917fc`）
+
+| 项 | 内容 |
+|---|---|
+| P-C1 | XChaCha20-Poly1305（HChaCha20）；cookie/MAC2（initiation 写 MAC2；type 3 cookie reply 解密并重发）；`crypto.h/crypto_mbedtls.c`、`wg_noise.h/c`、`wg_device.c` |
+| P-C2 | 2048 包重放窗口（`transport_open` 先查后记，换钥重置）；`wg_noise.c`、`wg_device.c` |
+| P-C3 | wg_tcp 乱序接收缓存 8 段 + dup ACK；window scale/SACK/时间戳评估后不做（理由见 `104 §68.5`）；`wg_tcp.c` |
+| P-C4 | wg-socks 失败应答先 flush 0x05 再 FIN（不再 RST 抢先）；`wg_fwd.c` |
+| 测试 | `test_wg_noise`：MAC2 向量（6565f211…）、cookie reply 向量（XChaCha20-Poly1305）、篡改拒绝、重放（乱序/重复/超窗/2100 连续）；`wgstub -cookie` 模式 + `run_wg_device_cookie_test.sh` |
+| 门禁 | WSL ctest 21/21；`run_wg_device_test.sh` PASS；`run_wg_device_cookie_test.sh` PASS（cookie reply → MAC2 → handshake response）；MinGW/MSVC 构建 OK |
+| 待验收 | 用户真机 wg 基线回归（`104 §68.3`） |
