@@ -1568,3 +1568,5 @@ P-B2 未通过是因为用户控制台进程为 15:07 启动的旧 `sliver-serve
 | 测试 | `test_wg_noise`：MAC2 向量（6565f211…）、cookie reply 向量（XChaCha20-Poly1305）、篡改拒绝、重放（乱序/重复/超窗/2100 连续）；`wgstub -cookie` 模式 + `run_wg_device_cookie_test.sh` |
 | 门禁 | WSL ctest 21/21；`run_wg_device_test.sh` PASS；`run_wg_device_cookie_test.sh` PASS（cookie reply → MAC2 → handshake response）；MinGW/MSVC 构建 OK |
 | 待验收 | 用户真机 wg 基线回归（`104 §68.3`） |
+
+**W3 收口（2026-12-25 17:08）**：真机双端回归 PASS（Windows `IMPOSSIBLE_HOBBY` 100.64.0.81 / Linux `RIGHT_MIDWIFE` 100.64.0.82）：wg 上线+ping、跨 rekey 存活、`wg-portfwd`（curl 200）、`wg-socks`（`SOCKS5 request granted` + 200）全部正常。W3 四项（P-C1/P-C2/P-C3/P-C4）**全部 PASS**（`104 §68.7`）。

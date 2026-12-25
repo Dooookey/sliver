@@ -4669,3 +4669,16 @@ W3 改了 C 植入体，请用 `--wg 192.168.109.1:51820` 重新生成 Windows /
 ### 68.6 回滚
 
 - 回滚子模块提交 `5a917fc` 即回到 W2 收口状态（`847ae3f`）；回归 `104 §59–§64`（wg 阶段 A–D）。
+
+### 68.7 W3 双端验收 PASS（2026-12-25 17:08）
+
+用户用 `5a917fc` 重新生成 Windows / Linux wg 植入体，真机回归全部通过：
+
+| 项 | Windows（`IMPOSSIBLE_HOBBY`，`100.64.0.81`） | Linux（`RIGHT_MIDWIFE`，`100.64.0.82`） |
+|---|---|---|
+| 上线 / Transport | `Active C2: wg://192.168.109.1:51820`；`ping` → `Pong 519888` | `Transport=wg`（会话已上线） |
+| 空闲/跨 rekey | 16:55:44 首次上线 → 17:04:17 仍正常（约 8.5 分钟，跨 100 s rekey 窗口） | 会话正常 |
+| `wg-portfwd` | `add --bind 4444 --remote 127.0.0.1:8080` → `100.64.0.81:4444`；列表 ID 0；`rm 0` 成功；Kali `curl http://100.64.0.81:4444/` → `HTTP/1.0 200 OK`（Python 3.15.3 目录列表，2375 B） | `add` → `100.64.0.82:4444`；列表 ID 0；`rm 0` 成功；Kali `curl http://100.64.0.82:4444/` → `HTTP/1.0 200 OK`（Python 3.13.3 目录列表，2093 B） |
+| `wg-socks` | `start --bind 3090` → `100.64.0.81:3090`；列表 ID 0；`stop 0` 成功；Kali `curl --socks5 100.64.0.81:3090 http://127.0.0.1:8080/` → `SOCKS5 request granted` + `HTTP/1.0 200 OK` | `start --bind 3090` → `100.64.0.82:3090`；列表 ID 0；`stop 0` 成功；Kali `curl --socks5 100.64.0.82:3090 http://127.0.0.1:8080/` → `SOCKS5 request granted` + `HTTP/1.0 200 OK` |
+
+**W3 结论：P-C1 / P-C2 / P-C3 / P-C4 全部 PASS**（本机门禁见 68.2：WSL ctest 21/21、普通 device 流程、cookie reply→MAC2 流程、MinGW/MSVC 构建）。

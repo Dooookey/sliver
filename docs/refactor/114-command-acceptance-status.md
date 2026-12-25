@@ -216,3 +216,8 @@
 - W3 实现完成（子模块 `5a917fc`）：P-C1 cookie reply/MAC2；P-C2 2048 包重放窗口；P-C3 wg_tcp 乱序缓存（window scale/SACK/时间戳评估不做，`104 §68.5`）；P-C4 wg-socks 失败应答 flush 0x05 后 FIN。
 - 本机门禁：WSL ctest 21/21；`run_wg_device_test.sh` PASS；`run_wg_device_cookie_test.sh` PASS（cookie reply → MAC2 → handshake response）；MinGW/MSVC 构建 OK。
 - 验收单 `104 §68`（待用户真机 wg 基线回归：上线、空闲 5 分钟、wg-portfwd、wg-socks）。
+
+## 更新（2026-12-26 W3 收口）
+
+- **W3 全部 PASS**（`104 §68.7`）：P-C1 cookie/MAC2、P-C2 重放窗口、P-C3 wg_tcp 乱序缓存（WS/SACK/时间戳评估不做）、P-C4 wg-socks 失败应答。真机双端（Windows `100.64.0.81` / Linux `100.64.0.82`）wg 基线回归全过。
+- 下一步：**W4 免杀阶段**（P-A1 全量去 CRT + MSVC `migrate` 复测，3–5 人日，需操作者启动免杀阶段）；W5（DNS 复验，环境可用时）；Backlog 评估项。
