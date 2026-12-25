@@ -4315,3 +4315,27 @@ debug 植入体日志（`wg-portfwd: listener 0 on port 4444 -> …`、`wg-portf
 
 > 上轮实测中 add/list/rm/rm-不存在 双端均正确；curl 命中了 LAN IP（192.168.109.154 / 192.168.109.142），
 > 而 listener 在隧道 IP（100.64.0.68 / 100.64.0.69），且 operator 的 WG 客户端需处于连接状态。
+
+### 63.8 wg-portfwd curl 超时根因：server WG netstack 未开 NIC 转发（2026-12-25，主库 `93ca59d7`）
+
+现象：operator 侧 WG 握手成功（`wg show` 有 latest handshake/transfer），会话里 `wg-portfwd add` 成功、列表显示
+`100.64.0.68:4444 -> 127.0.0.1:8080`，目标机 8080 已在跑，Kali `curl http://100.64.0.68:4444/`（及 `.69`）仍超时。
+
+定位（WSL，用 wg-op.conf 里 operator 私钥做原始探测，`build/tmp/op_probe.c`）：
+- 握手（operator 静态密钥 → server 51820）成功 → operator peer 存在、server 应答正常；
+- 在隧道内发封好的 TCP SYN：到 **100.64.0.1:1337** 收到 SYN-ACK（server netstack 自己是通的）；
+  到 **100.64.0.68:4444 / 100.64.0.69:4444** 无任何回包（连植入体都没到）。
+
+根因：server 的 WG 监听 netstack（gVisor）**从未启用 NIC 转发**。gVisor `ipv4.HandlePacket` 对目的地址非本机
+（100.64.0.1）的包：`else if e.Forwarding()` 为假即丢弃（InvalidDestinationAddressesReceived）。而
+`server/netstack/tun.go` 里没有任何 `SetNICForwarding`/`SetForwardingDefaultAndAllNICs` 调用 —— 所以 operator 发往
+植入体隧道 IP 的 SYN 在 server 的 netstack 就被丢了，根本没到植入体（与 C 端 forwarder 无关）。
+
+修复（`93ca59d7`）：
+- `server/netstack/tun.go` 新增 `(*Net).EnableIPForwarding()` → `stack.SetNICForwarding(1, ipv4.ProtocolNumber, true)`
+  （并 IPv6）；
+- `server/c2/wireguard.go` `StartWGListener` 在 `CreateNetTUN` 后调用；新 server 二进制 `sliver-server-wgfwd.exe`。
+
+**复测**：停旧 server → `.\sliver-server-wgfwd.exe` → `wg -l 51820`（确保 `jobs` 里 wg 在 51820）→ 等植入体重连或重跑
+（重连会拿新隧道 IP，用 `sessions`/`info` 的 Remote Address 判断）→ 会话内 `wg-portfwd add --bind 4444 --remote 127.0.0.1:8080`
+→ operator（Kali，`wg-op` 已 up；必要时 down/up 强制重握手）`curl -v http://<新隧道IP>:4444/` 应返回 8080 的 HTTP 内容。
