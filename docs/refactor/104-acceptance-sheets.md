@@ -4010,3 +4010,30 @@ wg bootstrap harness done
 - 说明：真实 wireguard-go 握手（静态密钥）、极简 TCP 栈、key-exchange（140 字节回复）、会话密钥隧道重建、
   comms 端口 TCP 连接、`"MUX/1"` 写入全部通过；另修 `wg_tcp` 读写锁在等待时长时间占锁的问题（`0cc36ec`）。
 - 下一步：用 `0cc36ec` 重新 `generate-cpp --wg 192.168.109.1:51820 …`，VM 运行 → `sessions` 出现 `Transport=wg` → `use` → `ping`/`whoami`；Windows 与 Linux 各一遍。
+
+### 62.7 植入体上线后立即 segfault 的根因与修复（2026-12-25，子模块 `b22a831`）
+
+用户实测（Windows `COHERENT_EGG` @ 0cc36ec、Linux `TALL_ACCOUNT` @ 0cc36ec）：隧道握手、key-exchange、
+"session: handshake ok" 之后立即崩溃；server 控制台出现 `yamux: keepalive failed: i/o deadline reached`。
+
+- 在 WSL 用同一份 linux 配置（`INTENSE_SITUATION` config.json）以 Debug + `IMPLANT_STRIP=OFF` 重编，复现
+  segfault，gdb 栈：
+  ```text
+  #0 sliver_socket_send(s=0xc4, ...)      src/platform/posix/net.c:235
+  #1 sliver_wg_device_send                src/transport/wg_device.c:167
+  #2 tcp_send_seg ... #4 sliver_wg_tcp_write
+  #5 wg_tr_write ... #12 sliver_frame_write ... #14 mtls_send
+  #15 send_envelope                        src/modes/session.c:76
+  #16 sliver_session_run                   src/modes/session.c:324
+  ```
+- 根因：`sliver_channel_wg_dial` 里 `sliver_wg_tcp_connect(&dev, …)` 把 **栈上局部** `dev` 的地址存进
+  `tcp->dev`，随后把设备拷进堆上的 transport 状态 (`st->dev = dev`) 并返回；`tcp->dev` 仍指向已失效的栈帧。
+  首条 Envelope（Register）写入时 → `sliver_wg_device_send` 用了垃圾 `sock=0xc4` → SIGSEGV。
+- 修复：`sliver_wg_tcp_set_device()`（`wg_tcp.h/.c`），dial 中 `st->dev = dev; st->tcp = tcp;` 后调用
+  `sliver_wg_tcp_set_device(tcp, &st->dev)`，让连接指向与 channel 同寿命的堆副本。
+- WSL 验证（修复后）：`session: registered as INTENSE_SITUATION (linux/amd64, pid 2628)`、
+  `session: heartbeat every 120000 ms`；server 日志 `Accepted incoming connection: 100.64.0.22:20660`、
+  `Session c5871cad-… is from a new host`。
+- 回归：WSL 门禁 ctest 21/21 通过；MinGW 构建 OK；`wg_noise` 通过；`test_wg_bootstrap` 对真实 server 全流程通过。
+- 下一步（用户验收）：用 `b22a831` 重新 `generate-cpp --wg 192.168.109.1:51820 …`（Windows 与 Linux），
+  VM/Kali 运行 → `sessions` 期望 `Transport=wg` → `use` → `ping`/`whoami`。

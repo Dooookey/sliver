@@ -1502,3 +1502,16 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | 顺带修复 | `wg_tcp` 的 read/write 在等待时长时间持有状态锁（读等待 30 s 不释放），会饿死 yamux 的读/写线程；改为 20–50 ms 分片轮询，片间释放锁并 sleep 5–10 ms |
 | 验证 | WSL ctest 23 项 22 通过（旧 `config_self_check`）；MinGW 构建 OK；harness 对真实 server 全流程通过 |
 | 下一步 | `generate-cpp --wg 192.168.109.1:51820 …`（submodule `0cc36ec`）VM 上线，`sessions` 期望 `Transport=wg`，`ping` → Pong |
+
+---
+
+## 113. wg:// 植入体首条 Envelope 写入即崩溃：tcp->dev 悬垂栈指针（2026-12-25，子模块 `b22a831`）
+
+| 项 | 内容 |
+|---|---|
+| 现象 | Windows `COHERENT_EGG`、Linux `TALL_ACCOUNT`（0cc36ec）在 `session: handshake ok (WireGuard / Noise_IK/ChaCha20-Poly1305)` 之后立刻崩溃/segfault；server 打 `yamux: keepalive failed: i/o deadline reached` |
+| 复现 | WSL 同配置 Debug 构建（`-DIMPLANT_STRIP=OFF`）跑 `INTENSE_SITUATION` 配置，gdb：`sliver_socket_send(s=0xc4)` ← `sliver_wg_device_send` ← `tcp_send_seg` ← `tcp_flush` ← `sliver_wg_tcp_write` ← `wg_tr_write` ← `sliver_frame_write` ← `mtls_send` ← `send_envelope` ← `sliver_session_run` |
+| 根因 | `sliver_channel_wg_dial` 用栈上 `dev` 调 `sliver_wg_tcp_connect(&dev,…)`，`tcp->dev` 保存了 `&dev`；函数返回后该栈帧失效（堆上另有 `st->dev` 副本）→ 首条 Envelope 写入时 `sliver_wg_device_send` 拿到垃圾 sock |
+| 修复 | 新增 `sliver_wg_tcp_set_device()`；dial 中 `st->dev = dev; st->tcp = tcp;` 后 `sliver_wg_tcp_set_device(tcp, &st->dev)` |
+| 验证 | 修复后 WSL 运行：`session: registered as INTENSE_SITUATION (linux/amd64, pid 2628)`、`heartbeat every 120000 ms`；server：`Accepted incoming connection: 100.64.0.22:20660`、`Session c5871cad-… is from a new host`。WSL ctest 21/21，MinGW 构建 OK，`wg_noise`/`test_wg_bootstrap` 通过 |
+| 待验收 | 用 `b22a831` 重生成 Windows/Linux 植入体，`sessions` 看 `Transport=wg`，`ping`/`whoami` |
