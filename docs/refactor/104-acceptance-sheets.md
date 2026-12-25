@@ -4475,3 +4475,66 @@ tick 里 `stop && !rst_sent` 即发 RST（不再要求 `!dead`），失败时会
 **结论**：B 区 8 项以协议级验收认领（markers 由 `inject-config-selftest.ps1` 的 marker 列表断言）。
 可选真机复核 3 条（`execute -b` → `execute-children`；`execute -P …` → 输出/Pid；`reconfig` 仅 beacon 可用）——
 若需要逐条真机证据，可按「真机控制台入口」执行后在本文补实测输出；在此之前 B 区标记为 **已认领（协议级 PASS）**，不再悬空。
+
+## 66. W1 文档收口验收单（2026-12-25）
+
+> 范围：W1 = P-G1（B 区 8 项验收认领）+ P-G2（`64-known-debts.md` 编码修复与复核）+ 文档刷新。
+> 交付仅文档，**无代码改动**；WSL 门禁复跑 21/21。
+
+### 66.1 交付物
+
+| 交付物 | 位置 | 对应 |
+|---|---|---|
+| B 区 8 项认领表（RPC / C 侧行为 / marker / 真机入口 / 结论） | `104 §65` | P-G1 |
+| `64-known-debts.md` 重写为 UTF-8 并逐条复核，开放项映射到 `119` ID | `docs/refactor/64-known-debts.md` | P-G2 |
+| B 区说明互链 + `更新（2026-12-26）` | `114` | 状态表一致 |
+| `119` 新增「进度」（W1/P-G1、P-G2 已完成） | `docs/refactor/119-pending-backlog-and-schedule.md §4` | 排期回写 |
+| 提交 | `0542a7db`（`docs: W1 - claim the 8 B-region items at protocol level ...`） | — |
+
+### 66.2 验收步骤（复制即用）
+
+1. 提交范围（仓库根）：
+   ```powershell
+   git show --stat 0542a7db
+   ```
+   期望：仅 4 个 docs 文件（`104`、`114`、`64`、`119`），无代码文件。
+
+2. `104 §65` 的 8 行认领表齐全：
+   ```powershell
+   Select-String -Path docsefactorD-acceptance-sheets.md -Pattern '^\| (EXECUTE-CHILDREN|EXECUTE-WINDOWS|CONCURRENCY|RECONFIGURE|TASK|REGEXT-OS|REGEXT-INIT|EXT-REJECT) ' | Measure-Object | ForEach-Object Count
+   ```
+   期望：`8`；表内每行带 marker 原文与结论（`PASS（协议级）`）。
+
+3. `64-known-debts.md` 编码已修（无乱码）：
+   ```powershell
+   Get-Content -Encoding UTF8 docsefactor4-known-debts.md -TotalCount 8
+   Select-String -Path docsefactor4-known-debts.md -Pattern '119 P-' | Measure-Object | ForEach-Object Count
+   ```
+   期望：前 8 行中文正常可读（无 `鏃/鎸/…`）；`119 P-` 映射 ≥ 6 条。
+
+4. `114` / `119` 回写：
+   ```powershell
+   Select-String -Path docsefactorL-command-acceptance-status.md -Pattern '104 §65','2026-12-26'
+   Select-String -Path docsefactor	9-pending-backlog-and-schedule.md -Pattern '^## 4\. 进度'
+   ```
+   期望：114 有「B 区 8 项已按协议级验收认领 → 104 §65」与「更新（2026-12-26）」；119 有「4. 进度」。
+
+5. 门禁复跑（无代码改动，仅只读验证）：
+   ```powershell
+   wsl -d Ubuntu -- /bin/bash /mnt/d/GOPATH/src/C2/sliver/implant-cpp/build/tmp/run_wsl_test.sh
+   ```
+   期望：`build_exit=0`、`100% tests passed, 0 tests failed out of 21`。
+
+6. **可选**（若要把 B 区 3 项补成真机证据，不阻塞 W1 通过；在 wg 或 mtls 会话均可）：
+   - Windows 会话：`execute -b ping -n 20 127.0.0.1` → `execute-children`（列表含该 pid）→ `terminate <pid>`；
+   - Windows 会话：`execute -P <ppid> -- cmd /c echo w1-execw` → 输出 `w1-execw`、Status 0、带 Pid；
+   - `reconfig` 仅限 beacon，session 上无入口 → `RECONFIGURE` 保持“协议级”说明。
+
+### 66.3 通过判据
+
+- 步骤 1–5 全部符合期望（提交范围仅 docs、8 行齐全、64 无乱码且映射 ≥6、114/119 回写、门禁 21/21）。
+- 步骤 6 可选，未执行不影响 W1 通过（B 区已按协议级认领）。
+
+### 66.4 状态
+
+**待用户验收**（提交 `0542a7db`，文档通道）。
