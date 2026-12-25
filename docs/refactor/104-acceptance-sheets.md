@@ -4134,3 +4134,33 @@ server 日志 `11:15:25 Accepted incoming connection: 100.64.0.35:40769` + `Sess
 **复测（用户）**：`generate-cpp … --wg 192.168.109.1:51820`（source 应为 `35cab28`），上线后挂后台
 **空闲 ≥4–5 分钟（期间不要 kill 测试会话）**：`sessions` 持续 `[ALIVE]`、无 `Lost session`/`keepalive failed`、
 Remote Address 不变；之后 `ping` 仍 Pong。Debug 构建日志可见约 100 s 时 `wg: rekey initiation sent` 与 `wg: rekey complete`。
+
+### 62.11 rekey 后仍掉线（三）：缺握手确认 keepalive（2026-12-25，子模块 `b6d229d`）
+
+现象（`35cab28` 之后）：Windows `TOUGH_AIRBAG` 11:32:46 上线 → 约 100 s 后 rekey #1 正常（session 越过 180 s）→
+11:36:14 Linux `STEADY_SLIDE` 连接 → **11:36:32** Windows Lost（`yamux accept error: keepalive timeout`）。
+表面像"第二个 implant 连接引发冲突"，实际时间点对齐的是 Windows 的**第二次 rekey**（≈11:36:06，rekey #1 完成后 100 s）。
+
+根因：**WireGuard 握手确认 keepalive 缺失**。wireguard-go 在 `ConsumeMessageResponse` 之后调用 `peer.SendKeepalive()`
+（空 transport 包），让 responder 把刚推导的 `next` 密钥对提升为 `current` 用于发送。C 端没发：
+- 首次连接没事，因为随后立刻发 TCP SYN（新密钥）碰巧完成了确认；
+- 空闲状态下 rekey 完成后没有新密钥的 transport 包 → server 继续用**旧密钥对**发 yamux ping →
+  我们已把主 recv key 换成新密钥，旧包只在 15 s 的 `prev` 宽限内能解 → 宽限期后 ping 被丢弃 →
+  10 s 后 `keepalive failed`（ping 周期 30 s，所以表现成随机延迟掉线）。
+- 11:36:14 的 Linux 连接只是时间接近，WG 层各 peer 独立（server 每次 key-exchange 只对新增 peer 做 UAPI 设置），非冲突。
+
+修复（`b6d229d`）：消费 handshake response 后立即发一个空 transport 包（`sliver_wg_device_send(d, NULL, 0)`）：
+`sliver_wg_device_handshake` 成功分支、poll 的初始握手分支、`wg_rekey_consume` 装新密钥后。对应 wireguard-go 的 `SendKeepalive()`。
+
+验证（WSL，debug 日志 ON，`WGIDLE_TEST`）：
+```text
+[debug] wg: rekey initiation sent (sender index 1099820045)
+[debug] wg: rekey complete
+... exit=124（160 s timeout kill，期间无 connection closed / 无重连）
+```
+并发验证：同一 server 上同时跑两个 wg 实例空闲 **250 s / 230 s**，两者都到 timeout 才退出（exit=124），
+无断开/无重连/无 kill-session → **第二个 wg 植入体上线不会影响第一个**。
+回归：WSL ctest 21/21，MinGW 构建 OK，`test_wg_bootstrap` 通过。
+
+**复测**：用 `b6d229d` 重生成 Windows/Linux 植入体，空闲 ≥5 分钟（≥ 2 次 rekey）不掉线，`sessions` 持续 ALIVE，`ping` 仍 Pong；
+debug 构建可见每次 rekey 的 `wg: rekey initiation sent` / `wg: rekey complete`。
