@@ -4164,3 +4164,77 @@ Remote Address 不变；之后 `ping` 仍 Pong。Debug 构建日志可见约 100
 
 **复测**：用 `b6d229d` 重生成 Windows/Linux 植入体，空闲 ≥5 分钟（≥ 2 次 rekey）不掉线，`sessions` 持续 ALIVE，`ping` 仍 Pong；
 debug 构建可见每次 rekey 的 `wg: rekey initiation sent` / `wg: rekey complete`。
+
+## 63. 阶段 D-1：`wg-portfwd add / rm / list` 验收单（2026-12-25，子模块 `0211c80`）
+
+### 63.1 实现摘要
+
+- 隧道共享：`sliver_wg_tcp` 新增可选 "spare" 钩子——不属于 C2 流的 IPv4/TCP 包由 pump 分发给新模块
+  `wg_fwd`（同线程同锁，可直接 `sliver_wg_device_send`）；`channel_wg.c` 在 dial 时创建 forwarder 上下文、
+  关闭时销毁；`sliver_wgfwd_current()` 供 RPC 使用。
+- `wg_fwd.c`：监听 `<session tunnel IP>:<bind port>` → `host:port`；最小被动打开 TCP（SYN→SYN-ACK→ACK、
+  按序数据、累计 ACK、go-back-N 重传、FIN/RST、64 KiB 接收窗口）；每条已建立连接一个中继线程
+  （`sliver_tcp_connect` 连目标），经 per-conn rx/tx 缓冲与 pump 交换数据；首个 forwarder ID=0 递增
+  （与 Go 的 `tcpForwarderID` 一致）；remove 会停止该 listener 的连接并发 RST；list 返回
+  `ID / LocalAddr / RemoteAddr`。
+- 消息：`MsgWGStartPortFwdReq=74`、`MsgWGStopPortFwdReq=75`、`MsgWGListForwardersReq=78`；protobuf 编解码
+  `WGPortForwardStartReq{LocalPort=1,RemoteAddress=2,…}`、`WGPortForwardStopReq{ID=1}`、
+  `WGPortForward{Forwarder=1,Response=9}`、`WGTCPForwarders{Forwarders=1 repeated,Response=9}`、
+  `WGTCPForwarder{ID=1,LocalAddr=2,RemoteAddr=3}`；错误文案对齐 Go：`no forwarder found for id %d`。
+- 门禁：WSL ctest 21/21；MinGW 构建 OK。
+
+### 63.2 前置：operator 加入 WireGuard 网络（只需一次）
+
+控制台（无会话）：
+```text
+wg-config --save wg-op.conf
+```
+生成 `wg-op.conf`（`[Interface] Address=<operator IP>/16`, `PrivateKey=…`；`[Peer] PublicKey=<server pub>`,
+`AllowedIPs=100.64.0.0/16`, `Endpoint=<configure yourself>`）。把 `Endpoint` 改成 server 的 WG 监听地址
+（例：`Endpoint = 192.168.109.1:51820`），用 WireGuard 客户端加载（Kali：`wg-quick up ./wg-op.conf`，
+`wg show` 能看到 handshake；Windows 用 WireGuard 客户端导入）。operator 的 peer 会经
+`WireGuardNewPeer` 事件自动加入 server 的 WG 设备。
+
+### 63.3 验收步骤（Windows 或 Linux wg 会话均可）
+
+1. 在**目标机**（implant 所在主机）准备一个 TCP 服务作为转发目标，例如 Windows VM /
+   Kali 上：`python3 -m http.server 8080`（任意内容）。
+2. 会话内添加转发：
+   ```text
+   wg-portfwd add --bind 4444 --remote 127.0.0.1:8080
+   ```
+   期望控制台：`Port forwarding <implantTunIP>:4444 -> 127.0.0.1:8080`
+   （`<implantTunIP>` 即 `info` 的 Remote Address 前半，如 `100.64.0.59`）。
+3. 列表：
+   ```text
+   wg-portfwd
+   ```
+   期望表格出现一行：ID `0`、LocalAddr `<implantTunIP>:4444`、RemoteAddr `127.0.0.1:8080`。
+4. 在 **operator 机**（WG 客户端已连通，能 ping 通 `<implantTunIP>`）：
+   ```bash
+   curl http://<implantTunIP>:4444/
+   ```
+   期望返回目标机 8080 的 HTTP 内容（目录列表首页）。可再 `curl -I`、多个并发/重复请求。
+5. 删除：
+   ```text
+   wg-portfwd rm 0
+   ```
+   期望成功；`wg-portfwd` 列表为空；operator 再 `curl` 连接失败（不再转发）。
+6. 错误路径：
+   ```text
+   wg-portfwd rm 123
+   ```
+   期望 `Error: no forwarder found for id 123`。
+7. 回归：`use <session>` → `ping` 仍 Pong；`sessions` 仍 `[ALIVE]`、Transport=wg；静置 ≥5 分钟不断线。
+
+### 63.4 失败时收集
+
+- debug 构建（`generate-cpp --debug`）植入体日志里：
+  `wg-portfwd: listener <id> on port <p> -> <remote>`（add）、
+  `wg-portfwd: SYN on <port> from <peer ip>:<port>`、`wg-portfwd: relay up -> host:port`（accept 且连上目标）、
+  `wg-portfwd: target connect failed (...)`（目标不可达）、`wg-portfwd: listener <id> removed`。
+- operator 侧 `wg show`（handshake / transfer）、`ping <implantTunIP>` 是否通、`curl -v` 输出。
+
+### 63.5 状态
+
+**待用户验收**（子模块 `0211c80`）。通过后进入 D-2（`wg-socks start/stop/list`）。
