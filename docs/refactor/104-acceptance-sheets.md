@@ -4080,3 +4080,32 @@ Logon ID: kali
 结论：**WireGuard `wg://` 传输（阶段 A/B/C）双平台真机验收 PASS**——静态密钥隧道 → key-exchange → 会话密钥隧道 →
 `MUX/1` + yamux + 签名字帧 → 会话上线（`Transport=wg`）+ `info` / `ping` / `whoami` 全部通过。
 下一阶段：**D（`wg-portfwd add/rm/list`、`wg-socks start/stop/list`、`wg-config` 验证）**。
+
+### 62.9 空闲断连（yamux keepalive failed）根因与修复（2026-12-25，子模块 `feba58f`）
+
+现象：会话建立后挂后台空闲，约 30–60 秒 server 报 `yamux: keepalive failed: i/o deadline reached`、
+`Lost session …`，随后植入体按 `ReconnectInterval`（1m）重连。
+
+根因：C 端 yamux 约定读回调返回 **-2 = 暂无数据（超时重试）**、返回负值即视为致命错误（见 `wire/yamux.c`
+`io_fill_header`/`io_read_body`）。TLS 传输在 100 ms 收包超时后返回 -2；而 `sliver_wg_tcp_read` 空闲时
+阻塞 30 秒后返回 **-1** → yamux 标记 `failed` → 会话在最后一次通信后 ~30 秒被判死 → server keepalive 无应答 → Lost。
+（`-2` 语义此前只在 TLS/HTTP 路径被满足，wg 路径漏了。）
+
+修复（`feba58f`）：
+- `sliver_wg_tcp_read`：约 40 ms 分片轮询，100 ms 窗口内无数据返回 `-2`（错误仍 `-1`，对端关闭 `0`）；
+- `channel_wg.c` 的 `wg_read_key_exchange`：遇 `-2` 继续读直到 5 s 总超时；
+- `tests/unit/test_wg_bootstrap.c` 读回复同样对 `-2` 重试。
+
+WSL 验证（debug Linux 植入体，`INTENSE_SITUATION` 配置）：
+```text
+11:14:53 start
+[info ] session: handshake ok (WireGuard / Noise_IK/ChaCha20-Poly1305)
+[info ] session: registered as INTENSE_SITUATION (linux/amd64, pid 5058)
+[info ] session: heartbeat every 120000 ms
+11:16:28 timeout kill (exit=124)   ← 空闲 95 s 无断开/重连/崩溃
+```
+server 日志 `11:15:25 Accepted incoming connection: 100.64.0.35:40769` + `Session b8fc42e7-… is from a new host`，
+其后无 keepalive failed / Lost。回归：WSL ctest 21/21，MinGW 构建 OK，`test_wg_bootstrap` 仍通过。
+
+**复测（用户）**：用 `feba58f` 重新 `generate-cpp --wg 192.168.109.1:51820 …`（Windows/Linux），上线后
+**空闲 ≥ 3–5 分钟**观察 `sessions` 不再 Lost、不发生重连；随后 `ping` 仍 Pong。
