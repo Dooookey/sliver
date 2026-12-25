@@ -155,3 +155,4 @@
 - 分步落地顺序建议（每步单独提交 + 回归，遵循 `110`）：① 去 CRT + 最小 libc（先过 migrate/基线）→ ② 字符串加密 → ③ API 动态解析 + 最小导入 → ④ syscall/ntdll → ⑤ 混淆模板/编译 → ⑥ 变种/资源/图标 → ⑦ 反调试/反沙箱/睡眠。
 | Backlog / P-D1 | **PASS（2026-12-25 用户验收）** | memfs 真层级；WASM_EXT=ON ctest 23/23；双端真机 wasm/extensions + wasi-memfs 通过（`104 §69.7`） |
 | Backlog / P-D3 | 已关闭（2026-12-26 核对） | cppbuild 所有目标 `-DSLIVER_ENABLE_WASM_EXT=ON`；CMakeLists MSVC/POSIX 均编译；Linux wasm 已 PASS |
+| Backlog / P-F2 | 已完成（首轮，2026-12-26） | `121-command-param-coverage.md`：D1 `UploadReq.IsIOC`、D2 `ExecuteWindowsReq`(4–8 未读)、D3 `ServiceInfoReq.Hostname` 未解码；D4 Request/D5 预期；剩余：D2 对齐修复、D1/D3 低优先、空请求/内联 decode 命令人工复核 |

@@ -237,3 +237,9 @@
 
 - **P-D1 wasm memfs 层级目录双端 PASS**（`104 §69.7`）：Windows `BIZARRE_WHALE` / Linux `SHORT_GEOGRAPHY` 跑完 A（wasm ls / hello / cat / extensions install·rm·load / ping·whoami·ls）与 B（`wasi-memfs.wasm` → Executed successfully）；P-D3 已关闭。
 - Backlog 下一步：P-D2、P-F1、P-F2、P-E1、P-E3。
+
+## 更新（2026-12-26 P-F2）
+
+- P-F2 首轮盘点完成：`121-command-param-coverage.md`（proto 字段 vs C decode 的自动抽取 + 重点命令抽查）。
+- 登记差异：D1 `upload -i`（IOC）不生效；D2 `execute -T/-H`（Windows `ExecuteWindowsReq` 的 4–8 字段未读）不生效；D3 `services info <hostname>` 被忽略。D4 `Request`/D5 预期。
+- 待办（Backlog 余量）：D2 对齐修复（对照 Go）、D1/D3 低优先、空请求与 `dispatch.c` 内联 decode 命令人工复核。
