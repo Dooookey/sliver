@@ -397,7 +397,7 @@ func UploadInChunks(con *console.SliverClient, cmd *cobra.Command, localPath, re
 	offset := start
 	for offset < total {
 		if ctx.Err() != nil {
-			warnf("Interrupted at %d bytes\n", offset)
+			warnf("Interrupted at %d bytes; re-run with --resume to continue\n", offset)
 			return
 		}
 		n, rerr := in.ReadAt(buf, offset)
@@ -435,7 +435,7 @@ func UploadInChunks(con *console.SliverClient, cmd *cobra.Command, localPath, re
 		}
 		if uerr != nil {
 			if ctx.Err() != nil {
-				warnf("Interrupted at %d bytes\n", offset)
+				warnf("Interrupted at %d bytes; re-run with --resume to continue\n", offset)
 				return
 			}
 			failf("%s\n", uerr)
@@ -451,6 +451,10 @@ func UploadInChunks(con *console.SliverClient, cmd *cobra.Command, localPath, re
 			infof("Waiting for beacon task %s (next check-in)\n", up.Response.TaskID)
 			task, ok := waitBeaconTask(ctx, con, up.Response.TaskID, 10*time.Minute)
 			if !ok {
+				if ctx.Err() != nil {
+					warnf("Interrupted at %d bytes; re-run with --resume to continue\n", offset)
+					return
+				}
 				warnf("Task %s did not complete in time; stopping at %d bytes\n",
 					up.Response.TaskID, offset)
 				return
@@ -499,6 +503,10 @@ func UploadCmd(cmd *cobra.Command, con *console.SliverClient, args []string) {
 	localPath := args[0]
 	if len(args) > 1 {
 		remotePath = args[1]
+	}
+	if dry, _ := cmd.Flags().GetBool("dry-run"); dry {
+		dryRunUpload(con, cmd, localPath, remotePath)
+		return
 	}
 
 	// Chunked path: a big local file does not fit in one UploadReq. The implant appends when the
@@ -662,7 +670,12 @@ func UploadCmd(cmd *cobra.Command, con *console.SliverClient, args []string) {
 		unsuccessfulFiles,
 		src,
 		dst), ctrl)
-	upload, err := con.Rpc.Upload(context.Background(), &sliverpb.UploadReq{
+	// Single-shot / directory uploads used context.Background(): Ctrl+C could not cancel
+	// the in-flight RPC (the chunked path already binds a signal context). Bind one here too
+	// so interrupting an upload answers immediately, like download.
+	sigCtx, sigStop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer sigStop()
+	upload, err := con.Rpc.Upload(sigCtx, &sliverpb.UploadReq{
 		Request:     con.ActiveTarget.Request(cmd),
 		Path:        dst,
 		Data:        uploadGzip,
@@ -675,6 +688,10 @@ func UploadCmd(cmd *cobra.Command, con *console.SliverClient, args []string) {
 	ctrl <- true
 	<-ctrl
 	if err != nil {
+		if sigCtx.Err() != nil {
+			con.PrintWarnf("Interrupted\n")
+			return
+		}
 		con.PrintErrorf("%s\n", err)
 		return
 	}

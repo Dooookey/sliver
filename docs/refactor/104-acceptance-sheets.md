@@ -4501,21 +4501,26 @@ tick 里 `stop && !rst_sent` 即发 RST（不再要求 `!dead`），失败时会
 
 2. `104 §65` 的 8 行认领表齐全：
    ```powershell
-   Select-String -Path docsefactorD-acceptance-sheets.md -Pattern '^\| (EXECUTE-CHILDREN|EXECUTE-WINDOWS|CONCURRENCY|RECONFIGURE|TASK|REGEXT-OS|REGEXT-INIT|EXT-REJECT) ' | Measure-Object | ForEach-Object Count
+   Select-String -Path docs
+efactorD-acceptance-sheets.md -Pattern '^\| (EXECUTE-CHILDREN|EXECUTE-WINDOWS|CONCURRENCY|RECONFIGURE|TASK|REGEXT-OS|REGEXT-INIT|EXT-REJECT) ' | Measure-Object | ForEach-Object Count
    ```
    期望：`8`；表内每行带 marker 原文与结论（`PASS（协议级）`）。
 
 3. `64-known-debts.md` 编码已修（无乱码）：
    ```powershell
-   Get-Content -Encoding UTF8 docsefactor4-known-debts.md -TotalCount 8
-   Select-String -Path docsefactor4-known-debts.md -Pattern '119 P-' | Measure-Object | ForEach-Object Count
+   Get-Content -Encoding UTF8 docs
+efactor4-known-debts.md -TotalCount 8
+   Select-String -Path docs
+efactor4-known-debts.md -Pattern '119 P-' | Measure-Object | ForEach-Object Count
    ```
    期望：前 8 行中文正常可读（无 `鏃/鎸/…`）；`119 P-` 映射 ≥ 6 条。
 
 4. `114` / `119` 回写：
    ```powershell
-   Select-String -Path docsefactorL-command-acceptance-status.md -Pattern '104 §65','2026-12-26'
-   Select-String -Path docsefactor	9-pending-backlog-and-schedule.md -Pattern '^## 4\. 进度'
+   Select-String -Path docs
+efactorL-command-acceptance-status.md -Pattern '104 §65','2026-12-26'
+   Select-String -Path docs
+efactor	9-pending-backlog-and-schedule.md -Pattern '^## 4\. 进度'
    ```
    期望：114 有「B 区 8 项已按协议级验收认领 → 104 §65」与「更新（2026-12-26）」；119 有「4. 进度」。
 
@@ -4538,3 +4543,56 @@ tick 里 `stop && !rst_sent` 即发 RST（不再要求 `!dead`），失败时会
 ### 66.4 状态
 
 **待用户验收**（提交 `0542a7db`，文档通道）。
+
+## 67. W2：客户端 P3 小项 + `-Beacon` 夹具对齐 验收单（2026-12-25）
+
+### 67.1 改动摘要
+
+| 项 | 改动 | 文件（层） |
+|---|---|---|
+| P-B1 上传 Ctrl+C | 单发/目录上传的 RPC 由 `context.Background()` 改为 `signal.NotifyContext(..., os.Interrupt)` 绑定（原先该路径 Ctrl+C 无法中断）；chunk 路径沿用既有 ctx；中断文案统一为 `Interrupted at <n> bytes; re-run with --resume to continue`；beacon 等待任务被 Ctrl+C 打断时也报 Interrupted（不再误报 "did not complete in time"） | `client/command/filesystem/upload.go` |
+| P-B2 `--dry-run` | `upload` / `download` 新增 `--dry-run`：只打印分片计划（大小/切片数/末片/chunk 规则/目标类型/传输/resume 起点），**不发任何 RPC** | `client/command/filesystem/dryrun.go`（新）、`commands.go`、`upload.go`、`download.go` |
+| P-B3 beacon 速度显示 | `transfers` 的 SPEED 改为滚动窗口（最近 ~30 s、≥2 样本）；beacon 慢速片不再恒 `0.0 MiB/s`；完成后显示总体平均 | `client/console/transfers.go`、`client/command/filesystem/transfers.go` |
+| P-B4 `-Beacon` 夹具对齐 | `handleBeacon` 按真实服务端：一个 yamux 会话承载多次 check-in；回复由服务端 `sess.Open()` **新 stream** 写回（不是请求流）；不再一次消息后关连接 | `implant-cpp/tests/mtls-testserver/main.go`（子模块） |
+| 顺带 | 重编 `sliver-server-wgfwd.exe`（含新客户端命令） | — |
+
+### 67.2 本机门禁
+
+- `gofmt -l`（改动文件）= 空；`go vet ./client/...` = 0；`go build -o slv-cli.exe ./client` = 0；`go build ./server` = 0。
+- `go build -o build/mtls-testserver.exe .`（`tests/mtls-testserver`）= 0。
+- WSL 门禁 `run_wsl_test.sh`：`100% tests passed, 0 tests failed out of 21`。
+- 本机 harness：`tests\scripts\inject-config-selftest.ps1 -Beacon` → `injected-config beacon selftest passed (register + checkin + result)`；
+  服务端日志：`BEACON REGISTER ok` → `BEACON CHECKIN ok: tasks=0` → `BEACON TASKS sent: ls(type=5,id=7) portfwd(type=80,id=8)` → `BEACON CHECKIN ok: tasks=2`。
+
+### 67.3 用户验收步骤（真机；本次只改客户端，植入体无需重生成）
+
+前置：用新 `sliver-server-wgfwd.exe`（已含新命令）开控制台；会话/信标已上线。
+
+1. **P-B2 `--dry-run`（无 RPC）**，session 内执行：
+   ```text
+   upload --dry-run <本地大文件>
+   upload --dry-run <本地大文件> -c 1048576
+   upload --dry-run <本地大文件> -c 0
+   download --dry-run <远端路径>
+   ```
+   期望：只打印 `[dry-run] …`（`no RPC sent`、`chunk:` 与切片数/末片、或 `plan: single request`、`target/transport`、resume 起点），立即返回；目标端不上传、不下载、无进度行；`-c 0` 显示 `single request`。
+2. **P-B1 上传 Ctrl+C**：
+   ```text
+   upload <本地约 300 MiB 文件> <远端文件>     # 默认 32 MiB 片，前台
+   ```
+   片间或片内按 Ctrl+C：尽快出现 `Interrupted at <n> bytes; re-run with --resume to continue` 并回到提示符（不是等服务端返回）；随后
+   ```text
+   upload --resume <同一文件> <远端文件>
+   ```
+   能从断点续传直至完成。
+   单发/目录路径（小文件或目录）：Ctrl+C → 立即 `Interrupted` 返回。
+3. **P-B3 beacon 速度**：在 beacon 会话用 `download -B <远端文件> <本地>`（或 `upload -B`）→ 每片完成后再 `transfers`：SPEED 显示非零滚动速率（如 `0.1 MiB/s`），不再恒 `0.0 MiB/s`；结束后显示总平均速度。
+4. **P-B4**：本机 harness 已 PASS（67.2）；可再跑一次
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File tests\scripts\inject-config-selftest.ps1 -Beacon
+   ```
+   期望末尾 `injected-config beacon selftest passed`。
+
+### 67.4 状态
+
+**待用户验收**（真机项 1–3；P-B4 本机 harness 已通过）。

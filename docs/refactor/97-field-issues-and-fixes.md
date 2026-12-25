@@ -1536,3 +1536,16 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | #122 | 阶段 D-1 wg-portfwd 双端验收 PASS（`104 §63.10`） | Windows `100.64.0.72` / Linux `100.64.0.74`：`curl` HTTP 200 |
 | #123 | 阶段 D-2 wg-socks 实现（`104 §64`） | SOCKS5 服务端 + 消息 76/77/79 + dispatch；`49a7829` |
 | #124 | 阶段 D-2 wg-socks 双端验收 PASS + WG 全阶段收口（`104 §64.6`） | Windows `100.64.0.76` / Linux `100.64.0.78`：`curl --socks5` → `SOCKS5 request granted` + 200 |
+
+---
+
+## 125. W2 客户端 P3 小项 + `-Beacon` 夹具对齐（2026-12-25）
+
+| 项 | 内容 |
+|---|---|
+| P-B1 | `upload.go`：单发/目录上传 RPC 由 `context.Background()` → `signal.NotifyContext`（原来该路径 Ctrl+C 不可中断）；chunk 路径中断文案、beacon 等待被 Ctrl+C 打断报 Interrupted；`upload.go` |
+| P-B2 | `upload`/`download --dry-run`：只打印分片计划（chunk 规则、切片数/末片、single/chunked、resume 起点、target/transport），不发 RPC；`dryrun.go`（新）、`commands.go` |
+| P-B3 | `transfers` SPEED 改滚动窗口（30 s、≥2 样本）；完成时回总体平均；`client/console/transfers.go`、`client/command/filesystem/transfers.go` |
+| P-B4 | `-Beacon` 夹具：同一 yamux 会话多次 check-in；回复改为服务端 `sess.Open()` 新 stream 写回（与真实服务端 `SendEnvelope`→`session.Open()` 对齐）；修复验证参数；子模块 `tests/mtls-testserver/main.go` |
+| 门禁 | gofmt 无改动；`go vet ./client/...` 0；client/server build 0；mtls-testserver build 0；WSL ctest 21/21；本机 `inject-config-selftest.ps1 -Beacon` PASS |
+| 待验收 | 用户真机：dry-run、上传 Ctrl+C、beacon speed（`104 §67`） |

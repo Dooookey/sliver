@@ -194,3 +194,9 @@
 ## 更新（2026-12-26）
 
 - W1 文档收口：B 区 8 项以协议级验收认领（`104 §65`）；`64-known-debts.md` 乱码已重写为 UTF-8 并复核现状（指向 `119`）。无代码改动。
+
+## 更新（2026-12-26 W2）
+
+- W2 实现完成（客户端 + 夹具；C 植入体未改）：`upload`/`download --dry-run`（分片计划不发包）、上传 Ctrl+C 即时中断（单发/目录路径 + beacon 等待）、`transfers` 滚动速度（beacon 不再 0.0）、`-Beacon` 夹具对齐（本机 harness PASS）。
+- 门禁：WSL ctest 21/21；`go vet ./client/...` 0；client / server / mtls-testserver 构建 0。
+- 验收单 `104 §67`（待用户真机）；`97 #125`、`119 §4` 已回写。

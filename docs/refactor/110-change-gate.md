@@ -22,7 +22,7 @@
 | REL-1 | 全部 | Win | Release 形态：无窗口、无输出、子进程不弹窗 | 真机 Release |
 | AUTO-1 | session + mtls | 本机 | `ctest 16/16` + session harness 全绿（`P2 DOWNLOAD/UPLOAD/SHELL*`、`MAKE-TOKEN`、`TERMINATE`） | 自动化 |
 
-**不在基线内**：`session+dns`（环境阻断，`97 #141`）、beacon+http 片 >1 MiB（`97 #144`）、`--debug-file`（未接线）、harness `-Beacon` 红灯（夹具待对齐）。
+**不在基线内**：`session+dns`（环境阻断，`97 #141`）、beacon+http 片 >1 MiB（`97 #144`）、`--debug-file` 已接线并验收；harness `-Beacon` 夹具已对齐（`104 §67`，2026-12-25）。
 
 ## 2. 变更门禁（四步，缺一不可）
 
@@ -43,7 +43,7 @@
 | 3 | `tests\scripts\inject-config-selftest.ps1`（session） | `selftest passed`（含 `P2 DOWNLOAD / UPLOAD / SHELL* / MAKE-TOKEN / TERMINATE`） | session+mtls 主链路 |
 | 4 | 改客户端时：`go build -o slv-cli.exe .\client` + `go vet ./client/...` | 通过 | 客户端 |
 
-> `-Beacon` 夹具当前红灯（夹具与真实服务端流程不一致），**不计入门禁**；修好后纳入。
+> `-Beacon` 夹具已对齐（2026-12-25，`104 §67`）：同一 yamux 会话多次 check-in、回复开新 stream；本机 harness PASS，**纳入门禁**（`inject-config-selftest.ps1 -Beacon`）。
 
 ### G2 真机重测（只测受影响的基线 ID）
 
@@ -74,7 +74,7 @@
 |---|---|
 | harness 扩展到 session 的分片下载/上传（含 `MaxBytes`、`Start/Stop`、`--resume` 语义） | 把 `#145` 这类回归挡在提交前 |
 | harness 增加"响应大小分档"（1 B / 32 KiB / 1 MiB / 8 MiB） | 提前暴露传输层上限问题（`#133/#135/#144` 都是此类） |
-| 修好 `-Beacon` 夹具（按真实服务端：同一连接多次 check-in、回复随请求返回） | beacon 改动可自动化 |
+| ~~修好 `-Beacon` 夹具（按真实服务端：同一连接多次 check-in、回复开新 stream 返回）~~ ✅ 2026-12-25 | beacon 改动可自动化 |
 | 客户端加 `--dry-run`（只校验参数/分片计划，不发包） | 客户端参数与语义可自测 |
 
 ## 5. 本轮据此执行的示例（即将做的 P0）

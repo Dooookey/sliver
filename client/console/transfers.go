@@ -19,13 +19,23 @@ type TransferInfo struct {
 	Err    string
 	Start  time.Time
 	End    time.Time
+	// Speed is the transfer rate in bytes/second: a rolling-window rate while running (a
+	// beacon reports one slice per check-in, seconds apart, so the total-elapsed average
+	// reads 0.0 MiB/s) and the overall average once the transfer has finished.
+	Speed float64
+}
+
+type transferSample struct {
+	at   time.Time
+	done int64
 }
 
 // Transfer is the live handle a background goroutine updates; fields are guarded by transferMu.
 type Transfer struct {
 	Info TransferInfo
 
-	cancel context.CancelFunc
+	samples []transferSample
+	cancel  context.CancelFunc
 }
 
 var (
@@ -67,13 +77,32 @@ func (t *Transfer) SetTotal(total int64) {
 	transferMu.Unlock()
 }
 
-// Progress updates the completed byte count.
+// Progress updates the completed byte count and the rolling-window speed. A beacon
+// reports progress once per slice (several seconds apart), so the average since Start can
+// look like 0.0 MiB/s; the rate over the last ~30 s shows the current pace instead.
 func (t *Transfer) Progress(done int64) {
 	if t == nil {
 		return
 	}
+	now := time.Now()
 	transferMu.Lock()
 	t.Info.Done = done
+	t.samples = append(t.samples, transferSample{at: now, done: done})
+	const window = 30 * time.Second
+	cut := 0
+	for cut+1 < len(t.samples) && now.Sub(t.samples[cut].at) > window {
+		cut++
+	}
+	if cut > 0 {
+		t.samples = append(t.samples[:0], t.samples[cut:]...)
+	}
+	if len(t.samples) >= 2 {
+		first := t.samples[0]
+		last := t.samples[len(t.samples)-1]
+		if dt := last.at.Sub(first.at).Seconds(); dt > 0 {
+			t.Info.Speed = float64(last.done-first.done) / dt
+		}
+	}
 	transferMu.Unlock()
 }
 
@@ -93,6 +122,9 @@ func (t *Transfer) Finish(err error) {
 		t.Info.Err = err.Error()
 	} else {
 		t.Info.State = "completed"
+	}
+	if d := t.Info.End.Sub(t.Info.Start).Seconds(); d > 0 {
+		t.Info.Speed = float64(t.Info.Done) / d
 	}
 }
 

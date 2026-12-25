@@ -52,6 +52,10 @@ func DownloadCmd(cmd *cobra.Command, con *console.SliverClient, args []string) {
 	recurse, _ := cmd.Flags().GetBool("recurse")
 	chunkSize, _ := cmd.Flags().GetInt64("chunk-size")
 	resume, _ := cmd.Flags().GetBool("resume")
+	if dry, _ := cmd.Flags().GetBool("dry-run"); dry {
+		dryRunDownload(con, cmd, remotePath, args)
+		return
+	}
 
 	// Large files: loop the RPC in chunks instead of asking for one gigantic response. A single
 	// response cannot exceed the implant's per-response limit, and the console has no Start/Stop

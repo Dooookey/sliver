@@ -40,6 +40,9 @@ func formatTransferProgress(t console.TransferInfo) string {
 }
 
 func formatTransferSpeed(t console.TransferInfo) string {
+	if t.Speed > 0 {
+		return fmt.Sprintf("%.1f MiB/s", t.Speed/1024/1024)
+	}
 	end := t.End
 	if end.IsZero() {
 		end = time.Now()
