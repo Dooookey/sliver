@@ -205,3 +205,8 @@
 
 - W2 部分 PASS：**P-B1（上传 Ctrl+C + `--resume`）PASS**、**P-B3（beacon 速度）PASS**、**P-B4（`-Beacon` 夹具）PASS**（用户真机/harness）。
 - **P-B2 `--dry-run` 待复测**：用户当时运行的是 15:07 启动的旧 `sliver-server-wgfwd` 进程（新 exe 16:13 才写入）→ `unknown flag`。重启新 exe（`D:\GOPATH\src\C2\sliver\sliver-server-wgfwd.exe`）后按 `104 §67.3` 第 1 步复测即可。
+
+## 更新（2026-12-26 W2 收口）
+
+- **W2 全部 PASS**（`104 §67.6`）：P-B1 上传 Ctrl+C + `--resume`（用户验收）；P-B2 `--dry-run`（新 exe 重启后：upload 3 种 + download，计划输出且无 RPC）；P-B3 beacon 速度（用户判定）；P-B4 `-Beacon` 夹具（用户复跑 harness PASS）。
+- 下一步：**W3 WG 硬化**（P-C1 cookie/MAC2、P-C2 重放窗口、P-C3 `wg_tcp` 乱序/选项评估、P-C4 `wg-socks` 失败应答）。

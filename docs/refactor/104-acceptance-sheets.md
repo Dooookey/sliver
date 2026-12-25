@@ -4607,3 +4607,17 @@ efactor	9-pending-backlog-and-schedule.md -Pattern '^## 4\. 进度'
 | P-B2 `--dry-run` | **未通过（旧控制台进程，非代码缺陷）** | `upload --dry-run D` → `unknown flag: --dry-run`：正在运行的 `sliver-server-wgfwd` 进程启动于 15:07:31，早于 W2 新构建写入 `sliver-server-wgfwd.exe` 的 16:13:24（Go 构建可替换磁盘文件但运行中进程仍用旧镜像）。新 exe 已确认含 `--dry-run` 帮助串与实现串。**待用户重启新 exe 后复测**（见 67.3 第 1 步） |
 
 **结论：W2 部分 PASS** —— B1/B3/B4 通过；B2 待用 16:13 的 `sliver-server-wgfwd.exe` 重启控制台后复测（`upload --help` 应出现 `--dry-run`）。
+
+### 67.6 W2 双端/全项验收 PASS（2026-12-25 16:42）
+
+用户以 16:13 新构建的 `sliver-server-wgfwd.exe` 重启控制台后复测 P-B2（Windows Release session + mtls）：
+
+| 命令 | 实测 |
+|---|---|
+| `upload --dry-run big400.bin` | `[dry-run] upload: no RPC sent, no bytes transferred`；local 400.0 MiB；remote `big400.bin`；target `session, transport: mtls`；chunk `32.0 MiB (default)`；`plan: 13 slice(s) of up to 33554432 bytes, last slice 16.0 MiB` |
+| `upload --dry-run … -c 1048576` | chunk `1.0 MiB (explicit -c)`；`plan: 400 slice(s) …, last slice 1.0 MiB` |
+| `upload --dry-run … -c 0` | `plan: single request (400.0 MiB (419430400 bytes), -c 0)` |
+| `download --dry-run big400.bin` | `[dry-run] download: no RPC sent…`；chunk `190.0 MiB (default for mtls)`；`plan: chunked; slices = ceil(remote size / chunk); remote size is resolved by one Ls at run time (not sent here)` |
+
+**W2 结论：P-B1 / P-B2 / P-B3 / P-B4 全部 PASS。**
+（P-B1：上传 Ctrl+C 中断 + `--resume` 续传完成；P-B3：beacon 速度；P-B4：`-Beacon` 夹具 harness 复跑通过；P-B2：dry-run 计划输出如上，无 RPC/无传输。）

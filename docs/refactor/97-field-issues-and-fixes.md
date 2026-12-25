@@ -1552,3 +1552,5 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 
 **W2 验收状态（2026-12-25 16:35）**：P-B1 PASS（用户：Ctrl+C 中断 + `--resume` 续传完成）、P-B3 PASS（用户）、P-B4 PASS（用户复跑 harness）；
 P-B2 未通过是因为用户控制台进程为 15:07 启动的旧 `sliver-server-wgfwd`（早于 16:13 新构建）；新 exe 已含 `--dry-run` 串，待重启新 exe 后复测。
+
+**W2 收口（2026-12-25 16:42）**：P-B1/P-B3/P-B4 已 PASS；P-B2 用 16:13 新 `sliver-server-wgfwd.exe` 重启后复测通过（dry-run 输出计划、无 RPC：`32 MiB/default → 13 slices`、`-c 1 MiB → 400 slices`、`-c 0 → single request`、`download` chunk `190 MiB default for mtls`）。**W2 全部 PASS**（`104 §67.6`）。
