@@ -4255,3 +4255,63 @@ wg-config --save wg-op.conf
 
 （另：控制台 `wg show` 不是命令——`wg` 用于启动 wg listener；查看 listener 用 `jobs`，重启用
 `jobs -k <id>` + `wg -l 51820`。`wg` 默认端口 53 被占用时会报 `failed to set listen_port … udp4 :53`，属环境问题。）
+
+### 63.7 wg-op.conf 生成/加载 + D-1 重测验收单（2026-12-25）
+
+**A. 生成/修改 operator 配置**（server 控制台，无会话；listener `wg -l 51820` 保持运行）
+```text
+wg-config --save D:/GOPATH/src/C2/sliver/output/wg-op.conf
+```
+- 每次执行都会生成**新**的 operator 密钥对与隧道 IP（100.64.0.x/16），旧 conf 仍有效（server 端 peer 会累积）。
+- 用文本编辑器打开 wg-op.conf，只改 `[Peer]` 下的占位行：
+  `Endpoint = <configure yourself>` → `Endpoint = 192.168.109.1:51820`
+- 其它保持默认：`Address = <ClientIP>/16`、`ListenPort = 51902`、`AllowedIPs = 100.64.0.0/16`、
+  `PublicKey = <server pub（base64）>`、`PrivateKey = <operator priv（base64）>`。
+- 加载：
+  - Kali：`sudo wg-quick up ./wg-op.conf`（wireguard-tools；接口默认 wg0）
+  - Windows：WireGuard 客户端「从文件导入隧道」选 wg-op.conf → 激活
+- 在 **operator 机**确认（不是 sliver 控制台）：
+  - `wg show`（Kali/已装 wireguard-tools 的 Windows）→ `latest handshake: N seconds ago`、`transfer: …`
+  - `ping 100.64.0.68`（Windows 会话）/ `ping 100.64.0.69`（Linux 会话）应通
+
+**B. 目标机（implant 所在主机）起 HTTP 服务**
+```text
+python -m http.server 8080        # Windows
+python3 -m http.server 8080       # Kali
+```
+本机验证：`curl http://127.0.0.1:8080/` 返回 HTML 目录列表。
+
+**C. 会话内**
+```text
+use <SESSION_ID>
+wg-portfwd add --bind 4444 --remote 127.0.0.1:8080
+```
+期望：`[*] Port forwarding 100.64.0.x:4444 -> 127.0.0.1:8080`
+```text
+wg-portfwd
+```
+期望一行：ID `0`、LocalAddr `100.64.0.x:4444`、RemoteAddr `127.0.0.1:8080`。
+
+**D. operator 机 curl（隧道 IP，不是 LAN IP）**
+```text
+curl -v http://100.64.0.68:4444/     # Windows 会话
+curl -v http://100.64.0.69:4444/     # Linux 会话
+```
+期望 `HTTP/1.0 200 OK` + 8080 的目录列表 HTML；可重复 2–3 次/并发。
+
+**E. 删除与回归**
+```text
+wg-portfwd rm 0        → [*] Removed port forwarding rule 100.64.0.x:4444 -> 127.0.0.1:8080
+wg-portfwd             → 空（客户端空 slice 时无输出，属正常）
+curl 再试              → 连接失败
+wg-portfwd rm 123      → [!] Error: rpc error: code = FailedPrecondition desc = no forwarder found for id 123
+ping                   → Ping/Pong
+sessions               → 仍 Transport=wg、[ALIVE]；空闲 5 分钟不掉线
+```
+
+**F. 失败时收集**：`curl -v` 全量输出、operator 的 `wg show`、目标机本机 `curl http://127.0.0.1:8080/` 输出、
+debug 植入体日志（`wg-portfwd: listener 0 on port 4444 -> …`、`wg-portfwd: SYN on 4444 from …`、
+`wg-portfwd: relay up -> 127.0.0.1:8080`、`wg-portfwd: target connect failed (…)`）。
+
+> 上轮实测中 add/list/rm/rm-不存在 双端均正确；curl 命中了 LAN IP（192.168.109.154 / 192.168.109.142），
+> 而 listener 在隧道 IP（100.64.0.68 / 100.64.0.69），且 operator 的 WG 客户端需处于连接状态。
