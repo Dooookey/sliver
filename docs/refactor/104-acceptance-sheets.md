@@ -4339,3 +4339,26 @@ debug 植入体日志（`wg-portfwd: listener 0 on port 4444 -> …`、`wg-portf
 **复测**：停旧 server → `.\sliver-server-wgfwd.exe` → `wg -l 51820`（确保 `jobs` 里 wg 在 51820）→ 等植入体重连或重跑
 （重连会拿新隧道 IP，用 `sessions`/`info` 的 Remote Address 判断）→ 会话内 `wg-portfwd add --bind 4444 --remote 127.0.0.1:8080`
 → operator（Kali，`wg-op` 已 up；必要时 down/up 强制重握手）`curl -v http://<新隧道IP>:4444/` 应返回 8080 的 HTTP 内容。
+
+### 63.9 D-1 验收进展：Windows PASS、Linux 待查（2026-12-25，子模块 `6e4770e`）
+
+**Windows PASS（server `93ca59d7` 的 `sliver-server-wgfwd.exe`）**：会话 `ELECTRICAL_METEOROLOGY`（新隧道 IP `100.64.0.72`），
+`wg-portfwd add --bind 4444 --remote 127.0.0.1:8080` → 列表 `0 | 100.64.0.72:4444 | 127.0.0.1:8080`；Kali
+`curl -v http://100.64.0.72:4444/` → `Connected` + `HTTP/1.0 200 OK`（Python SimpleHTTP 目录列表，2277 字节）；
+`rm 0` 成功；`rm 123` → `no forwarder found for id 123`。→ `wg-portfwd` 全链路在 Windows 植入体上工作。
+
+**Linux 未通过**：`QUICKEST_CLIMATE`（`100.64.0.71`）add 列表正常；Kali `curl http://100.64.0.71:4444/`
+→ `Connected`（SYN/SYN-ACK 握手成功：operator↔植入体 listener 双向可达），发完 GET 后
+`Operation timed out after 10004 ms with 0 bytes received` → 握手后中继到目标（或回程数据）没有完成。
+
+初步判断：worker `sliver_tcp_connect("127.0.0.1", 8080)` 在 Linux 植入体（Kali）上失败/未连上（例如 Kali 本机 8080 没起或
+只监听 IPv6），旧代码 connect 失败只置 stop/dead 不发 RST → curl 只剩超时。已修（`6e4770e`）：
+tick 里 `stop && !rst_sent` 即发 RST（不再要求 `!dead`），失败时会立刻变成 "connection reset"。
+
+**待用户核查/复测**：
+1. Kali 上确认目标 8080 实际可用：`ss -ltn | grep 8080`、`curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/`
+   （应看到 LISTEN 0.0.0.0:8080 与 200；没有就 `python3 -m http.server 8080`）。
+2. 用包含 `6e4770e` 的源码重生成 Linux（与 Windows）植入体；再 `wg-portfwd add --bind 4444 --remote 127.0.0.1:8080` + Kali curl。
+3. 若 Kali 8080 确认无误仍超时：用 `--debug` 重生成 Linux 植入体，日志里取
+   `wg-portfwd: listener …`、`wg-portfwd: SYN on 4444 from …`、`wg-portfwd: relay up -> 127.0.0.1:8080`
+   或 `wg-portfwd: target connect failed (…)`。
