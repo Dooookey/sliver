@@ -75,6 +75,14 @@ func StartWGListener(port uint16, netstackPort uint16, keyExchangeListenPort uin
 		wgLog.Errorf("CreateNetTUN failed: %v", err)
 		return nil, nil, nil, err
 	}
+	// The listener netstack must route between the operator peer and the implant peers:
+	// wg-portfwd / wg-socks rely on the operator reaching an implant's tunnel IP through this
+	// device. gVisor drops packets whose destination is not a local address unless NIC
+	// forwarding is enabled, so without this the operator's SYN never leaves the server.
+	if err := tNet.EnableIPForwarding(); err != nil {
+		wgLog.Errorf("EnableIPForwarding failed: %v", err)
+		return nil, nil, nil, err
+	}
 
 	tunIPAddr, err := netip.ParseAddr(tunIP)
 	if err != nil {

@@ -364,6 +364,20 @@ func (net *Net) ListenTCPAddrPort(addr netip.AddrPort) (*gonet.TCPListener, erro
 	return gonet.ListenTCP(net.stack, fa, pn)
 }
 
+// EnableIPForwarding turns the netstack into a router for IPv4 and IPv6. gVisor drops packets
+// whose destination address is not assigned to the NIC unless NIC forwarding is enabled on it;
+// the WireGuard listener needs this so an operator peer can reach an implant's tunnel IP
+// (wg-portfwd / wg-socks listeners live in the implant's tunnel netstack).
+func (net *Net) EnableIPForwarding() error {
+	if _, err := net.stack.SetNICForwarding(1, ipv4.ProtocolNumber, true); err != nil {
+		return fmt.Errorf("enable IPv4 forwarding: %w", err)
+	}
+	if _, err := net.stack.SetNICForwarding(1, ipv6.ProtocolNumber, true); err != nil {
+		return fmt.Errorf("enable IPv6 forwarding: %w", err)
+	}
+	return nil
+}
+
 func (net *Net) ListenTCP(addr *net.TCPAddr) (*gonet.TCPListener, error) {
 	if addr == nil {
 		return net.ListenTCPAddrPort(netip.AddrPort{})
