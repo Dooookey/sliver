@@ -4109,3 +4109,28 @@ server 日志 `11:15:25 Accepted incoming connection: 100.64.0.35:40769` + `Sess
 
 **复测（用户）**：用 `feba58f` 重新 `generate-cpp --wg 192.168.109.1:51820 …`（Windows/Linux），上线后
 **空闲 ≥ 3–5 分钟**观察 `sessions` 不再 Lost、不发生重连；随后 `ping` 仍 Pong。
+
+### 62.10 空闲断连（二）：WireGuard 密钥轮换 rekey 缺失（2026-12-25，子模块 `35cab28`）
+
+现象（`feba58f` 之后）：Windows `LONELY_GRAB` 11:19:47 上线，11:22:57 `Lost session`（`yamux: keepalive failed: i/o deadline reached`），
+之后 `03e1bcdc` 重连；Linux 同期正常。时间差 = 190 s。
+
+根因：WireGuard 协议里 **密钥对在 RejectAfterTime=180 s 后被对端拒绝**，发起方应在 RekeyAfterTime=120 s 前装上新密钥对
+（wireguard-go initiator 的 `keepKeyFreshSending` 会触发）。C 植入体只做一次握手，不 rekey：server 在 180 s 后
+丢弃旧密钥对（收/发都停）→ server 的 yamux ping 无应答 → 10 s 后 keepalive failed → Lost。
+11:19:47 + 180 s = 11:22:47，+10 s = 11:22:57，与日志完全吻合（`feba58f` 修的是另一条：读超时返回 -1 让 yamux 30 s 后判死）。
+
+修复（`35cab28`，`wg_device.c` 发起方 rekey）：
+- `open` 保存静态密钥；密钥装入 100 s 后（`WG_REKEY_AFTER_MS`）在**备用 session** 上发起新握手（同静态密钥、新 ephemeral/sender index），
+  活跃 session 的旧密钥继续承载流量直到新响应到达；
+- 每 2 s 重发一次 initiation（新 ephemeral）直到有响应；消费响应后把 send/recv key + 计数器装入活跃 session；
+- 旧密钥对保留 15 s（`prev`）以接收迟到的旧密钥包；
+- 解不开的 transport 包按 WireGuard 语义静默丢弃（不再让 `tcp_pump` 把连接判死）。
+
+验证：WSL 门禁 ctest 21/21；MinGW 构建 OK；`test_wg_bootstrap` 对真实 server 仍通过。
+> 说明：尝试在 WSL 里跑 250 s 空闲实测时，测试会话多次被 console 的 `kill-session` 提前终止（server 日志 11:28:04 / 11:29:20 / 11:30:10
+> 都有 gRPC 调用，`kill-session: exiting`，exit=0），未跑满；需用本提交重生成双平台植入体做 ≥4–5 分钟空闲验收。
+
+**复测（用户）**：`generate-cpp … --wg 192.168.109.1:51820`（source 应为 `35cab28`），上线后挂后台
+**空闲 ≥4–5 分钟（期间不要 kill 测试会话）**：`sessions` 持续 `[ALIVE]`、无 `Lost session`/`keepalive failed`、
+Remote Address 不变；之后 `ping` 仍 Pong。Debug 构建日志可见约 100 s 时 `wg: rekey initiation sent` 与 `wg: rekey complete`。
