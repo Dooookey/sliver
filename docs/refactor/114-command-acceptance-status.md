@@ -146,3 +146,40 @@
 - WireGuard **阶段 C-2** 实现完成（子模块 `b331d64`）：极简 IPv4/TCP 客户端（wg_tcp.c）、共享 STREAM 通道 helper、`sliver_channel_wg_dial` 全流程（静态密钥隧道→key exchange→会话密钥重建→comms→MUX/1+yamux+签名字帧）；密钥/端口来自构建配置。
 - 验证：WSL ctest 23 项 22 通过（旧 `config_self_check`）；MinGW/MSVC gate ON/OFF 构建通过；端到端待用户按 `104 §62` 验收（`wg` listener + `generate-cpp --wg 192.168.109.1:53` + VM 上线 Transport=wg）。
 - 验收通过后进入阶段 D（wg-* RPC handlers：wg-portfwd/wg-socks；`wg-config` 验证）。
+
+## 收尾（2026-12-25 16:00）
+
+### WireGuard `wg://` 传输（阶段 A/B/C/D）全部验收 PASS
+
+| 阶段 | 交付 | 验收 |
+|---|---|---|
+| A | `wg_key_exchange_port`/`wg_tcp_comms_port` 配置链路 + key-exchange 解析 | `104 §59` |
+| B | Noise_IK（BLAKE2s、148B initiation、92B response、transport seal/open、keepalive） | `104 §60` |
+| C-1 | UDP 设备（握手/传输/keepalive） | `104 §61` |
+| C-2 | 极小 IPv4/TCP 客户端、key-exchange、会话隧道、`MUX/1`+yamux+签名字帧上线 | `104 §62`（Windows `FAT_CD` / Linux `MISLEADING_PINECONE`、`Transport=wg`、`info`/`ping`/`whoami`） |
+| C 稳定性 | yamux 读语义 `-2`（`feba58f`）、WireGuard rekey（`35cab28`）、握手确认 keepalive（`b6d229d`）、kill-session FIN（`974dcfa`） | 空闲 ≥5 分钟无断连/重连（`104 §62.9–62.11`） |
+| D-1 | `wg-portfwd add/rm/list`（`wg_fwd`、共享隧道分发、消息 74/75/78） | `104 §63.10` 双端 PASS（curl 200） |
+| D-2 | `wg-socks start/stop/list`（SOCKS5 服务端、消息 76/77/79） | `104 §64.6` 双端 PASS（`SOCKS5 request granted` + HTTP 200） |
+| D-3 | `wg-config` | `wg-config --save wg-op.conf` → 改 Endpoint → `wg-quick up` → handshake → 用于 D-1/D-2（`104 §64.6`） |
+
+服务端修复（主仓库）：Windows WG bind → `conn.NewStdNetBind()`（`41c504b9`）；WG listener netstack 开启 gVisor NIC forwarding
+（`93ca59d7`：operator↔implant 的隧道路由，否则 `wg-portfwd`/`wg-socks` 的 SYN 在 server 被丢）。
+
+### 最终门禁（2026-12-25 收尾时）
+
+- WSL 门禁 ctest：**21/21 通过**（`run_wsl_test.sh`）。
+- MinGW（`build/mingw`）构建：**OK**（`$LASTEXITCODE=0`）。
+- MSVC 门禁（`build/wasm-msvc`，VS2022）：**OK**（1 条无害警告 C4267 `wg_fwd.c:273`）。
+- server Go 构建（`go build -tags "go_sqlite,server" ./server`）：**OK**（`sliver-server-wgfwd.exe`）。
+
+### 关键提交与标签
+
+- 子模块 `implant-cpp`：`49a7829`（阶段 D-2 最新）；主仓库：本收尾文档提交。
+- 标签：`cpp-wg-transport-pass`（主仓库与子模块同一标注标签，指向上述提交）。
+- 备注：主仓库工作区里未跟踪的测试产物（`output/`、`Testing/`、`big*.bin`、`*.exe` 等）不纳入提交。
+
+### 仍开放（114 C 区剩余）
+
+- `dns` 传输：环境阻断。
+- MSVC migrate 去 CRT 后复测。
+- P3 优化项。
