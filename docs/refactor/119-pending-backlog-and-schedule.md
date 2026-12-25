@@ -71,4 +71,4 @@
 | W2 / P-B2 | 已实现（2026-12-26） | `upload`/`download --dry-run`（`dryrun.go`），不发 RPC |
 | W2 / P-B3 | 已实现（2026-12-26） | `transfers` SPEED 滚动窗口 30 s，完成后总平均 |
 | W2 / P-B4 | 已完成（2026-12-26） | 夹具对齐（多 check-in、新 stream 回复）；本机 `-Beacon` harness PASS |
-| W2 验收单 | 待用户验收 | `104 §67`（真机项 1–3） |
+| W2 验收单 | 部分 PASS（2026-12-25） | P-B1/P-B3/P-B4 PASS；P-B2 待重启新 exe 复测（旧进程 15:07 启动，`104 §67.5`） |

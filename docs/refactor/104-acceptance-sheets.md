@@ -4596,3 +4596,14 @@ efactor	9-pending-backlog-and-schedule.md -Pattern '^## 4\. 进度'
 ### 67.4 状态
 
 **待用户验收**（真机项 1–3；P-B4 本机 harness 已通过）。
+
+### 67.5 W2 验收进展（2026-12-25 16:35）
+
+| 项 | 状态 | 证据 / 备注 |
+|---|---|---|
+| P-B1 上传 Ctrl+C | **PASS（用户验收）** | Windows session：`upload big400.bin up-2-400.bin` 中途 Ctrl+C → `Interrupted at 67108864 bytes` 并回提示符；`upload --resume` 从 100663296 续传至 419430400 完成（49.8 MiB/s）。注：该次控制台进程是 15:07 启动的旧 `sliver-server-wgfwd`，中断文案是旧文本；新构建（16:13）文案为 `Interrupted at N bytes; re-run with --resume to continue` |
+| P-B3 beacon 速度 | **PASS（用户验收）** | 用户判定通过（beacon 会话 `download` 21.1 MiB/s 等）；滚动窗口实现仅在 16:13 新构建的控制台 `transfers` 中生效，若旧进程里看到的数字可重启后复看一次 |
+| P-B4 `-Beacon` 夹具 | **PASS（用户复跑）** | `inject-config-selftest.ps1 -Beacon` → `injected-config beacon selftest passed (register + checkin + result)`；服务端日志 `BEACON CHECKIN ok: tasks=2`，implant 日志 `yamux: peer SYN stream 2` + `beacon_tasks_decode rc=0 count=2`（新 stream 回复生效） |
+| P-B2 `--dry-run` | **未通过（旧控制台进程，非代码缺陷）** | `upload --dry-run D` → `unknown flag: --dry-run`：正在运行的 `sliver-server-wgfwd` 进程启动于 15:07:31，早于 W2 新构建写入 `sliver-server-wgfwd.exe` 的 16:13:24（Go 构建可替换磁盘文件但运行中进程仍用旧镜像）。新 exe 已确认含 `--dry-run` 帮助串与实现串。**待用户重启新 exe 后复测**（见 67.3 第 1 步） |
+
+**结论：W2 部分 PASS** —— B1/B3/B4 通过；B2 待用 16:13 的 `sliver-server-wgfwd.exe` 重启控制台后复测（`upload --help` 应出现 `--dry-run`）。

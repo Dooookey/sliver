@@ -200,3 +200,8 @@
 - W2 实现完成（客户端 + 夹具；C 植入体未改）：`upload`/`download --dry-run`（分片计划不发包）、上传 Ctrl+C 即时中断（单发/目录路径 + beacon 等待）、`transfers` 滚动速度（beacon 不再 0.0）、`-Beacon` 夹具对齐（本机 harness PASS）。
 - 门禁：WSL ctest 21/21；`go vet ./client/...` 0；client / server / mtls-testserver 构建 0。
 - 验收单 `104 §67`（待用户真机）；`97 #125`、`119 §4` 已回写。
+
+## 更新（2026-12-26 W2 验收）
+
+- W2 部分 PASS：**P-B1（上传 Ctrl+C + `--resume`）PASS**、**P-B3（beacon 速度）PASS**、**P-B4（`-Beacon` 夹具）PASS**（用户真机/harness）。
+- **P-B2 `--dry-run` 待复测**：用户当时运行的是 15:07 启动的旧 `sliver-server-wgfwd` 进程（新 exe 16:13 才写入）→ `unknown flag`。重启新 exe（`D:\GOPATH\src\C2\sliver\sliver-server-wgfwd.exe`）后按 `104 §67.3` 第 1 步复测即可。

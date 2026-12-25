@@ -1549,3 +1549,6 @@ MinGW `__try` 守卫（423ff28）、artifact 检查去掉 api-ms-win-crt（57dee
 | P-B4 | `-Beacon` 夹具：同一 yamux 会话多次 check-in；回复改为服务端 `sess.Open()` 新 stream 写回（与真实服务端 `SendEnvelope`→`session.Open()` 对齐）；修复验证参数；子模块 `tests/mtls-testserver/main.go` |
 | 门禁 | gofmt 无改动；`go vet ./client/...` 0；client/server build 0；mtls-testserver build 0；WSL ctest 21/21；本机 `inject-config-selftest.ps1 -Beacon` PASS |
 | 待验收 | 用户真机：dry-run、上传 Ctrl+C、beacon speed（`104 §67`） |
+
+**W2 验收状态（2026-12-25 16:35）**：P-B1 PASS（用户：Ctrl+C 中断 + `--resume` 续传完成）、P-B3 PASS（用户）、P-B4 PASS（用户复跑 harness）；
+P-B2 未通过是因为用户控制台进程为 15:07 启动的旧 `sliver-server-wgfwd`（早于 16:13 新构建）；新 exe 已含 `--dry-run` 串，待重启新 exe 后复测。
