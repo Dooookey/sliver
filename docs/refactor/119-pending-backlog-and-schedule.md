@@ -153,3 +153,5 @@
 - 可复现 vs 变种：默认 seed 固定；variant 模式随机；两条出口都保留测试。
 - 体积：免杀增大（字符串/解密/syscall stub）；先设软上限（当前 950 KB 预算），P-F4 在 W4 后做。
 - 分步落地顺序建议（每步单独提交 + 回归，遵循 `110`）：① 去 CRT + 最小 libc（先过 migrate/基线）→ ② 字符串加密 → ③ API 动态解析 + 最小导入 → ④ syscall/ntdll → ⑤ 混淆模板/编译 → ⑥ 变种/资源/图标 → ⑦ 反调试/反沙箱/睡眠。
+| Backlog / P-D1 | 已实现（2026-12-26，子模块 `2c0d292`） | memfs 真层级（目录 fd/父目录校验/直接子项 readdir）；WASM_EXT=ON ctest 23/23；待用户真机 wasm 回归 |
+| Backlog / P-D3 | 已关闭（2026-12-26 核对） | cppbuild 所有目标 `-DSLIVER_ENABLE_WASM_EXT=ON`；CMakeLists MSVC/POSIX 均编译；Linux wasm 已 PASS |

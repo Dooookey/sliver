@@ -4682,3 +4682,57 @@ W3 改了 C 植入体，请用 `--wg 192.168.109.1:51820` 重新生成 Windows /
 | `wg-socks` | `start --bind 3090` → `100.64.0.81:3090`；列表 ID 0；`stop 0` 成功；Kali `curl --socks5 100.64.0.81:3090 http://127.0.0.1:8080/` → `SOCKS5 request granted` + `HTTP/1.0 200 OK` | `start --bind 3090` → `100.64.0.82:3090`；列表 ID 0；`stop 0` 成功；Kali `curl --socks5 100.64.0.82:3090 http://127.0.0.1:8080/` → `SOCKS5 request granted` + `HTTP/1.0 200 OK` |
 
 **W3 结论：P-C1 / P-C2 / P-C3 / P-C4 全部 PASS**（本机门禁见 68.2：WSL ctest 21/21、普通 device 流程、cookie reply→MAC2 流程、MinGW/MSVC 构建）。
+
+## 69. Backlog · P-D1 wasm memfs 真正层级目录 验收单（2026-12-25，子模块 `2c0d292`）
+
+> Backlog 先行（`119` P-D1，免杀阶段前 C 侧条目）。P-D3（wasm POSIX 覆盖核对）同步关闭，见 69.5。
+
+### 69.1 实现摘要（`src/ext/ext_run.c`）
+
+- 路径规范化：折叠 `//`、`.`；`..` 返回 `ENOTCAPABLE`（76）；空路径 = 当前目录。
+- 真层级：`path_create_directory` 要求父目录存在（缺父 → `ENOENT` 44），重名（目录或文件）→ `EEXIST`
+  （20）；文件路径同样要求父目录存在。
+- `path_open`：相对 preopen 根或已打开的目录 fd 解析；`O_DIRECTORY`（bit1）时把已有目录打开为
+  **目录 fd**（新 `EXT_FD_DIR=4`）；对文件加 `O_DIRECTORY` → `ENOTDIR`（54）；缺失且带 `O_CREAT`
+  时按完整层级路径建文件（父目录须存在）。
+- `fd_readdir`：对 preopen 根或目录 fd，只列出**直接子项**（目录先、文件后），名字为基名；cookie
+  语义保持（"已发条数"）；`d_next/ino/namlen/d_type` 布局不变。
+- `fd_seek`：目录 fd 仅允许 `SEEK_SET 0`（其余 `ESPIPE`）；`fd_fdstat_get` 对目录 fd 报 directory；
+  `fd_close` 可关闭目录 fd；`path_unlink_file` 走同一解析器。
+- 兼容性：既有 `wasi-ls` / `wasi-cat` / `wasi-write` 行为不变（根层直接子项仍是 `sub` + `a.txt`）。
+
+### 69.2 本机门禁（2026-12-25，全过）
+
+- WASM_EXT=ON 构建（`/tmp/wasm-ext`）：**ctest 23/23**；`ext_runner: all checks passed`。
+  新断言（`test_ext.c`，fixture `tests/fixtures/wasi-memfs.wasm` + `gen_wasi_memfs.py`）：
+  - `memfs: 84 byte(s), 3 records, trailing errno=44`
+  - `ok memfs: root lists only 'a'; the 'a' fd lists 'b' and 'f1.txt'`
+  - `ok memfs: nested paths do not show up in the root listing`
+  - `ok memfs: 'a/b' is listed through the directory fd as 'b' (directory)`
+  - `ok memfs: 'a/f1.txt' is listed through the directory fd as 'f1.txt' (regular)`
+  - `ok memfs: the created file keeps its hierarchy path (a/f1.txt)`
+  - `ok memfs: creating a directory with a missing parent returns ENOENT (44)`
+- 默认构建（WASM_EXT=OFF）ctest **21/21**；MinGW（build/mingw）与 MSVC（build/wasm-msvc）构建 OK。
+- `tests/CMakeLists.txt`：`ext_runner` 追加第 6 个参数（memfs fixture 路径）。
+
+### 69.3 用户验收（真机 wasm / extensions 回归；需用 `2c0d292` 重生成植入体）
+
+wasm 扩展走既有 session/beacon RPC（不依赖 wg），任选一条已验收的通道即可：
+
+1. 生成植入体（如 `generate-cpp --mtls 192.168.109.1 --os windows --arch amd64 --format exe --toolchain mingw`）。
+2. 按 `104 §56.6.2` 的 wasm 验收路径回归：
+   - `extensions install`（或 `wasm` 命令）加载 hello 模块 → 输出 `hello`；
+   - `wasm ls`（`wasi-ls` 类模块）目录列表仍正常（`sub` 目录 + `a.txt` 文件）；
+   - `extensions` 四子命令（load/install/rm）+ 重新 `load` 正常。
+3. 期望：全部与 `104 §56.6.2` 相同，无回退（嵌套目录语义由本机 fixture 覆盖，真机只需确认未回退）。
+
+### 69.4 状态
+
+**待用户真机回归**；本机门禁（69.2）已通过。
+
+### 69.5 顺带关闭：P-D3 wasm POSIX 覆盖核对
+
+- 证据：`server/cppbuild/cppbuild.go` 对所有目标无条件传 `-DSLIVER_ENABLE_WASM_EXT=ON`；`CMakeLists.txt`
+  在 gate ON 时对 MSVC 与非 MSVC 都编译 `wasm3_vendor` + `src/ext/ext_run.c`；Linux zig 构建的 wasm
+  验收已 PASS（`104 §56.6.2`）。
+- 结论：POSIX 构建开关/覆盖已确认，**P-D3 关闭，无需改代码**。

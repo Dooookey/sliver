@@ -1570,3 +1570,15 @@ P-B2 未通过是因为用户控制台进程为 15:07 启动的旧 `sliver-serve
 | 待验收 | 用户真机 wg 基线回归（`104 §68.3`） |
 
 **W3 收口（2026-12-25 17:08）**：真机双端回归 PASS（Windows `IMPOSSIBLE_HOBBY` 100.64.0.81 / Linux `RIGHT_MIDWIFE` 100.64.0.82）：wg 上线+ping、跨 rekey 存活、`wg-portfwd`（curl 200）、`wg-socks`（`SOCKS5 request granted` + 200）全部正常。W3 四项（P-C1/P-C2/P-C3/P-C4）**全部 PASS**（`104 §68.7`）。
+
+---
+
+## 127. Backlog P-D1：wasm memfs 真正层级目录 + P-D3 关闭（2026-12-25，子模块 `2c0d292`）
+
+| 项 | 内容 |
+|---|---|
+| P-D1 | `ext_run.c` 真层级 memfs：路径规范化（`..`→ENOTCAPABLE）、父目录校验、`O_DIRECTORY` 打开目录 fd（`EXT_FD_DIR`）、`fd_readdir` 只列直接子项、目录 `fd_seek` 仅 0、`unlink` 同一解析器 |
+| 测试 | 新 fixture `wasi-memfs.wasm`（`gen_wasi_memfs.py`）+ `test_ext.c` 7 条断言；`ext_runner` 增第 6 个参数 |
+| 门禁 | WASM_EXT=ON ctest **23/23**（`ext_runner: all checks passed`）；默认 ctest 21/21；MinGW/MSVC 构建 OK |
+| P-D3 | 已核对：cppbuild 所有目标传 `-DSLIVER_ENABLE_WASM_EXT=ON`，CMakeLists MSVC/POSIX 都编译 wasm3+ext_run，Linux zig wasm 已 PASS（`104 §56.6.2`）→ **关闭** |
+| 待验收 | 用户真机 wasm/extensions 回归（`104 §69.3`） |

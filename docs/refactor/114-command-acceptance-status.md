@@ -226,3 +226,9 @@
 
 - 免杀阶段范围清单（操作者已列 8 项 + 补充 A–H）落 `120-anti-forensics-plan.md`；`119 §5` 指到 120。
 - 次序：**先 Backlog（C 侧条目收口/明确不做）→ W5 DNS 复验（环境可用时）→ 免杀阶段（分 7 步，每步门禁+回归）**。
+
+## 更新（2026-12-26 Backlog P-D1）
+
+- Backlog 先行：**P-D1 wasm memfs 真正层级目录**已实现（子模块 `2c0d292`）；**P-D3**（wasm POSIX 覆盖）经核对关闭。
+- 门禁：WASM_EXT=ON ctest 23/23（ext_runner all checks passed）；默认 ctest 21/21；MinGW/MSVC 构建 OK。
+- 验收单 `104 §69`（待用户真机 wasm/extensions 回归）。
