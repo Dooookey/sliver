@@ -4375,3 +4375,66 @@ tick 里 `stop && !rst_sent` 即发 RST（不再要求 `!dead`），失败时会
   另顺带修了 worker 连目标失败时不发 RST、导致 operator 空挂的问题（`6e4770e`）。
 
 **结论：阶段 D-1 `wg-portfwd add / rm / list` 双端 PASS。** 下一步：D-2 `wg-socks start/stop/list`。
+
+## 64. 阶段 D-2：`wg-socks start / stop / list` 验收单（2026-12-25，子模块 `49a7829`）
+
+### 64.1 实现摘要
+
+- `wg_fwd`：SOCKS 监听器（独立 ID 从 0 递增，同 Go `socksServerID`，8 个槽位）；到 SOCKS 端口的 SYN 建立 `socks=1` 的隧道连接；
+  中继线程先做 SOCKS5 服务端握手（no-auth 问候；CONNECT 解析 IPv4 / 域名 / IPv6），用 `sliver_tcp_connect` 拨目标，
+  回 0x00/0x05，再进入与 wg-portfwd 相同的双向转发；`stop(id)` 停该 listener 的连接（RST 走现有 tick）；提供 add/remove/count/get。
+- 消息 76/77/79：`WGSocksStartReq{Port=1}`、`WGSocksStopReq{ID=1}`、`WGSocks{Server=1,Response=9}`、
+  `WGSocksServer{ID=1,LocalAddr=2}`、`WGSocksServers{Servers=1 repeated,Response=9}`；
+  stop 找不到 id → `Response.Err = "no server found for id %d"`（对齐 Go）；dispatch 注册三个 handler（resp type = req type）。
+- 顺带：portfwd 的 remove 不再误伤 socks 连接（两者 listener_id 初始都为 0）。
+- 门禁：WSL ctest 21/21；MinGW 构建 OK；WSL debug 植入体构建 OK。
+
+### 64.2 前置条件（与 D-1 相同）
+
+- server：`sliver-server-wgfwd.exe`（`93ca59d7`）+ `wg -l 51820`（`jobs` 可见）。
+- 植入体：用 `49a7829` 重新生成 Windows / Linux（`generate-cpp --wg 192.168.109.1:51820 …`），上线后 `sessions` 里 `Transport=wg`、`[ALIVE]`。
+- operator：Kali 上 `wg-op` 已 up（`sudo wg show` 有 latest handshake）。
+- 目标机：Windows VM / Kali 各自的 8080 有 HTTP 服务（`python -m http.server 8080` / `python3 -m http.server 8080`），
+  本机 `curl http://127.0.0.1:8080/` 有 HTML（SOCKS 代理会从**植入体所在主机**去连这个 127.0.0.1:8080）。
+
+### 64.3 验收步骤（Windows、Linux 各一遍；记下会话隧道 IP）
+
+1. 会话内启动 SOCKS：
+   ```text
+   use <SESSION_ID>
+   wg-socks start --bind 3090
+   ```
+   期望：`[*] Started SOCKS server on <隧道IP>:3090`（如 `100.64.0.7x:3090`）
+2. 列表：
+   ```text
+   wg-socks
+   ```
+   期望表头 `ID | Local Address`，一行：`0 | <隧道IP>:3090`
+3. **operator（Kali）经 SOCKS 访问目标**（`--socks5` 让 curl 通过植入体去连 127.0.0.1:8080）：
+   ```bash
+   curl -v --max-time 10 --socks5 <隧道IP>:3090 http://127.0.0.1:8080/
+   ```
+   期望：`HTTP/1.0 200 OK` + 8080 的目录列表 HTML（与 D-1 相同的 python http.server 页面）。
+   可选：再试一次域名目标 `curl -v --max-time 10 --socks5-hostname <隧道IP>:3090 http://<可从植入体访问的域名>/`；
+   `curl` 连续 2–3 次/并发验证多连接。
+4. 停止：
+   ```text
+   wg-socks stop 0
+   ```
+   期望：`[*] Removed socks listener rule <隧道IP>:3090`；再 `wg-socks` 列表为空；Kali 再 curl 失败。
+5. 错误路径：
+   ```text
+   wg-socks stop 123
+   ```
+   期望：`[!] Error: no server found for id 123`
+6. 回归：`ping`→Pong、`sessions` 仍 `[ALIVE]` `Transport=wg`、`wg-portfwd add/list/rm` 仍正常。
+
+### 64.4 失败时收集
+
+- debug 构建（`generate-cpp --debug`）植入体日志：`wg-socks: listener 0 on port 3090`、`wg-socks: SYN on 3090 from …`、
+  `wg-socks: target connect failed (host:port)`。
+- Kali `curl -v` 全文（看 SOCKS 握手是否完成、CONNECT 目标是否正确）、`sudo wg show`。
+
+### 64.5 状态
+
+**待用户验收**（子模块 `49a7829`）。通过后进入 D-3（`wg-config` 验证：`wg-op.conf` 走 `wg-config` 生成并由 operator 加载，即 D-1/D-2 已用的同一配置）。
