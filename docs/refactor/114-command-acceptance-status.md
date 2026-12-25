@@ -232,3 +232,8 @@
 - Backlog 先行：**P-D1 wasm memfs 真正层级目录**已实现（子模块 `2c0d292`）；**P-D3**（wasm POSIX 覆盖）经核对关闭。
 - 门禁：WASM_EXT=ON ctest 23/23（ext_runner all checks passed）；默认 ctest 21/21；MinGW/MSVC 构建 OK。
 - 验收单 `104 §69`（待用户真机 wasm/extensions 回归）。
+
+## 更新（2026-12-26 P-D1 收口）
+
+- **P-D1 wasm memfs 层级目录双端 PASS**（`104 §69.7`）：Windows `BIZARRE_WHALE` / Linux `SHORT_GEOGRAPHY` 跑完 A（wasm ls / hello / cat / extensions install·rm·load / ping·whoami·ls）与 B（`wasi-memfs.wasm` → Executed successfully）；P-D3 已关闭。
+- Backlog 下一步：P-D2、P-F1、P-F2、P-E1、P-E3。

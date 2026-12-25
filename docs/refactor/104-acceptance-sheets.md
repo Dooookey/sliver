@@ -4842,3 +4842,22 @@ wasm D:/GOPATH/src/C2/sliver/implant-cpp/tests/fixtures/wasi-memfs.wasm
 |---|---|---|---|---|---|---|---|---|
 | Windows |  |  |  |  |  |  |  |  |
 | Linux |  |  |  |  |  |  |  |  |
+
+### 69.7 P-D1 双端验收 PASS（2026-12-25 17:40）
+
+用户用含 `2c0d292` 的源码重生成植入体，Windows 会话 `BIZARRE_WHALE`（87815a93）与 Linux 会话 `SHORT_GEOGRAPHY`（dd154f86）各跑一遍：
+
+| 步骤 | 实测（两端一致） | 判定 |
+|---|---|---|
+| `wasm ls`（新会话） | `No wasm extensions registered` | PASS |
+| `wasm …/wasi-hello.wasm` | `Registering …` → `Executed wasm extension 'wasi-hello.wasm' successfully` → 输出 `hello` | PASS |
+| `wasm -f D:/…/output/data.txt …/wasi-cat.wasm` | `Added 1 file(s) to memfs` → `Executed … successfully` → 输出 `wasm running`（当前 data.txt 内容，非空） | PASS |
+| `extensions install …/ext-hello` | `Installing extension 'hello-ext' (1.0.0) ...` → `Added hello command: test wasm extension` | PASS |
+| `hello` | `Successfully executed hello` + `Got output: hello` | PASS |
+| `extensions rm hello-ext` → `hello` | `Extensions from hello-ext removed`；`hello` → `unknown command "hello"` | PASS |
+| `extensions load …/ext-hello` → `hello` | `Added hello command: …` → `Successfully executed hello` + `Got output: hello` | PASS |
+| `ping` / `whoami` / `ls` | `Ping 230096 / Pong 230096`（Linux 509229）、`Logon ID: DESKTOP-MD1B0D6\Dokey` / `Logon ID: kali`、目录列表正常 | PASS |
+| `wasm …/wasi-memfs.wasm` | `Registering …` → `Executed wasm extension 'wasi-memfs.wasm' successfully`；stdout 为原始 dirent 二进制（可见 `a`、`b`、`f1.txt` 片段）；无 `exec-wasm:` 错误行 | PASS |
+| `wasm ls`（之后） | `wasi-hello.wasm (cached)`、`wasi-cat.wasm (cached)`、`wasi-memfs.wasm (cached)` | PASS |
+
+**P-D1 结论：wasm memfs 层级目录双端 PASS**（本机门禁 69.2 + 真机 69.3 A/B 全部通过）。P-D3（wasm POSIX 覆盖）已于 69.5 核对关闭；Backlog 剩余 P-D2 / P-F1 / P-F2 / P-E1 / P-E3 等。

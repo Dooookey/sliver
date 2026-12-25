@@ -1582,3 +1582,5 @@ P-B2 未通过是因为用户控制台进程为 15:07 启动的旧 `sliver-serve
 | 门禁 | WASM_EXT=ON ctest **23/23**（`ext_runner: all checks passed`）；默认 ctest 21/21；MinGW/MSVC 构建 OK |
 | P-D3 | 已核对：cppbuild 所有目标传 `-DSLIVER_ENABLE_WASM_EXT=ON`，CMakeLists MSVC/POSIX 都编译 wasm3+ext_run，Linux zig wasm 已 PASS（`104 §56.6.2`）→ **关闭** |
 | 待验收 | 用户真机 wasm/extensions 回归（`104 §69.3`） |
+
+**P-D1 收口（2026-12-25 17:40）**：双端真机验收 PASS（Windows `BIZARRE_WHALE` / Linux `SHORT_GEOGRAPHY`）：wasm hello / wasm -f cat / extensions install·rm·load→hello / ping·whoami·ls / `wasm wasi-memfs.wasm → Executed … successfully`（原始 dirent 输出正常、无 `exec-wasm:` 错误）。P-D3 已关闭。`104 §69.7`。
