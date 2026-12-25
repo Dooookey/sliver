@@ -4238,3 +4238,20 @@ wg-config --save wg-op.conf
 ### 63.5 状态
 
 **待用户验收**（子模块 `0211c80`）。通过后进入 D-2（`wg-socks start/stop/list`）。
+
+### 63.6 附：`kill` wg 会话时的 `yamux: keepalive failed` 噪音（2026-12-25，子模块 `974dcfa`）
+
+现象：控制台 `kill` 一个 wg 会话后，server 控制台出现
+`[ERR] yamux: keepalive failed: i/o deadline reached`（约 10 s 后）。
+
+根因：wg 通道下 C 植入体的 TCP 是用户态实现，`kill-session` 线程 1 s 后直接 `sliver_process_exit(0)`，
+没有给隧道里的 C2 TCP 连接发 FIN/RST → server 的 netstack 连接没有 EOF → Go 的 yamux 只能等 keepalive ping
+10 s 超时才发现对端没了并打印该错误（mTLS 路径由内核发 FIN，不会出现）。
+
+修复（`974dcfa`）：`sliver_wg_tcp_shutdown()`（已建立连接发 FIN：seq=snd_nxt、state→fin、挂起读返回 0，不释放对象）；
+`channel_wg.c` 记录当前 wg 连接（`g_active_tcp`）并实现 `sliver_channel_shutdown_transport()`（其它传输 no-op）；
+`kill_exit_thread` 在 `sliver_process_exit` 前调用它并等 100 ms；server 的 yamux 读到 EOF 正常退出，不再等 keepalive 超时。
+门禁：WSL ctest 21/21、MinGW 构建 OK、WSL debug 植入体构建 OK。
+
+（另：控制台 `wg show` 不是命令——`wg` 用于启动 wg listener；查看 listener 用 `jobs`，重启用
+`jobs -k <id>` + `wg -l 51820`。`wg` 默认端口 53 被占用时会报 `failed to set listen_port … udp4 :53`，属环境问题。）
