@@ -4438,3 +4438,18 @@ tick 里 `stop && !rst_sent` 即发 RST（不再要求 `!dead`），失败时会
 ### 64.5 状态
 
 **待用户验收**（子模块 `49a7829`）。通过后进入 D-3（`wg-config` 验证：`wg-op.conf` 走 `wg-config` 生成并由 operator 加载，即 D-1/D-2 已用的同一配置）。
+
+### 64.6 阶段 D-2 `wg-socks` 双端验收 PASS（2026-12-25）
+
+- 源码：子模块 `49a7829`；server：`sliver-server-wgfwd.exe`（`93ca59d7`）。
+- **Windows** `WIDE_BATHROBE`（100.64.0.76）：`wg-socks start --bind 3090` → `Started SOCKS server on 100.64.0.76:3090`；
+  `wg-socks` → `0 | 100.64.0.76:3090`；Kali `curl --socks5 100.64.0.76:3090 http://127.0.0.1:8080/` →
+  `SOCKS5 request granted` + `HTTP/1.0 200 OK`（Python 3.15 SimpleHTTP 目录列表 2336 B）；
+  `wg-socks stop 0` → `Removed socks listener rule 100.64.0.76:3090`；`wg-socks stop 123` → `no server found for id 123`。
+- **Linux** `AGGRESSIVE_BACKPACK`（100.64.0.78）：同样全流程 → `curl --socks5 100.64.0.78:3090 http://127.0.0.1:8080/` →
+  `HTTP/1.0 200 OK`（Python 3.13 SimpleHTTP 目录列表 2042 B）；stop/stop-不存在 正常。
+
+**结论：阶段 D-2 `wg-socks start / stop / list` 双端 PASS。**
+`wg-config`（D-3）在 D-1/D-2 验收中已实际验证：`wg-config --save wg-op.conf` 生成的 operator 配置改 `Endpoint` 后
+经 Kali `wg-quick up` 加载，`wg show` 有 latest handshake/transfer，并用于 `wg-portfwd` 与 `wg-socks` 的隧道路由。
+**WireGuard 传输阶段 A/B/C/D 全部收口 PASS。**
